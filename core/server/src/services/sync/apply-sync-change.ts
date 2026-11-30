@@ -109,6 +109,7 @@ import * as circleService from "../crm-domain.js";
 import * as crmGroupsService from "../crm-groups.js";
 import * as financeService from "../finance/finance.js";
 import * as emailThreadsService from "../email-threads.js";
+import { emailThreadCommentClientMutationAllowed } from "./powersync-email-upload.js";
 import * as recurringTaskService from "../recurring-tasks.js";
 import * as meetingService from "../meetings.js";
 import * as taskCommentService from "../task-comments.js";
@@ -1140,6 +1141,9 @@ export async function applySyncChange(
         if (typeof dueRaw === "string" && /^\d{4}-\d{2}-\d{2}$/.test(dueRaw.trim())) {
           dueDate = `${dueRaw.trim()}T12:00:00.000Z`;
         }
+        const ack =
+          payload.acknowledgeInboxUpdate === true ||
+          payload.inboxUpdatedAt === null;
         payload = {
           status: payload.status,
           priority: payload.priority,
@@ -1148,6 +1152,9 @@ export async function applySyncChange(
           projectId: payload.projectId,
           contactId: payload.contactId,
           organizationId: payload.organizationId,
+          ...(ack
+            ? { acknowledgeInboxUpdate: true, inboxUpdatedAt: null }
+            : {}),
         };
       }
       const inboxId =
@@ -1169,6 +1176,8 @@ export async function applySyncChange(
       if (!parsed.success) throw new Error("INVALID_EMAIL_THREAD");
       // Cursor fields are internal (not on the public update schema) but must
       // still round-trip through leader sync (OS-188). Never from PowerSync.
+      // FK checks for assignee/contact/org/project live in
+      // updateEmailThreadMetadata (same as REST) — ORGANIZATION_NOT_FOUND etc.
       const internalPatch: emailThreadsService.EmailThreadMetadataPatch = {
         ...parsed.data,
       };
@@ -1203,6 +1212,21 @@ export async function applySyncChange(
         preferredNumber,
       );
       if (!meta) return null;
+      // Same AgentMail label side effect as REST / patchEmailThreadMetadataLeaderAware.
+      if (
+        options?.powerSyncClientUpload &&
+        typeof internalPatch.status === "string" &&
+        internalPatch.status.trim()
+      ) {
+        void import("../agentmail-settings.js").then((mod) =>
+          mod.syncAgentMailEmailStatusLabel(
+            workspaceId,
+            inboxId,
+            threadKey,
+            internalPatch.status!,
+          ),
+        );
+      }
       const row = await emailThreadsService.getEmailThreadById(
         workspaceId,
         meta.id,
@@ -1219,6 +1243,12 @@ export async function applySyncChange(
           executor,
         );
         if (!existing || existing.deletedAt) return null;
+        if (
+          options?.powerSyncClientUpload &&
+          !emailThreadCommentClientMutationAllowed(existing.author)
+        ) {
+          throw new Error("EMAIL_THREAD_COMMENT_NOT_OWNED");
+        }
         const ok = await emailThreadsService.deleteEmailThreadComment(
           workspaceId,
           change.entity_id,
@@ -1239,6 +1269,12 @@ export async function applySyncChange(
       );
       const payload = camelizePayload(change.payload, emailThreadCommentKeys);
       if (existing && !existing.deletedAt) {
+        if (
+          options?.powerSyncClientUpload &&
+          !emailThreadCommentClientMutationAllowed(existing.author)
+        ) {
+          throw new Error("EMAIL_THREAD_COMMENT_NOT_OWNED");
+        }
         const parsed = updateEmailThreadCommentSchema.safeParse({
           body: payload.body,
         });

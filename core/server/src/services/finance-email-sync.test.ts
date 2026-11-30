@@ -67,12 +67,37 @@ describe("finance + email REST-leader sync entities", () => {
       "INVALID_FINANCIAL_TRANSACTION",
       "INVALID_EMAIL_THREAD",
       "INVALID_EMAIL_THREAD_COMMENT",
+      "EMAIL_THREAD_COMMENT_NOT_OWNED",
+      "ORGANIZATION_NOT_FOUND",
     ]) {
       assert.ok(
-        syncSrc.includes(`"${code}"`),
+        syncSrc.includes(`"${code}"`) ||
+          readModuleSource(
+            join(
+              dirname(fileURLToPath(import.meta.url)),
+              "sync/payload-mappers.ts",
+            ),
+            "utf8",
+          ).includes(`"${code}"`),
         `${code} must be in POWERSYNC_SKIPPABLE_ERRORS`,
       );
     }
+  });
+
+  it("PowerSync email apply path syncs AgentMail labels and owns comment mutations", () => {
+    const applySrc = readModuleSource(
+      join(
+        dirname(fileURLToPath(import.meta.url)),
+        "sync/apply-sync-change.ts",
+      ),
+      "utf8",
+    );
+    assert.ok(applySrc.includes("syncAgentMailEmailStatusLabel"));
+    assert.ok(applySrc.includes("emailThreadCommentClientMutationAllowed"));
+    assert.ok(applySrc.includes("EMAIL_THREAD_COMMENT_NOT_OWNED"));
+    assert.ok(applySrc.includes("acknowledgeInboxUpdate"));
+    // FK validation stays in the shared REST writer (no duplicate rules).
+    assert.ok(applySrc.includes("updateEmailThreadMetadata"));
   });
 
   it("routes call isRestLeaderFirstWrite for transactions and email comments", () => {

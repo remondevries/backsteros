@@ -39,8 +39,19 @@ export type SanitizePowerSyncEmailResult =
   | { ok: false; skipReason: string };
 
 /**
+ * Client may edit/delete only comments authored as `user` (never agent notes).
+ * Used by apply-sync-change for PowerSync uploads.
+ */
+export function emailThreadCommentClientMutationAllowed(
+  author: string | null | undefined,
+): boolean {
+  return author === "user";
+}
+
+/**
  * Strip server-owned fields; reject client thread inserts/deletes.
- * Comments: keep body (+ email_thread_id for create); force author=user.
+ * Comments: keep body (+ email_thread_id for create); force author=user on insert.
+ * inbox_updated_at: only clear-to-null (or acknowledge_inbox_update=true).
  */
 export function sanitizePowerSyncEmailUpload(
   entry: PowerSyncBatchEntry,
@@ -56,6 +67,27 @@ export function sanitizePowerSyncEmailUpload(
         data[key] = value;
       }
     }
+
+    // Safe clear of the Updated marker only — never set an arbitrary timestamp.
+    const ack =
+      raw.acknowledge_inbox_update === true ||
+      raw.acknowledge_inbox_update === 1 ||
+      raw.acknowledgeInboxUpdate === true ||
+      raw.acknowledgeInboxUpdate === 1;
+    const inboxUpdatedRaw =
+      raw.inbox_updated_at !== undefined
+        ? raw.inbox_updated_at
+        : raw.inboxUpdatedAt;
+    if (ack || inboxUpdatedRaw === null) {
+      data.inbox_updated_at = null;
+      data.acknowledge_inbox_update = true;
+    } else if (inboxUpdatedRaw !== undefined) {
+      return {
+        ok: false,
+        skipReason: "EMAIL_THREAD_INBOX_UPDATED_SET_FORBIDDEN",
+      };
+    }
+
     // Never allow client PUT to invent a thread — treat as PATCH of metadata.
     return {
       ok: true,
@@ -80,7 +112,17 @@ export function sanitizePowerSyncEmailUpload(
     } else if (typeof raw.emailThreadId === "string") {
       data.email_thread_id = raw.emailThreadId;
     }
-    // Author is server-derived for client uploads — never trust "agent".
+    // Soft-delete via deleted_at is allowed; other server fields stay stripped.
+    if (raw.deleted_at === null || typeof raw.deleted_at === "string") {
+      data.deleted_at = raw.deleted_at;
+    } else if (
+      raw.deletedAt === null ||
+      typeof raw.deletedAt === "string"
+    ) {
+      data.deleted_at = raw.deletedAt;
+    }
+    // Author is server-derived for client creates — never trust "agent".
+    // Existing-row edit ownership is enforced in apply-sync-change.
     data.author = "user";
     return {
       ok: true,

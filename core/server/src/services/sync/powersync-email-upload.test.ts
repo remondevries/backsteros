@@ -2,8 +2,10 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import {
   EMAIL_THREAD_CLIENT_WRITABLE_KEYS,
+  emailThreadCommentClientMutationAllowed,
   sanitizePowerSyncEmailUpload,
 } from "./powersync-email-upload.js";
+import { POWERSYNC_SKIPPABLE_ERRORS } from "./payload-mappers.js";
 
 describe("sanitizePowerSyncEmailUpload", () => {
   it("lists the client-writable email_threads columns", () => {
@@ -47,7 +49,6 @@ describe("sanitizePowerSyncEmailUpload", () => {
         thread_key: "thr-evil",
         number: 999,
         message_parties: "{}",
-        inbox_updated_at: "2026-11-30T00:00:00.000Z",
         last_processed_inbound_message_id: "msg-x",
         last_processed_inbound_at: "2026-11-30T00:00:00.000Z",
       },
@@ -64,6 +65,47 @@ describe("sanitizePowerSyncEmailUpload", () => {
         contact_id: "c2",
         organization_id: "o1",
       });
+    }
+  });
+
+  it("allows clearing inbox_updated_at to null via acknowledge flag", () => {
+    const result = sanitizePowerSyncEmailUpload({
+      table: "email_threads",
+      op: "PATCH",
+      id: "et-1",
+      data: {
+        status: "triage",
+        acknowledge_inbox_update: true,
+      },
+    });
+    assert.equal(result.ok, true);
+    if (result.ok) {
+      assert.equal(result.entry.data?.inbox_updated_at, null);
+      assert.equal(result.entry.data?.acknowledge_inbox_update, true);
+    }
+  });
+
+  it("allows inbox_updated_at null but rejects setting a timestamp", () => {
+    const clear = sanitizePowerSyncEmailUpload({
+      table: "email_threads",
+      op: "PATCH",
+      id: "et-1",
+      data: { inbox_updated_at: null },
+    });
+    assert.equal(clear.ok, true);
+    if (clear.ok) {
+      assert.equal(clear.entry.data?.inbox_updated_at, null);
+    }
+
+    const set = sanitizePowerSyncEmailUpload({
+      table: "email_threads",
+      op: "PATCH",
+      id: "et-1",
+      data: { inbox_updated_at: "2026-11-30T00:00:00.000Z" },
+    });
+    assert.equal(set.ok, false);
+    if (!set.ok) {
+      assert.equal(set.skipReason, "EMAIL_THREAD_INBOX_UPDATED_SET_FORBIDDEN");
     }
   });
 
@@ -113,6 +155,30 @@ describe("sanitizePowerSyncEmailUpload", () => {
     assert.equal(result.ok, true);
     if (result.ok) {
       assert.equal(result.entry, entry);
+    }
+  });
+});
+
+describe("email thread comment ownership + FK skippable errors", () => {
+  it("allows mutation only when author is user", () => {
+    assert.equal(emailThreadCommentClientMutationAllowed("user"), true);
+    assert.equal(emailThreadCommentClientMutationAllowed("agent"), false);
+    assert.equal(emailThreadCommentClientMutationAllowed(null), false);
+    assert.equal(emailThreadCommentClientMutationAllowed(undefined), false);
+  });
+
+  it("lists ownership and FK errors as PowerSync-skippable", () => {
+    for (const code of [
+      "EMAIL_THREAD_COMMENT_NOT_OWNED",
+      "EMAIL_THREAD_INBOX_UPDATED_SET_FORBIDDEN",
+      "ORGANIZATION_NOT_FOUND",
+      "CONTACT_NOT_FOUND",
+      "PROJECT_NOT_FOUND",
+    ]) {
+      assert.ok(
+        POWERSYNC_SKIPPABLE_ERRORS.has(code),
+        `${code} must be PowerSync-skippable`,
+      );
     }
   });
 });
