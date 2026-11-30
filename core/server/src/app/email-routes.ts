@@ -47,6 +47,8 @@ import {
   withIdempotency,
 } from "../lib/idempotency.js";
 import { latestAgentMailOutboundAt } from "../lib/email-status-labels.js";
+import { resolveActingUserId } from "../lib/acting-user.js";
+import { emailThreadCommentClientMutationAllowed } from "../services/sync/powersync-email-upload.js";
 
 export function registerEmailRoutes(app: Hono) {
   app.get("/api/v1/email/inboxes", async (c) => {
@@ -1067,6 +1069,10 @@ export function registerEmailRoutes(app: Hono) {
           if (!row) {
             return c.json({ error: "Thread not found", code: "not_found" }, 404);
           }
+          const { invalidateAgentMailMessageListCache } = await import(
+            "../lib/agentmail-message-list-cache.js"
+          );
+          invalidateAgentMailMessageListCache(auth.workspaceId);
           if (patch.status) {
             void agentmailSettingsService.syncAgentMailEmailStatusLabel(
               auth.workspaceId,
@@ -1148,6 +1154,9 @@ export function registerEmailRoutes(app: Hono) {
       const inboxId = decodeURIComponent(c.req.param("inboxId"));
       const threadKey = decodeURIComponent(c.req.param("threadKey"));
       const input = c.req.valid("json");
+      const actingUserId = await resolveActingUserId(auth);
+      const authorUserId =
+        input.author === "agent" ? null : actingUserId;
       if (isRestLeaderFirstWrite()) {
         const commentId = newId();
         await commitRestEntityWrite({
@@ -1159,7 +1168,11 @@ export function registerEmailRoutes(app: Hono) {
             commentId,
             inboxId,
             threadKey,
-            { body: input.body, author: input.author },
+            {
+              body: input.body,
+              author: input.author,
+              authorUserId,
+            },
           ),
         });
         const row = await emailThreadsService.getEmailThreadCommentRow(
@@ -1178,6 +1191,7 @@ export function registerEmailRoutes(app: Hono) {
             emailThreadId: row.emailThreadId,
             body: row.body ?? "",
             author: row.author === "agent" ? "agent" : "user",
+            authorUserId: row.authorUserId ?? null,
             createdAt: row.createdAt.toISOString(),
             updatedAt: row.updatedAt.toISOString(),
           },
@@ -1188,7 +1202,7 @@ export function registerEmailRoutes(app: Hono) {
         auth.workspaceId,
         inboxId,
         threadKey,
-        { body: input.body, author: input.author },
+        { body: input.body, author: input.author, authorUserId },
       );
       const dbRow = await emailThreadsService.getEmailThreadCommentRow(
         auth.workspaceId,
@@ -1214,14 +1228,28 @@ export function registerEmailRoutes(app: Hono) {
       const threadKey = decodeURIComponent(c.req.param("threadKey"));
       const commentId = decodeURIComponent(c.req.param("commentId"));
       const body = c.req.valid("json").body;
-      if (isRestLeaderFirstWrite()) {
-        const existing = await emailThreadsService.getEmailThreadCommentRow(
+      const existingForAuth =
+        await emailThreadsService.getEmailThreadCommentRow(
           auth.workspaceId,
           commentId,
         );
-        if (!existing || existing.deletedAt) {
-          return c.json({ error: "Comment not found", code: "not_found" }, 404);
-        }
+      if (!existingForAuth || existingForAuth.deletedAt) {
+        return c.json({ error: "Comment not found", code: "not_found" }, 404);
+      }
+      const actingUserId = await resolveActingUserId(auth);
+      if (
+        !emailThreadCommentClientMutationAllowed({
+          author: existingForAuth.author,
+          authorUserId: existingForAuth.authorUserId,
+          actingUserId,
+        })
+      ) {
+        return c.json(
+          { error: "Comment not owned", code: "forbidden" },
+          403,
+        );
+      }
+      if (isRestLeaderFirstWrite()) {
         await commitRestEntityWrite({
           workspaceId: auth.workspaceId,
           entity: "email_thread_comment",
@@ -1246,6 +1274,7 @@ export function registerEmailRoutes(app: Hono) {
           emailThreadId: row.emailThreadId,
           body: row.body ?? "",
           author: row.author === "agent" ? "agent" : "user",
+          authorUserId: row.authorUserId ?? null,
           createdAt: row.createdAt.toISOString(),
           updatedAt: row.updatedAt.toISOString(),
         });
@@ -1286,6 +1315,19 @@ export function registerEmailRoutes(app: Hono) {
       );
       if (!existing || existing.deletedAt) {
         return c.json({ error: "Comment not found", code: "not_found" }, 404);
+      }
+      const actingUserId = await resolveActingUserId(auth);
+      if (
+        !emailThreadCommentClientMutationAllowed({
+          author: existing.author,
+          authorUserId: existing.authorUserId,
+          actingUserId,
+        })
+      ) {
+        return c.json(
+          { error: "Comment not owned", code: "forbidden" },
+          403,
+        );
       }
       if (isRestLeaderFirstWrite()) {
         await commitRestEntityWrite({

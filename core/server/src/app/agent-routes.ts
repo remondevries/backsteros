@@ -12,6 +12,10 @@ import {
 import * as agentsService from "../services/agents.js";
 import * as agentChatService from "../services/agent-chat.js";
 import {
+  agentInputTouchesIdentityFields,
+  assertMayLinkAgentIdentity,
+} from "../lib/remon-owner-session.js";
+import {
   can,
   forbidden,
   getAuth,
@@ -32,11 +36,27 @@ function canWriteAgents(auth: ReturnType<typeof getAuth>): boolean {
 /** 409 keeps `existingAgentId` so callers can point at the clashing row. */
 function agentWriteErrorResponse(c: Context, error: unknown, fallback: string) {
   const message = error instanceof Error ? error.message : fallback;
-  const meta = (error ?? {}) as { status?: unknown; existingAgentId?: unknown };
+  const meta = (error ?? {}) as {
+    status?: unknown;
+    existingAgentId?: unknown;
+    code?: unknown;
+  };
   if (meta.status === 409 && typeof meta.existingAgentId === "string") {
     return c.json(
       { error: message, code: "conflict", existingAgentId: meta.existingAgentId },
       409,
+    );
+  }
+  if (meta.status === 403 || meta.code === "forbidden") {
+    return c.json(
+      {
+        error:
+          message === "AGENT_IDENTITY_LINK_FORBIDDEN"
+            ? "Only the owner session may link agent identity fields"
+            : message,
+        code: "forbidden",
+      },
+      403,
     );
   }
   return c.json({ error: message, code: "bad_request" }, 400);
@@ -159,6 +179,9 @@ export function registerAgentRoutes(app: Hono) {
       );
     }
     try {
+      if (agentInputTouchesIdentityFields(parsed.data)) {
+        await assertMayLinkAgentIdentity({ auth });
+      }
       const created = await agentsService.createAgent(
         auth.workspaceId,
         parsed.data,
@@ -186,6 +209,9 @@ export function registerAgentRoutes(app: Hono) {
       );
     }
     try {
+      if (agentInputTouchesIdentityFields(parsed.data)) {
+        await assertMayLinkAgentIdentity({ auth });
+      }
       const updated = await agentsService.updateAgent(
         auth.workspaceId,
         c.req.param("agentId"),

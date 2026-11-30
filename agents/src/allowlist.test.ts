@@ -71,6 +71,15 @@ test("allows file-task mailbox on the public door", () => {
   );
 });
 
+test("allows Google Calendar and Chatwoot inbound webhooks on the public door", () => {
+  assert.equal(
+    isRouteAllowed("POST", "/api/v1/webhooks/google-calendar"),
+    true,
+  );
+  assert.equal(isRouteAllowed("POST", "/api/v1/webhooks/chatwoot"), true);
+  assert.equal(isRouteAllowed("POST", "/api/v1/webhooks/agentmail"), true);
+});
+
 test("does not proxy non-v1 paths", () => {
   assert.equal(isRouteAllowed("GET", "/health"), false);
   assert.equal(isRouteAllowed("GET", "/openapi.json"), false);

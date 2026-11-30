@@ -19,6 +19,10 @@ import {
   users,
   workspaces,
 } from "../db/schema.js";
+import {
+  reloadRemonSessionApiKeyIdsFromEnv,
+  setRemonSessionApiKeyIdsForTests,
+} from "../lib/acting-user.js";
 import { apiKeyLookupPrefix, hashApiKey } from "../lib/crypto.js";
 import { AGENT_CHAT_WEBHOOK_SECRET_HEADER } from "../lib/agent-chat-webhook.js";
 
@@ -34,6 +38,7 @@ const newSecret = (kind: "live" | "agent" = "live") =>
     : `sk_live_${randomUUID().replaceAll("-", "")}`;
 
 after(async () => {
+  reloadRemonSessionApiKeyIdsFromEnv();
   await sqlClient.end();
 });
 
@@ -154,6 +159,8 @@ test("OS-151/150 agents + chat loop: secret write-only, webhook fire, agent repl
     scopes: [...AGENT_API_KEY_SCOPES],
     contactId,
   });
+  // Owner-session stand-in so identity linking (apiKeyId/contactId) is allowed.
+  setRemonSessionApiKeyIdsForTests([ownerKeyId]);
 
   // Create agent with webhook secret — response must never echo plaintext.
   const created = await json(app, "/api/v1/agents", ownerSecret, {

@@ -4,7 +4,10 @@ import { describe, it } from "node:test";
 import type { AuthContext } from "../middleware/auth.js";
 import { writeActorForComment, writeActorFromAuth } from "./write-actor.js";
 
-function apiKeyAuth(contactId: string | null = "key-contact"): AuthContext {
+function apiKeyAuth(
+  contactId: string | null = "key-contact",
+  scopes: string[] = ["tasks:write"],
+): AuthContext {
   return {
     kind: "api_key",
     workspaceId: "ws",
@@ -13,15 +16,16 @@ function apiKeyAuth(contactId: string | null = "key-contact"): AuthContext {
     apiKeyId: "key-1",
     contactId,
     membershipRole: null,
-    scopes: ["tasks:write"],
+    scopes: scopes as AuthContext["scopes"],
   };
 }
 
 describe("writeActorForComment", () => {
-  it("lets API-key callers attribute comments to a portal contact", () => {
-    const actor = writeActorForComment(apiKeyAuth("key-contact"), {
-      authorContactId: "portal-contact",
-    });
+  it("lets portal-scoped keys attribute comments to a client contact", () => {
+    const actor = writeActorForComment(
+      apiKeyAuth(null, ["tasks:write", "portal"]),
+      { authorContactId: "portal-contact" },
+    );
     assert.deepEqual(actor, {
       userId: null,
       contactId: "portal-contact",
@@ -29,19 +33,37 @@ describe("writeActorForComment", () => {
     });
   });
 
+  it("allows override only when it matches the key's own contact", () => {
+    const actor = writeActorForComment(apiKeyAuth("key-contact"), {
+      authorContactId: "key-contact",
+    });
+    assert.deepEqual(actor, {
+      userId: null,
+      contactId: "key-contact",
+      kind: "contact",
+    });
+  });
+
+  it("ignores spoofed authorContactId that is not the key contact", () => {
+    const actor = writeActorForComment(apiKeyAuth("key-contact"), {
+      authorContactId: "remon-or-judith",
+    });
+    assert.deepEqual(actor, writeActorFromAuth(apiKeyAuth("key-contact")));
+  });
+
   it("falls back to the API key contact when no authorContactId is sent", () => {
     const actor = writeActorForComment(apiKeyAuth("key-contact"), {});
     assert.deepEqual(actor, writeActorFromAuth(apiKeyAuth("key-contact")));
   });
 
-  it("lets authorContactId win over activityActor agent", () => {
+  it("does not let spoofed authorContactId win over activityActor agent", () => {
     const actor = writeActorForComment(apiKeyAuth("key-contact"), {
       activityActor: "agent",
       authorContactId: "portal-contact",
     });
     assert.deepEqual(actor, {
       userId: null,
-      contactId: "portal-contact",
+      contactId: "key-contact",
       kind: "contact",
     });
   });

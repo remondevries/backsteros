@@ -463,6 +463,7 @@ export function emailThreadCommentSnapshot(
     email_thread_id: row.emailThreadId,
     body: row.body,
     author: row.author,
+    author_user_id: row.authorUserId ?? null,
     created_at: row.createdAt.toISOString(),
     updated_at: row.updatedAt.toISOString(),
     deleted_at: row.deletedAt?.toISOString() ?? null,

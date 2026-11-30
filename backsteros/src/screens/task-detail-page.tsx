@@ -1131,12 +1131,11 @@ export function TaskDetailPage({
                 cwd={shellCwd ?? workingDirectory}
                 assigneeName={task.assigneeName}
                 linkedCommitShas={linkedCommitShas}
-                agentsPane={({ onSelectAgent }) => (
+                agentsPane={() => (
                   <TaskAgentsPanel
                     candidates={taskAgents.candidates}
                     loading={taskAgents.loading}
                     roomKnown={taskAgents.roomKnown}
-                    onSelectAgent={onSelectAgent}
                   />
                 )}
               />

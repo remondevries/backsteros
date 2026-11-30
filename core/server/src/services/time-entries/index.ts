@@ -18,6 +18,8 @@ export {
   getTimeEntry,
   listTimeEntries,
   resolveEntityContext,
+  resolveOpenEntrySessionSeconds,
+  sessionShareFromEntityTotal,
   startOpenTimeEntry,
   stopOpenTimeEntry,
   stopTimeEntryById,

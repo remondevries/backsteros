@@ -110,10 +110,16 @@ test("API keys: expiry, last-used, rotate, and audit log", async (context) => {
     [...AGENT_API_KEY_SCOPES].sort(),
   );
 
-  // Reveal returns the same secret for new keys with ciphertext
-  const revealed = await app.request(
+  // Reveal: API keys cannot read another key's secret (OS-214). Self-reveal
+  // is allowed for unbound Access keys.
+  const crossReveal = await app.request(
     `/api/v1/api-keys/${encodeURIComponent(createdBody.apiKey.id)}/secret`,
     { headers: auth },
+  );
+  assert.equal(crossReveal.status, 403);
+  const revealed = await app.request(
+    `/api/v1/api-keys/${encodeURIComponent(createdBody.apiKey.id)}/secret`,
+    { headers: { authorization: `Bearer ${createdBody.secret}` } },
   );
   assert.equal(revealed.status, 200);
   const revealedBody = (await revealed.json()) as { secret: string };
@@ -267,22 +273,28 @@ test("API keys: expiry, last-used, rotate, and audit log", async (context) => {
   assert.equal(await waitForLastUsedAddress("198.51.100.40"), "198.51.100.40");
   setSocketRemoteAddressOverrideForTests(undefined);
 
-  // Expiry change writes expiry_updated audit (and can revive later)
-  const newExpiry = new Date(Date.now() + 14 * 24 * 60 * 60 * 1000).toISOString();
+  // Expiry change writes expiry_updated audit (self-PATCH; must stay within own expiry)
+  const newExpiry = new Date(Date.now() + 3 * 24 * 60 * 60 * 1000).toISOString();
   const patchedExpiry = await app.request(
     `/api/v1/api-keys/${encodeURIComponent(createdBody.apiKey.id)}`,
     {
       method: "PATCH",
-      headers: { ...auth, "content-type": "application/json" },
+      headers: {
+        authorization: `Bearer ${createdBody.secret}`,
+        "content-type": "application/json",
+      },
       body: JSON.stringify({ expiresAt: newExpiry }),
     },
   );
-  assert.equal(patchedExpiry.status, 200);
+  assert.equal(patchedExpiry.status, 200, await patchedExpiry.clone().text());
 
-  // Rotate keeps id, changes secret
+  // Rotate keeps id, changes secret (self only — not via the admin key)
   const rotated = await app.request(
     `/api/v1/api-keys/${encodeURIComponent(createdBody.apiKey.id)}/rotate`,
-    { method: "POST", headers: auth },
+    {
+      method: "POST",
+      headers: { authorization: `Bearer ${createdBody.secret}` },
+    },
   );
   assert.equal(rotated.status, 200);
   const rotatedBody = (await rotated.json()) as {
@@ -301,7 +313,7 @@ test("API keys: expiry, last-used, rotate, and audit log", async (context) => {
 
   const revealedRotated = await app.request(
     `/api/v1/api-keys/${encodeURIComponent(rotatedBody.apiKey.id)}/secret`,
-    { headers: auth },
+    { headers: { authorization: `Bearer ${rotatedBody.secret}` } },
   );
   assert.equal(revealedRotated.status, 200);
   const revealedRotatedBody = (await revealedRotated.json()) as {
@@ -330,7 +342,7 @@ test("API keys: expiry, last-used, rotate, and audit log", async (context) => {
     name: "legacy-no-cipher",
     prefix: apiKeyLookupPrefix(legacySecret),
     keyHash: hashApiKey(legacySecret),
-    scopes: ["tasks:read"],
+    scopes: ["tasks:read", "settings:write"],
     secretCiphertext: null,
   });
   const listedLegacy = await app.request("/api/v1/api-keys", { headers: auth });
@@ -343,11 +355,18 @@ test("API keys: expiry, last-used, rotate, and audit log", async (context) => {
       ?.hasRecoverableSecret,
     false,
   );
+  // Admin API keys cannot read another key (403) even when ciphertext is missing.
   const revealLegacy = await app.request(
     `/api/v1/api-keys/${encodeURIComponent(legacyId)}/secret`,
     { headers: auth },
   );
-  assert.equal(revealLegacy.status, 404);
+  assert.equal(revealLegacy.status, 403);
+  // Self-reveal of a legacy key with no ciphertext → 404.
+  const revealLegacySelf = await app.request(
+    `/api/v1/api-keys/${encodeURIComponent(legacyId)}/secret`,
+    { headers: { authorization: `Bearer ${legacySecret}` } },
+  );
+  assert.equal(revealLegacySelf.status, 404);
 
   // Expired key is rejected for auth and for rotate
   const expiredSecret = newSecret();
@@ -359,7 +378,7 @@ test("API keys: expiry, last-used, rotate, and audit log", async (context) => {
     name: "expired-key",
     prefix: apiKeyLookupPrefix(expiredSecret),
     keyHash: hashApiKey(expiredSecret),
-    scopes: ["tasks:read"],
+    scopes: ["tasks:read", "settings:write"],
     expiresAt: new Date(Date.now() - 60_000),
   });
   const expiredRes = await app.request("/api/v1/tasks", {
@@ -367,14 +386,16 @@ test("API keys: expiry, last-used, rotate, and audit log", async (context) => {
   });
   assert.equal(expiredRes.status, 401);
 
-  const rotateExpired = await app.request(
+  // Cross-key rotate is forbidden (OS-214); expired self-auth is also 401.
+  const rotateExpiredCross = await app.request(
     `/api/v1/api-keys/${encodeURIComponent(expiredId)}/rotate`,
     { method: "POST", headers: auth },
   );
-  assert.equal(rotateExpired.status, 400);
+  assert.equal(rotateExpiredCross.status, 403);
 
-  // Revive via clearing expiry writes audit, then rotate is allowed
-  const revive = await app.request(
+  // Expired keys cannot self-auth; clear expiry in DB then self-rotate.
+  // Cross-key PATCH by the admin API key is refused (OS-214).
+  const reviveDenied = await app.request(
     `/api/v1/api-keys/${encodeURIComponent(expiredId)}`,
     {
       method: "PATCH",
@@ -382,17 +403,43 @@ test("API keys: expiry, last-used, rotate, and audit log", async (context) => {
       body: JSON.stringify({ expiresAt: null }),
     },
   );
-  assert.equal(revive.status, 200);
+  assert.equal(reviveDenied.status, 403);
+  await db
+    .update(apiKeys)
+    .set({ expiresAt: null, updatedAt: new Date() })
+    .where(eq(apiKeys.id, expiredId));
+  await db.insert(apiKeyAuditLogs).values({
+    id: id("audit"),
+    workspaceId,
+    apiKeyId: expiredId,
+    apiKeyName: "expired-key",
+    action: "expiry_updated",
+    actorUserId: userId,
+    actorKind: "local_shell",
+    actorApiKeyId: null,
+    address: null,
+  });
   const rotateAfterRevive = await app.request(
     `/api/v1/api-keys/${encodeURIComponent(expiredId)}/rotate`,
-    { method: "POST", headers: auth },
+    {
+      method: "POST",
+      headers: { authorization: `Bearer ${expiredSecret}` },
+    },
   );
   assert.equal(rotateAfterRevive.status, 200);
 
-  // Revoke writes audit
-  const revoked = await app.request(
+  // Cross-key revoke is forbidden; self-revoke writes audit.
+  const crossRevoke = await app.request(
     `/api/v1/api-keys/${encodeURIComponent(createdBody.apiKey.id)}`,
     { method: "DELETE", headers: auth },
+  );
+  assert.equal(crossRevoke.status, 403);
+  const revoked = await app.request(
+    `/api/v1/api-keys/${encodeURIComponent(createdBody.apiKey.id)}`,
+    {
+      method: "DELETE",
+      headers: { authorization: `Bearer ${rotatedBody.secret}` },
+    },
   );
   assert.equal(revoked.status, 204);
 
@@ -497,24 +544,30 @@ test("API keys: settings-write key cannot extend expiry beyond its own", async (
     body: JSON.stringify({
       name: "ok-key",
       kind: "access",
-      scopes: ["tasks:read"],
+      scopes: ["tasks:read", "settings:write"],
       expiresAt: okExpiry,
     }),
   });
   assert.equal(ok.status, 201);
-  const okBody = (await ok.json()) as { apiKey: { id: string } };
+  const okBody = (await ok.json()) as {
+    apiKey: { id: string };
+    secret: string;
+  };
 
   const patchTooFar = await app.request(
     `/api/v1/api-keys/${encodeURIComponent(okBody.apiKey.id)}`,
     {
       method: "PATCH",
-      headers: auth,
+      headers: {
+        authorization: `Bearer ${okBody.secret}`,
+        "content-type": "application/json",
+      },
       body: JSON.stringify({ expiresAt: tooFar }),
     },
   );
   assert.equal(patchTooFar.status, 400);
 
-  // Rotate of a never-expiring key must also be clamped (kept expiresAt outlives actor).
+  // Cross-key rotate of a never-expiring key is forbidden (OS-214).
   const immortalId = id("key");
   const immortalSecret = newSecret();
   await db.insert(apiKeys).values({
@@ -524,19 +577,22 @@ test("API keys: settings-write key cannot extend expiry beyond its own", async (
     name: "immortal-key",
     prefix: apiKeyLookupPrefix(immortalSecret),
     keyHash: hashApiKey(immortalSecret),
-    scopes: ["tasks:read"],
+    scopes: ["tasks:read", "settings:write"],
     expiresAt: null,
   });
   const rotateImmortal = await app.request(
     `/api/v1/api-keys/${encodeURIComponent(immortalId)}/rotate`,
     { method: "POST", headers: auth },
   );
-  assert.equal(rotateImmortal.status, 400);
+  assert.equal(rotateImmortal.status, 403);
 
-  // Rotate of a key within the actor's expiry window is allowed.
+  // Self-rotate of a manage-capable key within its own expiry window is allowed.
   const rotateOk = await app.request(
     `/api/v1/api-keys/${encodeURIComponent(okBody.apiKey.id)}/rotate`,
-    { method: "POST", headers: auth },
+    {
+      method: "POST",
+      headers: { authorization: `Bearer ${okBody.secret}` },
+    },
   );
   assert.equal(rotateOk.status, 200);
 });

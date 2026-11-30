@@ -1060,13 +1060,29 @@ export async function autoStopTaskTimerOnStatus(
   trackedDurationSeconds: number | null;
 } | null> {
   const open = await findOpenTaskTimerStart(workspaceId, taskId, executor);
-  if (!open) return null;
+  // Always prefer the ledger open row for duration — activity start time +
+  // wall clock would inflate multi-day abandoned timers (PF-52 / BF-2).
+  const ledgerOpen = await timeEntryService.findOpenTimeEntry(
+    workspaceId,
+    "task",
+    taskId,
+    executor as unknown as timeEntryService.DbExecutor,
+  );
+  if (!open && !ledgerOpen) return null;
 
-  const startedMs = open.createdAt.getTime();
-  const sessionSeconds =
-    Number.isFinite(startedMs) && startedMs > 0
-      ? Math.max(0, Math.floor((now.getTime() - startedMs) / 1000))
-      : 0;
+  const sessionSeconds = ledgerOpen
+    ? timeEntryService.resolveOpenEntrySessionSeconds({
+        startedAt: ledgerOpen.startedAt,
+        updatedAt: ledgerOpen.updatedAt,
+        durationSeconds: ledgerOpen.durationSeconds ?? 0,
+        now,
+      })
+    : timeEntryService.resolveOpenEntrySessionSeconds({
+        startedAt: open!.createdAt,
+        updatedAt: open!.createdAt,
+        durationSeconds: 0,
+        now,
+      });
 
   const previousStoppedSecondsSum = await sumStoppedTimerDurationSeconds(
     workspaceId,

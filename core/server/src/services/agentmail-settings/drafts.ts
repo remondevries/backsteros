@@ -888,6 +888,11 @@ export async function upsertEmailConceptReply(
     draft,
   );
 
+  const { invalidateAgentMailMessageListCache } = await import(
+    "../../lib/agentmail-message-list-cache.js"
+  );
+  invalidateAgentMailMessageListCache(workspaceId);
+
   return {
     draftId: draft.draftId,
     inboxId: draft.inboxId,
@@ -919,7 +924,8 @@ export async function upsertEmailComposeDraft(
     wrap?: boolean;
   },
 ): Promise<EmailComposeDraftResponse> {
-  const { apiKey, inboxIds } = await getAgentMailCredentials(workspaceId);
+  const { apiKey, inboxIds } =
+    await agentMailDraftLifecycleDeps.getCredentials(workspaceId);
   if (!apiKey) {
     throw new AgentMailApiError(400, "", "AgentMail API key is not configured");
   }
@@ -941,7 +947,10 @@ export async function upsertEmailComposeDraft(
   }
 
   const client = new AgentMailClient({ apiKey });
-  const templates = await getEmailReplyTemplatesForInbox(workspaceId, inboxId);
+  const templates = await agentMailDraftLifecycleDeps.getTemplates(
+    workspaceId,
+    inboxId,
+  );
   const composeSessionId =
     input.composeSessionId?.trim() || crypto.randomUUID();
   const toList = normalizeComposeRecipients(input.to);
@@ -973,6 +982,11 @@ export async function upsertEmailComposeDraft(
     draft,
     null,
   );
+
+  const { invalidateAgentMailMessageListCache } = await import(
+    "../../lib/agentmail-message-list-cache.js"
+  );
+  invalidateAgentMailMessageListCache(workspaceId);
 
   return {
     draftId: draft.draftId,
@@ -1218,10 +1232,19 @@ export async function deleteAgentMailDraft(
       draft.draftId,
     );
 
+    const { invalidateAgentMailMessageListCache } = await import(
+      "../../lib/agentmail-message-list-cache.js"
+    );
+    invalidateAgentMailMessageListCache(workspaceId);
+
     return { inboxId: draft.inboxId, draftId: draft.draftId };
   }
 
   await removeDraftEmailThreadMetadata(workspaceId, inboxId, draftId);
+  const { invalidateAgentMailMessageListCache } = await import(
+    "../../lib/agentmail-message-list-cache.js"
+  );
+  invalidateAgentMailMessageListCache(workspaceId);
   return { inboxId, draftId };
 }
 
@@ -1407,6 +1430,10 @@ export async function updateAgentMailDraft(
       updated.inboxId,
       updated,
     );
+    const { invalidateAgentMailMessageListCache } = await import(
+      "../../lib/agentmail-message-list-cache.js"
+    );
+    invalidateAgentMailMessageListCache(workspaceId);
     return mapDraftDetailForApi({
       draft: updated,
       replyFrom: replyFrom || nextTo[0] || "",
@@ -1471,6 +1498,10 @@ export async function updateAgentMailDraft(
     updated.inboxId,
     updated,
   );
+  const { invalidateAgentMailMessageListCache } = await import(
+    "../../lib/agentmail-message-list-cache.js"
+  );
+  invalidateAgentMailMessageListCache(workspaceId);
   return mapDraftDetailForApi({
     draft: updated,
     replyFrom: replyFrom || nextTo[0] || "",
@@ -1573,6 +1604,11 @@ export async function addAgentMailDraftAttachment(
     add_attachments: [payload],
   });
 
+  const { invalidateAgentMailMessageListCache } = await import(
+    "../../lib/agentmail-message-list-cache.js"
+  );
+  invalidateAgentMailMessageListCache(workspaceId);
+
   return reloadDraftDetailForApi(
     workspaceId,
     client,
@@ -1627,6 +1663,11 @@ export async function removeAgentMailDraftAttachment(
   const updated = await client.updateDraft(draft.inboxId, draft.draftId, {
     remove_attachments: [targetId],
   });
+
+  const { invalidateAgentMailMessageListCache } = await import(
+    "../../lib/agentmail-message-list-cache.js"
+  );
+  invalidateAgentMailMessageListCache(workspaceId);
 
   return reloadDraftDetailForApi(
     workspaceId,

@@ -754,7 +754,7 @@ export type TaskActivityCommentMutations = {
   ) => Promise<TaskComment>;
   patch: (
     commentId: string,
-    patch: { body?: string; resolvedAt?: string | null },
+    patch: { body?: string; resolved?: boolean },
     existing: TaskComment,
   ) => Promise<TaskComment>;
   delete: (comment: TaskComment, replyIds: string[]) => Promise<void>;
@@ -1303,7 +1303,7 @@ export function TaskActivityPanel({
   const patchComment = useCallback(
     async (
       commentId: string,
-      patch: { body?: string; resolvedAt?: string | null },
+      patch: { body?: string; resolved?: boolean },
     ) => {
       setSavingCommentId(commentId);
       setError(null);
@@ -1390,13 +1390,13 @@ export function TaskActivityPanel({
             entry.resolvedAt != null,
         );
         for (const other of others) {
-          const cleared = await patchComment(other.id, { resolvedAt: null });
+          const cleared = await patchComment(other.id, { resolved: false });
           if (!cleared) return;
         }
       }
 
       const updated = await patchComment(comment.id, {
-        resolvedAt: nextResolved ? new Date().toISOString() : null,
+        resolved: nextResolved,
       });
       if (!updated) return;
 

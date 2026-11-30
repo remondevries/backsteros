@@ -45,6 +45,18 @@ describe("bunq-sync ownership (OS-171)", () => {
       /if \(shouldForwardBunqSyncToCloud\(\)\) \{[\s\S]*?return forwardBunqSyncToCloud/,
     );
   });
+
+  it("wraps local bunq fetch in a per-account overlap lock", () => {
+    const src = readFileSync(
+      join(dirname(fileURLToPath(import.meta.url)), "bunq-sync.ts"),
+      "utf8",
+    );
+    assert.match(src, /tryAcquireBunqTransactionSyncLock/);
+    assert.match(src, /releaseBunqTransactionSyncLock/);
+    assert.match(src, /sync_in_progress/);
+    // Manual route entrypoint name is unchanged.
+    assert.match(src, /export async function syncBankAccountFromBunq/);
+  });
 });
 
 describe("bunq-sync-map", () => {

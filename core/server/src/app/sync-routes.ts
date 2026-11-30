@@ -5,6 +5,7 @@ import { z } from "zod";
 
 import type { AuthContext } from "../middleware/auth.js";
 import { resolveAuth } from "../middleware/auth.js";
+import { resolveActingUserId } from "../lib/acting-user.js";
 import {
   canMintPowerSyncToken,
   getPowerSyncAudience,
@@ -103,15 +104,31 @@ async function withOwnerShellOrPowerSyncAuth(c: Context, next: Next) {
         typeof verified.payload.sub === "string" &&
         typeof verified.payload.workspace_id === "string"
       ) {
+        const jwtUserId =
+          typeof verified.payload.user_id === "string" &&
+          verified.payload.user_id.trim()
+            ? verified.payload.user_id.trim()
+            : null;
+        const jwtContactId =
+          typeof verified.payload.contact_id === "string" &&
+          verified.payload.contact_id.trim()
+            ? verified.payload.contact_id.trim()
+            : null;
+        const jwtScopes = Array.isArray(verified.payload.scopes)
+          ? verified.payload.scopes.filter(
+              (scope): scope is string =>
+                typeof scope === "string" && scope.trim().length > 0,
+            )
+          : [];
         c.set("auth", {
           kind: "powersync",
-          userId: null,
+          userId: jwtUserId,
           clerkUserId: verified.payload.sub,
           apiKeyId: null,
-          contactId: null,
+          contactId: jwtContactId,
           workspaceId: verified.payload.workspace_id,
           membershipRole: "member",
-          scopes: [],
+          scopes: jwtScopes as AuthContext["scopes"],
         } satisfies AuthContext);
         await next();
         return;
@@ -211,9 +228,19 @@ export function registerSyncRoutes(app: Hono) {
       );
     }
 
+    // OS-213/214: JWT user_id must be the acting user (agent actor), never the
+    // minting owner Remon when an agent/service key requests the token.
+    // contact_id preserves contact-fallback ownership on /powersync/write.
+    const actingUserId = await resolveActingUserId(auth);
     const token = await signPowerSyncToken(
       powerSyncSubject(auth),
       auth.workspaceId,
+      {
+        userId: actingUserId,
+        contactId: auth.contactId,
+        // API key mints carry scopes so /write cannot exceed the key.
+        scopes: auth.kind === "api_key" ? auth.scopes : null,
+      },
     );
     return c.json({
       endpoint,
@@ -229,13 +256,22 @@ export function registerSyncRoutes(app: Hono) {
       const body = c.req.valid("json");
 
       try {
-        await syncService.applyPowerSyncBatch({
-          workspaceId: getAuth(c).workspaceId,
+        const auth = getAuth(c);
+        const actingUserId = await resolveActingUserId(auth);
+        const result = await syncService.applyPowerSyncBatch({
+          workspaceId: auth.workspaceId,
           deviceId: body.device_id,
           mutationId: body.mutation_id,
+          actingUserId,
+          actingContactId: auth.contactId,
+          actingScopes: auth.scopes,
           batch: body.batch,
         });
-        return c.json({ ok: true });
+        return c.json({
+          ok: true,
+          duplicate: result.duplicate,
+          skipped: result.skipped,
+        });
       } catch (error) {
         if (error instanceof Error && error.message === "PROJECT_KEY_EXISTS") {
           return c.json(

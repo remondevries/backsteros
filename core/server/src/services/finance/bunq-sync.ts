@@ -35,6 +35,10 @@ import {
   type FinancialTransactionSyncCreateInput,
 } from "./finance.js";
 import { mapBunqPaymentToLedgerRow } from "./bunq-sync-map.js";
+import {
+  releaseBunqTransactionSyncLock,
+  tryAcquireBunqTransactionSyncLock,
+} from "./bunq-transaction-sync-lock.js";
 
 export {
   bunqPaymentFingerprint,
@@ -66,6 +70,7 @@ export async function syncBankAccountFromBunq(
 
   if (shouldForwardBunqSyncToCloud()) {
     // No local bunq HTTP — cloud owns ingestion; ledger rows replicate back.
+    // Overlap guarding happens on cloud-core inside runBunqSyncLocally.
     return forwardBunqSyncToCloud({
       workspaceId,
       bankAccountId,
@@ -78,6 +83,30 @@ export async function syncBankAccountFromBunq(
 
 /** Cloud / standalone path — calls bunq from this host's egress IP. */
 export async function runBunqSyncLocally(
+  workspaceId: string,
+  bankAccountId: string,
+  accountType: string,
+): Promise<BunqBankAccountSyncResult> {
+  if (!tryAcquireBunqTransactionSyncLock(bankAccountId)) {
+    throw new BunqApiError(
+      409,
+      "",
+      "bunq sync already in progress for this account",
+      "sync_in_progress",
+    );
+  }
+  try {
+    return await runBunqSyncLocallyUnlocked(
+      workspaceId,
+      bankAccountId,
+      accountType,
+    );
+  } finally {
+    releaseBunqTransactionSyncLock(bankAccountId);
+  }
+}
+
+async function runBunqSyncLocallyUnlocked(
   workspaceId: string,
   bankAccountId: string,
   accountType: string,

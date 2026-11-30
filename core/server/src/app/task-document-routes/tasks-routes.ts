@@ -57,6 +57,26 @@ import {
   zValidator,
 } from "../route-deps.js";
 import type { Hono } from "../route-deps.js";
+import { resolveActingUserId } from "../../lib/acting-user.js";
+import type { TaskWriteActor } from "../../lib/write-actor.js";
+
+async function commentActorFromAuth(
+  auth: ReturnType<typeof getAuth>,
+  options?: {
+    activityActor?: "user" | "agent";
+    authorContactId?: string | null;
+  },
+): Promise<TaskWriteActor> {
+  const actingUserId = await resolveActingUserId(auth);
+  if (actingUserId) {
+    return {
+      userId: actingUserId,
+      contactId: auth.contactId,
+      kind: "user",
+    };
+  }
+  return writeActorForComment(auth, options);
+}
 
 /** Task CRUD, listing, batch/reorder/move/triage and timers. */
 export function registerTasksRoutes(app: Hono) {
@@ -473,7 +493,7 @@ export function registerTasksRoutes(app: Hono) {
               commentId = newId();
               const profile = await taskCommentService.resolveWriteActorProfile(
                 auth.workspaceId,
-                writeActorForComment(auth, { activityActor }),
+                await commentActorFromAuth(auth, { activityActor }),
                 db,
               );
               changes.push({
@@ -537,7 +557,7 @@ export function registerTasksRoutes(app: Hono) {
                   auth.workspaceId,
                   taskRow.id,
                   { body: inlineComment.body, activityActor },
-                  writeActorForComment(auth, { activityActor }),
+                  await commentActorFromAuth(auth, { activityActor }),
                   tx,
                 );
               }
@@ -826,7 +846,7 @@ export function registerTasksRoutes(app: Hono) {
             commentId = newId();
             const profile = await taskCommentService.resolveWriteActorProfile(
               auth.workspaceId,
-              writeActorForComment(auth, { activityActor }),
+              await commentActorFromAuth(auth, { activityActor }),
               db,
             );
             changes.push({
@@ -883,7 +903,7 @@ export function registerTasksRoutes(app: Hono) {
                 auth.workspaceId,
                 taskId,
                 { body: inlineComment.body, activityActor },
-                writeActorForComment(auth, { activityActor }),
+                await commentActorFromAuth(auth, { activityActor }),
                 tx,
               );
             }

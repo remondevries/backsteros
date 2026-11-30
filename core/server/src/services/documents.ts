@@ -618,7 +618,7 @@ export async function updateDocument(
     }
   }
 
-  const [row] = await executor
+  const [updated] = await executor
     .update(documents)
     .set({
       title: nextTitle,
@@ -635,12 +635,7 @@ export async function updateDocument(
       contactIds: input.contactIds,
       placementFolderId: input.placementFolderId,
       ...(input.projectId !== undefined ? { projectId: input.projectId } : {}),
-      ...(input.trackedMinutes !== undefined
-        ? { trackedMinutes: input.trackedMinutes }
-        : {}),
-      ...(input.trackedDurationSeconds !== undefined
-        ? { trackedDurationSeconds: input.trackedDurationSeconds }
-        : {}),
+      // Duration cache is recomputed from time_entries (apply below).
       ...(nextLastTrackedAt !== undefined
         ? { lastTrackedAt: nextLastTrackedAt }
         : {}),
@@ -649,6 +644,7 @@ export async function updateDocument(
     .where(and(eq(documents.workspaceId, workspaceId), eq(documents.id, id)))
     .returning();
 
+  let row = updated;
   if (row) {
     if (
       trackedDurationTouched &&
@@ -665,6 +661,14 @@ export async function updateDocument(
         },
         executor as unknown as timeEntryService.DbExecutor,
       );
+      const refreshed = await executor
+        .select()
+        .from(documents)
+        .where(
+          and(eq(documents.workspaceId, workspaceId), eq(documents.id, id)),
+        )
+        .limit(1);
+      if (refreshed[0]) row = refreshed[0];
     }
     bumpAgentSearchCache(workspaceId);
   }

@@ -464,11 +464,19 @@ export async function createTaskComment(
   } satisfies TaskCommentListRow;
 }
 
+/**
+ * Public REST/PowerSync updates use `resolved` (boolean intent).
+ * Replication/leader payloads may still pass absolute `resolvedAt`.
+ */
+export type UpdateTaskCommentWriteInput = UpdateTaskCommentInput & {
+  resolvedAt?: string | null;
+};
+
 export async function updateTaskComment(
   workspaceId: string,
   taskId: string,
   commentId: string,
-  input: UpdateTaskCommentInput,
+  input: UpdateTaskCommentWriteInput,
   executor: DbExecutor = db,
 ) {
   const [existing] = await executor
@@ -497,8 +505,18 @@ export async function updateTaskComment(
     patch.body = input.body.trim();
   }
 
-  if (input.resolvedAt !== undefined) {
+  if (input.resolved !== undefined) {
     // Only root comments own a resolvable thread.
+    if (existing.parentCommentId != null) return null;
+    // Keep existing stamp when intent matches (avoids drift on re-upload).
+    const alreadyResolved = existing.resolvedAt != null;
+    if (input.resolved === alreadyResolved) {
+      // no resolvedAt change
+    } else {
+      patch.resolvedAt = input.resolved ? new Date() : null;
+    }
+  } else if (input.resolvedAt !== undefined) {
+    // Replication / leader-first only — never from public REST schema.
     if (existing.parentCommentId != null) return null;
     patch.resolvedAt =
       input.resolvedAt == null ? null : new Date(input.resolvedAt);
@@ -518,6 +536,7 @@ export async function updateTaskComment(
 
   if (
     patch.body === undefined &&
+    input.resolved === undefined &&
     input.resolvedAt === undefined &&
     input.visibility === undefined &&
     input.authorSide === undefined

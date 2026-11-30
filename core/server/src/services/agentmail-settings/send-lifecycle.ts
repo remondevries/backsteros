@@ -66,6 +66,7 @@ import {
   removeDraftEmailThreadMetadata,
 } from "./drafts.js";
 import { invalidateAgentMailMessageDetailCache } from "../../lib/agentmail-message-detail-cache.js";
+import { invalidateAgentMailMessageListCache } from "../../lib/agentmail-message-list-cache.js";
 export async function startEmailAgentDraft(
   workspaceId: string,
   inboxId: string,
@@ -273,6 +274,8 @@ export async function startEmailAgentDraft(
     "in_progress",
   );
 
+  invalidateAgentMailMessageListCache(workspaceId);
+
   return { requestId, language };
 }
 
@@ -348,6 +351,7 @@ export async function sendAgentMailDraft(
     sent.inboxId,
     sent.messageId,
   );
+  invalidateAgentMailMessageListCache(workspaceId);
   if (draft.inReplyTo?.trim()) {
     invalidateAgentMailMessageDetailCache(
       workspaceId,

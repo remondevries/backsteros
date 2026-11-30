@@ -415,11 +415,13 @@ const email_thread_comments = new Table(
     email_thread_id: column.text,
     body: column.text,
     author: column.text,
+    author_user_id: column.text,
     ...commonDates,
   },
   {
     indexes: {
       thread: ["email_thread_id"],
+      author_user: ["author_user_id"],
       deleted_at: ["deleted_at"],
     },
   },

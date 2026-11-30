@@ -42,13 +42,20 @@ export { mergeGoogleAttendees } from "../lib/google-calendar-attendees.js";
 import {
   googleCalendarWebhookUrl,
   resolveGoogleCalendarWebhookBaseUrl,
+  shouldManageGoogleCalendarWatches,
 } from "../lib/google-calendar-webhook-url.js";
 import { softDeleteMeetingCrmActivities } from "./crm-activities.js";
 import { previewCursorApiKey } from "./cursor-settings.js";
+import {
+  releaseGoogleCalendarSyncLock,
+  tryAcquireGoogleCalendarSyncLock,
+} from "./google-calendar-sync-lock.js";
 
 export {
   googleCalendarWebhookUrl,
+  isCloudCoreForGoogleCalendarWatches,
   resolveGoogleCalendarWebhookBaseUrl,
+  shouldManageGoogleCalendarWatches,
 } from "../lib/google-calendar-webhook-url.js";
 
 export const GOOGLE_CALENDAR_PROVIDER = "google_calendar";
@@ -68,6 +75,8 @@ export type GoogleCalendarWatchChannel = {
   resourceId: string;
   expiration: string;
   token: string;
+  /** Webhook address used when the channel was created (for cloud takeover). */
+  address?: string;
 };
 
 type OAuthPending = {
@@ -165,8 +174,17 @@ function parseWatchChannels(raw: unknown): GoogleCalendarWatchChannel[] {
     const expiration =
       typeof record.expiration === "string" ? record.expiration.trim() : "";
     const token = typeof record.token === "string" ? record.token.trim() : "";
+    const address =
+      typeof record.address === "string" ? record.address.trim() : "";
     if (!calendarId || !channelId || !resourceId || !token) continue;
-    out.push({ calendarId, channelId, resourceId, expiration, token });
+    out.push({
+      calendarId,
+      channelId,
+      resourceId,
+      expiration,
+      token,
+      ...(address ? { address } : {}),
+    });
   }
   return out;
 }
@@ -214,7 +232,9 @@ export async function getGoogleCalendarSettings(
     pushChannelCount: activeChannels.length,
     pushError: webhookUrl
       ? null
-      : "Push needs a public HTTPS API URL (set GOOGLE_CALENDAR_WEBHOOK_BASE_URL, e.g. https://api.local.backsteros.com).",
+      : shouldManageGoogleCalendarWatches()
+        ? "Push needs a public HTTPS API URL (set GOOGLE_CALENDAR_WEBHOOK_BASE_URL, e.g. https://agent.backsteros.com)."
+        : "Google Calendar push watches are owned by cloud-core (set CORE_REPLICATION_ROLE=cloud + GOOGLE_CALENDAR_WEBHOOK_BASE_URL there).",
   };
 }
 
@@ -560,64 +580,137 @@ function mapEventTimes(event: GoogleCalendarEvent): {
   };
 }
 
+const SYNC_IN_PROGRESS_ERROR = "Google Calendar sync already in progress.";
+
+/**
+ * Rolling-window sync. Local-core pulls events but does not register watches;
+ * cloud-core owns push channels + renewals. Shared lock with the scheduler.
+ */
 export async function syncGoogleCalendar(
   workspaceId: string,
 ): Promise<GoogleCalendarSyncResult> {
+  if (!tryAcquireGoogleCalendarSyncLock(workspaceId)) {
+    return {
+      ok: false,
+      error: SYNC_IN_PROGRESS_ERROR,
+      upserted: 0,
+      removed: 0,
+      calendarCount: 0,
+      lastSyncedAt: null,
+    };
+  }
   try {
-    const row = await getSecretRow(workspaceId);
-    const accessToken = await getGoogleCalendarAccessToken(workspaceId);
-    const client = new GoogleCalendarClient(accessToken);
-    const calendars = await client.listCalendars();
-    const selected = selectedCalendarIds(row);
-    const targets =
-      selected.length > 0
-        ? calendars.filter((cal) => selected.includes(cal.id))
-        : calendars.filter((cal) => cal.primary);
-    const effectiveTargets =
-      targets.length > 0
-        ? targets
-        : calendars.slice(0, 1).filter((cal) => Boolean(cal.id));
+    return await syncGoogleCalendarUnlocked(workspaceId);
+  } catch (error) {
+    return {
+      ok: false,
+      error:
+        error instanceof Error
+          ? error.message
+          : "Google Calendar sync failed.",
+      upserted: 0,
+      removed: 0,
+      calendarCount: 0,
+      lastSyncedAt: null,
+    };
+  } finally {
+    releaseGoogleCalendarSyncLock(workspaceId);
+  }
+}
 
-    const now = Date.now();
-    const timeMin = new Date(
-      now - DEFAULT_SYNC_PAST_DAYS * 24 * 60 * 60 * 1000,
-    ).toISOString();
-    const timeMax = new Date(
-      now + DEFAULT_SYNC_FUTURE_DAYS * 24 * 60 * 60 * 1000,
-    ).toISOString();
+/**
+ * Same as {@link syncGoogleCalendar} but rethrows Google API errors so the
+ * cloud scheduler can back off on 429 / 5xx. Still uses the shared lock.
+ */
+export async function syncGoogleCalendarOrThrow(
+  workspaceId: string,
+): Promise<GoogleCalendarSyncResult> {
+  if (!tryAcquireGoogleCalendarSyncLock(workspaceId)) {
+    throw new GoogleCalendarApiError(SYNC_IN_PROGRESS_ERROR, 409, "");
+  }
+  try {
+    return await syncGoogleCalendarUnlocked(workspaceId);
+  } finally {
+    releaseGoogleCalendarSyncLock(workspaceId);
+  }
+}
 
-    let upserted = 0;
-    const seenIds = new Set<string>();
+async function syncGoogleCalendarUnlocked(
+  workspaceId: string,
+): Promise<GoogleCalendarSyncResult> {
+  const row = await getSecretRow(workspaceId);
+  const accessToken = await getGoogleCalendarAccessToken(workspaceId);
+  const client = new GoogleCalendarClient(accessToken);
+  const calendars = await client.listCalendars();
+  const selected = selectedCalendarIds(row);
+  const targets =
+    selected.length > 0
+      ? calendars.filter((cal) => selected.includes(cal.id))
+      : calendars.filter((cal) => cal.primary);
+  const effectiveTargets =
+    targets.length > 0
+      ? targets
+      : calendars.slice(0, 1).filter((cal) => Boolean(cal.id));
 
-    for (const calendar of effectiveTargets) {
-      const events = await client.listEvents({
-        calendarId: calendar.id,
-        timeMin,
-        timeMax,
-      });
-      for (const event of events) {
-        const externalId = event.id?.trim();
-        if (!externalId) continue;
-        if (event.status === "cancelled") continue;
-        const times = mapEventTimes(event);
-        if (!times.startAt && !times.startDate) continue;
-        const id = externalCalendarEventId(
+  const now = Date.now();
+  const timeMin = new Date(
+    now - DEFAULT_SYNC_PAST_DAYS * 24 * 60 * 60 * 1000,
+  ).toISOString();
+  const timeMax = new Date(
+    now + DEFAULT_SYNC_FUTURE_DAYS * 24 * 60 * 60 * 1000,
+  ).toISOString();
+
+  let upserted = 0;
+  const seenIds = new Set<string>();
+
+  for (const calendar of effectiveTargets) {
+    const events = await client.listEvents({
+      calendarId: calendar.id,
+      timeMin,
+      timeMax,
+    });
+    for (const event of events) {
+      const externalId = event.id?.trim();
+      if (!externalId) continue;
+      if (event.status === "cancelled") continue;
+      const times = mapEventTimes(event);
+      if (!times.startAt && !times.startDate) continue;
+      const id = externalCalendarEventId(
+        workspaceId,
+        GOOGLE_CALENDAR_PROVIDER,
+        calendar.id,
+        externalId,
+      );
+      seenIds.add(id);
+      const title = event.summary?.trim() || "(No title)";
+      const location = resolveGoogleCalendarEventLocation(event);
+      await db
+        .insert(externalCalendarEvents)
+        .values({
+          id,
           workspaceId,
-          GOOGLE_CALENDAR_PROVIDER,
-          calendar.id,
+          provider: GOOGLE_CALENDAR_PROVIDER,
+          calendarId: calendar.id,
           externalId,
-        );
-        seenIds.add(id);
-        const title = event.summary?.trim() || "(No title)";
-        const location = resolveGoogleCalendarEventLocation(event);
-        await db
-          .insert(externalCalendarEvents)
-          .values({
-            id,
-            workspaceId,
-            provider: GOOGLE_CALENDAR_PROVIDER,
-            calendarId: calendar.id,
-            externalId,
+          icalUid: event.iCalUID?.trim() || null,
+          title,
+          description: event.description?.trim() || null,
+          location,
+          status: event.status?.trim() || null,
+          htmlLink: event.htmlLink?.trim() || null,
+          startAt: times.startAt,
+          endAt: times.endAt,
+          allDay: times.allDay,
+          startDate: times.startDate,
+          endDate: times.endDate,
+          etag: event.etag?.trim() || null,
+          raw: event,
+          deletedAt: null,
+          updatedAt: new Date(),
+        })
+        .onConflictDoUpdate({
+          target: externalCalendarEvents.id,
+          set: {
             icalUid: event.iCalUID?.trim() || null,
             title,
             description: event.description?.trim() || null,
@@ -633,93 +726,75 @@ export async function syncGoogleCalendar(
             raw: event,
             deletedAt: null,
             updatedAt: new Date(),
-          })
-          .onConflictDoUpdate({
-            target: externalCalendarEvents.id,
-            set: {
-              icalUid: event.iCalUID?.trim() || null,
-              title,
-              description: event.description?.trim() || null,
-              location,
-              status: event.status?.trim() || null,
-              htmlLink: event.htmlLink?.trim() || null,
-              startAt: times.startAt,
-              endAt: times.endAt,
-              allDay: times.allDay,
-              startDate: times.startDate,
-              endDate: times.endDate,
-              etag: event.etag?.trim() || null,
-              raw: event,
-              deletedAt: null,
-              updatedAt: new Date(),
-            },
-          });
-        // Google owns schedule for linked Backster note shells (ADR-037).
-        await db
-          .update(meetings)
-          .set({
-            title,
-            location,
-            startAt: times.startAt,
-            endAt: times.endAt,
-            updatedAt: new Date(),
-          })
-          .where(
-            and(
-              eq(meetings.workspaceId, workspaceId),
-              eq(meetings.externalCalendarEventId, id),
-              isNull(meetings.deletedAt),
-            ),
-          );
-        upserted += 1;
-      }
+          },
+        });
+      // Google owns schedule for linked Backster note shells (ADR-037).
+      await db
+        .update(meetings)
+        .set({
+          title,
+          location,
+          startAt: times.startAt,
+          endAt: times.endAt,
+          updatedAt: new Date(),
+        })
+        .where(
+          and(
+            eq(meetings.workspaceId, workspaceId),
+            eq(meetings.externalCalendarEventId, id),
+            isNull(meetings.deletedAt),
+          ),
+        );
+      upserted += 1;
     }
+  }
 
-    // Soft-delete previously synced Google events in the window that vanished.
-    const existing = await db
-      .select({ id: externalCalendarEvents.id })
-      .from(externalCalendarEvents)
-      .where(
-        and(
-          eq(externalCalendarEvents.workspaceId, workspaceId),
-          eq(externalCalendarEvents.provider, GOOGLE_CALENDAR_PROVIDER),
-          isNull(externalCalendarEvents.deletedAt),
-          or(
-            and(
-              gte(externalCalendarEvents.startAt, new Date(timeMin)),
-              lte(externalCalendarEvents.startAt, new Date(timeMax)),
-            ),
-            and(
-              isNull(externalCalendarEvents.startAt),
-              gte(externalCalendarEvents.startDate, timeMin.slice(0, 10)),
-              lte(externalCalendarEvents.startDate, timeMax.slice(0, 10)),
-            ),
+  // Soft-delete previously synced Google events in the window that vanished.
+  const existing = await db
+    .select({ id: externalCalendarEvents.id })
+    .from(externalCalendarEvents)
+    .where(
+      and(
+        eq(externalCalendarEvents.workspaceId, workspaceId),
+        eq(externalCalendarEvents.provider, GOOGLE_CALENDAR_PROVIDER),
+        isNull(externalCalendarEvents.deletedAt),
+        or(
+          and(
+            gte(externalCalendarEvents.startAt, new Date(timeMin)),
+            lte(externalCalendarEvents.startAt, new Date(timeMax)),
+          ),
+          and(
+            isNull(externalCalendarEvents.startAt),
+            gte(externalCalendarEvents.startDate, timeMin.slice(0, 10)),
+            lte(externalCalendarEvents.startDate, timeMax.slice(0, 10)),
           ),
         ),
-      );
+      ),
+    );
 
-    let removed = 0;
-    const nowDate = new Date();
-    for (const rowEvent of existing) {
-      if (seenIds.has(rowEvent.id)) continue;
-      await db
-        .update(externalCalendarEvents)
-        .set({ deletedAt: nowDate, updatedAt: nowDate })
-        .where(eq(externalCalendarEvents.id, rowEvent.id));
-      removed += 1;
-    }
-
-    const lastSyncedAt = new Date();
+  let removed = 0;
+  const nowDate = new Date();
+  for (const rowEvent of existing) {
+    if (seenIds.has(rowEvent.id)) continue;
     await db
-      .update(workspaceIntegrationSecrets)
-      .set({
-        googleCalendarLastSyncedAt: lastSyncedAt,
-        updatedAt: lastSyncedAt,
-      })
-      .where(eq(workspaceIntegrationSecrets.workspaceId, workspaceId));
+      .update(externalCalendarEvents)
+      .set({ deletedAt: nowDate, updatedAt: nowDate })
+      .where(eq(externalCalendarEvents.id, rowEvent.id));
+    removed += 1;
+  }
 
-    // Renew watches off the request path so Sync / refresh returns as soon as
-    // events are written (watch round-trips otherwise delay the UI list).
+  const lastSyncedAt = new Date();
+  await db
+    .update(workspaceIntegrationSecrets)
+    .set({
+      googleCalendarLastSyncedAt: lastSyncedAt,
+      updatedAt: lastSyncedAt,
+    })
+    .where(eq(workspaceIntegrationSecrets.workspaceId, workspaceId));
+
+  // Cloud only: renew watches off the request path so Sync / refresh returns
+  // as soon as events are written. Local-core never creates competing channels.
+  if (shouldManageGoogleCalendarWatches()) {
     void ensureGoogleCalendarWatches(
       workspaceId,
       effectiveTargets.map((cal) => cal.id),
@@ -730,28 +805,16 @@ export async function syncGoogleCalendar(
         error instanceof Error ? error.message : error,
       );
     });
-
-    return {
-      ok: true,
-      error: null,
-      upserted,
-      removed,
-      calendarCount: effectiveTargets.length,
-      lastSyncedAt: lastSyncedAt.toISOString(),
-    };
-  } catch (error) {
-    return {
-      ok: false,
-      error:
-        error instanceof Error
-          ? error.message
-          : "Google Calendar sync failed.",
-      upserted: 0,
-      removed: 0,
-      calendarCount: 0,
-      lastSyncedAt: null,
-    };
   }
+
+  return {
+    ok: true,
+    error: null,
+    upserted,
+    removed,
+    calendarCount: effectiveTargets.length,
+    lastSyncedAt: lastSyncedAt.toISOString(),
+  };
 }
 
 async function persistWatchChannels(
@@ -804,12 +867,20 @@ export async function ensureGoogleCalendarWatches(
   calendarIds: string[],
   client?: GoogleCalendarClient,
 ): Promise<{ ok: boolean; error: string | null; channelCount: number }> {
+  if (!shouldManageGoogleCalendarWatches()) {
+    return {
+      ok: true,
+      error: null,
+      channelCount: 0,
+    };
+  }
+
   const webhookUrl = googleCalendarWebhookUrl();
   if (!webhookUrl) {
     return {
       ok: false,
       error:
-        "Push needs a public HTTPS API URL (set GOOGLE_CALENDAR_WEBHOOK_BASE_URL).",
+        "Push needs a public HTTPS API URL (set GOOGLE_CALENDAR_WEBHOOK_BASE_URL, e.g. https://agent.backsteros.com).",
       channelCount: 0,
     };
   }
@@ -831,7 +902,11 @@ export async function ensureGoogleCalendarWatches(
     const exp = Date.parse(channel.expiration);
     const expired = Number.isFinite(exp) && exp <= now + WATCH_RENEW_WITHIN_MS;
     const stillWanted = wanted.has(channel.calendarId);
-    if (!stillWanted || expired) {
+    // Missing/mismatched address → stop and recreate (replaces Mac-era channels
+    // that pointed at api.local / Tailscale once cloud owns the webhook URL).
+    const addressMismatch =
+      !channel.address || channel.address !== webhookUrl;
+    if (!stillWanted || expired || addressMismatch) {
       try {
         await api.stopChannel({
           channelId: channel.channelId,
@@ -872,6 +947,7 @@ export async function ensureGoogleCalendarWatches(
         resourceId: created.resourceId,
         expiration,
         token,
+        address: webhookUrl,
       });
     } catch (error) {
       const message =

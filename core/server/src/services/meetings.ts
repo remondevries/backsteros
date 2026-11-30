@@ -489,8 +489,9 @@ export async function createMeetingRow(
       format: input.format ?? "video_call",
       location,
       locationOrganizationId: input.locationOrganizationId ?? null,
-      trackedMinutes: input.trackedMinutes ?? null,
-      trackedDurationSeconds: input.trackedDurationSeconds ?? null,
+      // Cache derived from time_entries after insert when a total is provided.
+      trackedMinutes: null,
+      trackedDurationSeconds: null,
       externalCalendarEventId: externalCalendarEventId ?? null,
       startAt,
       endAt,
@@ -517,6 +518,31 @@ export async function createMeetingRow(
     contactIdList(created.attendeeContactIds).length > 0
   ) {
     await pushAttendeesToGoogleQuietly(workspaceId, created, []);
+  }
+  if (
+    input.trackedDurationSeconds != null &&
+    input.trackedDurationSeconds > 0
+  ) {
+    await timeEntryService.applyEntityTrackedDuration(
+      workspaceId,
+      {
+        entityType: "meeting",
+        entityId: created.id,
+        nextDurationSeconds: input.trackedDurationSeconds,
+      },
+      executor as unknown as timeEntryService.DbExecutor,
+    );
+    const refreshed = await executor
+      .select()
+      .from(meetings)
+      .where(
+        and(
+          eq(meetings.workspaceId, workspaceId),
+          eq(meetings.id, created.id),
+        ),
+      )
+      .limit(1);
+    if (refreshed[0]) return refreshed[0];
   }
   return created;
 }
@@ -740,7 +766,7 @@ export async function updateMeeting(
     }
   }
 
-  const [row] = await executor
+  const [updated] = await executor
     .update(meetings)
     .set({
       title,
@@ -762,12 +788,7 @@ export async function updateMeeting(
       ...(input.locationOrganizationId !== undefined
         ? { locationOrganizationId: input.locationOrganizationId }
         : {}),
-      ...(input.trackedMinutes !== undefined
-        ? { trackedMinutes: input.trackedMinutes }
-        : {}),
-      ...(input.trackedDurationSeconds !== undefined
-        ? { trackedDurationSeconds: input.trackedDurationSeconds }
-        : {}),
+      // Duration cache is recomputed from time_entries (apply below).
       ...(externalCalendarEventId !== undefined
         ? { externalCalendarEventId }
         : {}),
@@ -780,6 +801,7 @@ export async function updateMeeting(
       and(eq(meetings.workspaceId, workspaceId), eq(meetings.id, id)),
     )
     .returning();
+  let row = updated;
   if (!row) return null;
   await syncMeetingCrmActivities(workspaceId, {
     meetingId: row.id,
@@ -813,6 +835,12 @@ export async function updateMeeting(
       },
       executor as unknown as timeEntryService.DbExecutor,
     );
+    const refreshed = await executor
+      .select()
+      .from(meetings)
+      .where(and(eq(meetings.workspaceId, workspaceId), eq(meetings.id, id)))
+      .limit(1);
+    if (refreshed[0]) row = refreshed[0];
   }
 
   return toMeeting(row);

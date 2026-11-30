@@ -88,5 +88,5 @@ export async function createTestWorkspace(label: string) {
     await db.delete(users).where(eq(users.id, userId));
   }
 
-  return { app, workspaceId, call, syncOperations, cleanup };
+  return { app, workspaceId, userId, call, syncOperations, cleanup };
 }

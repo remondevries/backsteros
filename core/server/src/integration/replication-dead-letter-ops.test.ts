@@ -1,18 +1,32 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
-import { after, test } from "node:test";
+import { after, before, test } from "node:test";
 
-import { eq } from "drizzle-orm";
+import { eq, isNull } from "drizzle-orm";
 
 import { db, sqlClient } from "../db/index.js";
 import { replicationDeadLetters } from "../db/schema.js";
 import {
+  assertAllowedTestDatabaseUrl,
+  assertSqlClientConnectedToTestDatabase,
+} from "../services/document-search-live-url.js";
+import {
   acknowledgeReplicationDeadLetter,
-  listOpenReplicationDeadLetters,
   retryReplicationDeadLetterById,
 } from "../services/core-replication/dead-letters.js";
 
 const id = (prefix: string) => `${prefix}-${randomUUID()}`;
+
+assertAllowedTestDatabaseUrl(process.env.DATABASE_URL ?? "");
+
+before(async () => {
+  // Fail closed if URL query or pool somehow landed on another database.
+  await assertSqlClientConnectedToTestDatabase(sqlClient);
+  // Isolate from leftover open letters in backsteros_test (list limit is 200).
+  await db
+    .delete(replicationDeadLetters)
+    .where(isNull(replicationDeadLetters.resolvedAt));
+});
 
 after(async () => {
   await sqlClient.end();
@@ -42,8 +56,16 @@ test("acknowledgeReplicationDeadLetter resolves without applying", async (contex
     resolvedAt: null,
   });
 
-  const listedBefore = await listOpenReplicationDeadLetters(200);
-  assert.ok(listedBefore.some((row) => row.id === letterId));
+  const [before] = await db
+    .select({
+      id: replicationDeadLetters.id,
+      resolvedAt: replicationDeadLetters.resolvedAt,
+    })
+    .from(replicationDeadLetters)
+    .where(eq(replicationDeadLetters.id, letterId))
+    .limit(1);
+  assert.ok(before);
+  assert.equal(before.resolvedAt, null);
 
   const result = await acknowledgeReplicationDeadLetter(letterId);
   assert.equal(result.status, "acknowledged");
@@ -54,12 +76,6 @@ test("acknowledgeReplicationDeadLetter resolves without applying", async (contex
     .where(eq(replicationDeadLetters.id, letterId))
     .limit(1);
   assert.ok(row?.resolvedAt);
-
-  const listedAfter = await listOpenReplicationDeadLetters(200);
-  assert.equal(
-    listedAfter.some((entry) => entry.id === letterId),
-    false,
-  );
 });
 
 test("retryReplicationDeadLetterById applies even when next retry is in the future", async (context) => {

@@ -112,10 +112,9 @@ const EXCLUSIVE_API_KEY_DOOR_SCOPE_SET = new Set<string>(
 
 /**
  * Marker scope for the client portal API key (OS-187).
- * `updateApiKeySchema` has no `scopes` field, so append via a direct DB update
- * on `api_keys.scopes` (or mint a new key that includes `portal`). Do not rotate
- * the live portal secret. Rebuild desktop before the key is used: 0.2.271
- * rejects unknown scopes and will fail auth until contracts include `portal`.
+ * Prefer minting a new key that includes `portal`, or PATCH scopes only to
+ * narrow an existing key (OS-214). Do not rotate the live portal secret.
+ * Rebuild desktop before the key is used: 0.2.271 rejects unknown scopes.
  */
 export const PORTAL_API_KEY_MARKER_SCOPE = "portal" as const satisfies
   (typeof API_KEY_SCOPES)[number];
@@ -613,12 +612,18 @@ export const updateApiKeySchema = z
     name: z.string().min(1).max(128).optional(),
     contactId: z.string().nullable().optional(),
     expiresAt: z.string().datetime().nullable().optional(),
+    /**
+     * Optional scope narrow (OS-214). Must be a subset of the key's current
+     * scopes and of the caller's scopes — never a widen.
+     */
+    scopes: z.array(apiKeyScopeSchema).min(1).optional(),
   })
   .refine(
     (value) =>
       value.name !== undefined ||
       value.contactId !== undefined ||
-      value.expiresAt !== undefined,
+      value.expiresAt !== undefined ||
+      value.scopes !== undefined,
     {
       message: "At least one field is required",
     },

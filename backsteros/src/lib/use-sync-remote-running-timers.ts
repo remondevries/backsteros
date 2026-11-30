@@ -109,32 +109,23 @@ export function useSyncRemoteRunningTimers(): void {
           isRunning: row.isRunning,
           updatedAtMs: row.updatedAt ? parseStartedAtMs(row.updatedAt) : null,
           onPersist: (seconds: number | null) => {
+            // Ledger-only: never PATCH /tasks for checkpoints (that path
+            // wrote the cache without an open entry and created adjustments).
             const entryId =
               typeof row.openEntryId === "string" && row.openEntryId.trim()
                 ? row.openEntryId.trim()
                 : null;
-            if (entryId != null && seconds != null) {
-              void cloudCoreRequestJson(
-                `/api/v1/time-entries/${encodeURIComponent(entryId)}/checkpoint`,
-                {
-                  method: "POST",
-                  body: JSON.stringify({
-                    durationSeconds: Math.max(0, Math.round(seconds)),
-                  }),
-                },
-              ).catch(() => {
-                // Soft checkpoint is best-effort from chrome.
-              });
-              return;
-            }
+            if (entryId == null || seconds == null) return;
             void cloudCoreRequestJson(
-              `/api/v1/tasks/${encodeURIComponent(taskId)}`,
+              `/api/v1/time-entries/${encodeURIComponent(entryId)}/checkpoint`,
               {
-                method: "PATCH",
-                body: JSON.stringify({ trackedDurationSeconds: seconds }),
+                method: "POST",
+                body: JSON.stringify({
+                  durationSeconds: Math.max(0, Math.round(seconds)),
+                }),
               },
             ).catch(() => {
-              // Soft checkpoint / pause persist is best-effort from chrome.
+              // Soft checkpoint is best-effort from chrome.
             });
           },
           onSessionChange: (

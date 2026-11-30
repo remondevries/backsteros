@@ -41,4 +41,16 @@ export type ApplySyncChangeOptions = {
    * forbids client thread inserts/deletes. Peer replication must leave this unset.
    */
   powerSyncClientUpload?: boolean;
+  /**
+   * Authenticated workspace user applying a PowerSync client upload (OS-210).
+   * Used to stamp and enforce email_thread_comments.author_user_id.
+   */
+  actingUserId?: string | null;
+  /**
+   * Contact bound to the minting API key / JWT (OS-214) — fallback ownership
+   * for contact-authored comments before author_user_id backfill.
+   */
+  actingContactId?: string | null;
+  /** Workspace owner may moderate any task comment (OS-214). */
+  actingIsWorkspaceOwner?: boolean;
 };

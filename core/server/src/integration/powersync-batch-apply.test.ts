@@ -46,9 +46,12 @@ test("applyPowerSyncBatch writes rows and sync events per entity family", async 
       workspaceId: ws.workspaceId,
       deviceId,
       mutationId,
+      actingUserId: ws.userId,
       batch,
     });
-    assert.deepEqual(result, { ok: true, duplicate: false }, label);
+    assert.equal(result.ok, true, label);
+    assert.equal(result.duplicate, false, label);
+    assert.ok(Array.isArray(result.skipped), label);
     const events = await db
       .select({
         mutationId: syncEvents.mutationId,
@@ -116,7 +119,8 @@ test("applyPowerSyncBatch writes rows and sync events per entity family", async 
     mutationId: projectsTasks.mutationId,
     batch: [{ table: "tasks", op: "PATCH", id: taskId, data: { title: "Replayed" } }],
   });
-  assert.deepEqual(replay, { ok: true, duplicate: true });
+  assert.equal(replay.ok, true);
+  assert.equal(replay.duplicate, true);
   const [afterReplay] = await db.select().from(tasks).where(eq(tasks.id, taskId));
   assert.equal(afterReplay?.title, "Write tests");
 

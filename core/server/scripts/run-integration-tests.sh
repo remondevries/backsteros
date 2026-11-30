@@ -40,21 +40,50 @@ database_name_from_url() {
   printf '%s' "$path"
 }
 
+# Allowlist path backsteros_test and refuse query retargets (database/db/dbname/options).
+assert_allowed_test_db_url() {
+  local url="$1"
+  local source="$2"
+  (
+    cd "$SERVER_DIR"
+    pnpm exec tsx -e '
+      import { assertAllowedTestDatabaseUrl, databaseNameFromUrl } from "./src/services/document-search-live-url.ts";
+      const url = process.argv[1] ?? "";
+      assertAllowedTestDatabaseUrl(url);
+      console.log("[integration] allowed test database:", databaseNameFromUrl(url), "(from " + (process.argv[2] ?? "") + ")");
+    ' "$url" "$source"
+  )
+}
+
+assert_connected_test_database() {
+  local url="$1"
+  (
+    cd "$SERVER_DIR"
+    DATABASE_URL="$url" pnpm exec tsx -e '
+      import postgres from "postgres";
+      import { assertConnectedDatabaseIsTest } from "./src/services/document-search-live-url.ts";
+      const url = process.env.DATABASE_URL ?? "";
+      const sql = postgres(url, { max: 1, prepare: false, connect_timeout: 10 });
+      void (async () => {
+        try {
+          const rows = await sql`select current_database() as current_database`;
+          assertConnectedDatabaseIsTest(rows[0]?.current_database);
+          console.log("[integration] connected current_database()=", rows[0]?.current_database);
+        } finally {
+          await sql.end({ timeout: 2 });
+        }
+      })().catch((error) => {
+        console.error(error);
+        process.exit(1);
+      });
+    '
+  )
+}
+
 assert_not_live_db() {
   local url="$1"
   local source="$2"
-  local db_name
-  db_name="$(database_name_from_url "$url")"
-  echo "[integration] resolved database name: ${db_name:-<empty>} (from ${source})"
-  if [[ -z "$db_name" ]]; then
-    echo "[integration] refusing to run: could not parse database name from DATABASE_URL" >&2
-    exit 1
-  fi
-  if [[ "$db_name" == "$LIVE_DB_NAME" ]]; then
-    echo "[integration] refusing to run against live local-core database '${LIVE_DB_NAME}'." >&2
-    echo "[integration] Use '${DEFAULT_TEST_DB_NAME}' (see core/server/integration.env) or another non-live name." >&2
-    exit 1
-  fi
+  assert_allowed_test_db_url "$url" "$source"
 }
 
 read_database_url_from_env_file() {
@@ -224,6 +253,7 @@ if [[ "$use_existing" != "1" ]]; then
 
   DB_NAME="$(database_name_from_url "$RESOLVED_DATABASE_URL")"
   ensure_test_database "$DB_NAME" "$local_compose_root"
+  assert_connected_test_database "$RESOLVED_DATABASE_URL"
 
   echo "[integration] migrating…"
   (
@@ -253,6 +283,7 @@ assert_not_live_db "$RESOLVED_DATABASE_URL" "${RESOLVED_SOURCE} (INTEGRATION_USE
 
 echo "[integration] using existing database from ${RESOLVED_SOURCE} (skip docker compose)"
 ensure_test_database_via_url "$RESOLVED_DATABASE_URL"
+assert_connected_test_database "$RESOLVED_DATABASE_URL"
 echo "[integration] migrating…"
 (
   cd "$SERVER_DIR"

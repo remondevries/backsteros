@@ -5,6 +5,7 @@ import {
   mapAgentMailMessageHeaders,
 } from "./agentmail-client.js";
 import { invalidateAgentMailMessageDetailCache } from "./agentmail-message-detail-cache.js";
+import { invalidateAgentMailMessageListCache } from "./agentmail-message-list-cache.js";
 import { publishEmailUpdated } from "./email-inbox-events.js";
 
 const DEDUPE_TTL_MS = 10 * 60_000;
@@ -231,6 +232,7 @@ export function handleAgentMailWebhookDelivery(input: {
     parsed.inboxId,
     parsed.messageId,
   );
+  invalidateAgentMailMessageListCache(matched.workspaceId);
   publishEmailUpdated({
     workspaceId: matched.workspaceId,
     inboxId: parsed.inboxId,

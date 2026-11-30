@@ -124,10 +124,10 @@ export async function runCommentCommand(
       const patch: UpdateTaskCommentInput = {};
       if (message) patch.body = message;
       if (values.resolve === true) {
-        patch.resolvedAt = new Date().toISOString();
+        patch.resolved = true;
       }
       if (values.unresolve === true) {
-        patch.resolvedAt = null;
+        patch.resolved = false;
       }
       if (Object.keys(patch).length === 0) {
         throw new Error(

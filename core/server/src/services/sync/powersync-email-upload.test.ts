@@ -109,7 +109,7 @@ describe("sanitizePowerSyncEmailUpload", () => {
     }
   });
 
-  it("forces comment author to user and keeps body + email_thread_id", () => {
+  it("forces comment author to user and strips author_user_id", () => {
     const result = sanitizePowerSyncEmailUpload({
       table: "email_thread_comments",
       op: "PUT",
@@ -117,6 +117,7 @@ describe("sanitizePowerSyncEmailUpload", () => {
       data: {
         body: "Note",
         author: "agent",
+        author_user_id: "evil-user",
         email_thread_id: "et-1",
         inbox_id: "inbox-1",
         thread_key: "thr-1",
@@ -160,11 +161,47 @@ describe("sanitizePowerSyncEmailUpload", () => {
 });
 
 describe("email thread comment ownership + FK skippable errors", () => {
-  it("allows mutation only when author is user", () => {
-    assert.equal(emailThreadCommentClientMutationAllowed("user"), true);
-    assert.equal(emailThreadCommentClientMutationAllowed("agent"), false);
-    assert.equal(emailThreadCommentClientMutationAllowed(null), false);
-    assert.equal(emailThreadCommentClientMutationAllowed(undefined), false);
+  it("enforces per-user ownership when authorUserId is set", () => {
+    assert.equal(
+      emailThreadCommentClientMutationAllowed({
+        author: "user",
+        authorUserId: "u1",
+        actingUserId: "u1",
+      }),
+      true,
+    );
+    assert.equal(
+      emailThreadCommentClientMutationAllowed({
+        author: "user",
+        authorUserId: "u1",
+        actingUserId: "u2",
+      }),
+      false,
+    );
+    assert.equal(
+      emailThreadCommentClientMutationAllowed({
+        author: "agent",
+        authorUserId: null,
+        actingUserId: "u1",
+      }),
+      false,
+    );
+    assert.equal(
+      emailThreadCommentClientMutationAllowed({
+        author: "user",
+        authorUserId: null,
+        actingUserId: "u1",
+      }),
+      true,
+    );
+    assert.equal(
+      emailThreadCommentClientMutationAllowed({
+        author: "user",
+        authorUserId: "u1",
+        actingUserId: null,
+      }),
+      false,
+    );
   });
 
   it("lists ownership and FK errors as PowerSync-skippable", () => {

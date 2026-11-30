@@ -30,6 +30,7 @@ import {
   shouldRetriageEmailThreadOnInbound,
   type EmailWorkflowPromoteStatus,
 } from "../lib/email-status-labels.js";
+import { invalidateAgentMailMessageListCache } from "../lib/agentmail-message-list-cache.js";
 
 /**
  * Internal patch for email thread metadata writes. Cursor fields are not on the
@@ -39,6 +40,20 @@ export type EmailThreadMetadataPatch = UpdateEmailThreadMetadataInput & {
   lastProcessedInboundMessageId?: string | null;
   lastProcessedInboundAt?: string | null;
 };
+
+/** Fields that appear on GET /email/messages enrichment — not ingest cursors. */
+function emailThreadPatchAffectsList(patch: EmailThreadMetadataPatch): boolean {
+  return (
+    patch.status !== undefined ||
+    patch.priority !== undefined ||
+    patch.assigneeId !== undefined ||
+    patch.organizationId !== undefined ||
+    patch.contactId !== undefined ||
+    patch.projectId !== undefined ||
+    patch.dueDate !== undefined ||
+    patch.inboxUpdatedAt !== undefined
+  );
+}
 import {
   getContactById,
   getOrganizationById,
@@ -843,6 +858,9 @@ export async function updateEmailThreadMetadata(
       .set(patch)
       .where(eq(emailThreads.id, existing.id))
       .returning();
+    if (row && emailThreadPatchAffectsList(input)) {
+      invalidateAgentMailMessageListCache(workspaceId);
+    }
     return row ? toEmailThreadMetadata(workspaceId, row) : null;
   }
 
@@ -885,6 +903,9 @@ export async function updateEmailThreadMetadata(
       updatedAt: now,
     })
     .returning();
+  if (row && emailThreadPatchAffectsList(input)) {
+    invalidateAgentMailMessageListCache(workspaceId);
+  }
   return row ? toEmailThreadMetadata(workspaceId, row) : null;
 }
 
@@ -911,6 +932,9 @@ export async function patchEmailThreadMetadataLeaderAware(
       operation: "upsert",
       payload: buildEmailThreadRestPayload(id, inboxId, threadKey, patch),
     });
+    if (emailThreadPatchAffectsList(patch)) {
+      invalidateAgentMailMessageListCache(workspaceId);
+    }
     if (patch.status) {
       void import("./agentmail-settings.js").then((mod) =>
         mod.syncAgentMailEmailStatusLabel(
@@ -1113,6 +1137,7 @@ function toEmailThreadComment(row: DbEmailThreadComment): EmailThreadComment {
     emailThreadId: row.emailThreadId,
     body: row.body ?? "",
     author,
+    authorUserId: row.authorUserId ?? null,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };
@@ -1149,7 +1174,12 @@ export async function createEmailThreadComment(
   workspaceId: string,
   inboxId: string,
   threadKey: string,
-  input: { body: string; author?: "user" | "agent" },
+  input: {
+    body: string;
+    author?: "user" | "agent";
+    /** Required for `user` notes so PowerSync can enforce ownership (OS-210). */
+    authorUserId?: string | null;
+  },
   id: string = newId(),
   executor: DbExecutor = db,
   options?: { emailThreadId?: string },
@@ -1165,6 +1195,13 @@ export async function createEmailThreadComment(
     },
   );
   const now = new Date();
+  const author = input.author === "agent" ? "agent" : "user";
+  const authorUserId =
+    author === "agent"
+      ? null
+      : typeof input.authorUserId === "string" && input.authorUserId.trim()
+        ? input.authorUserId.trim()
+        : null;
   const [row] = await executor
     .insert(emailThreadComments)
     .values({
@@ -1172,7 +1209,8 @@ export async function createEmailThreadComment(
       workspaceId,
       emailThreadId: metadata.id,
       body: input.body.trim(),
-      author: input.author === "agent" ? "agent" : "user",
+      author,
+      authorUserId,
       createdAt: now,
       updatedAt: now,
     })
@@ -1242,6 +1280,9 @@ export async function deleteEmailThreadLocal(
       ),
     )
     .returning({ id: emailThreads.id });
+  if (deleted.length > 0) {
+    invalidateAgentMailMessageListCache(workspaceId);
+  }
   return deleted.length > 0;
 }
 
@@ -1276,6 +1317,7 @@ export async function deleteEmailThreadLeaderAware(
         {},
       ),
     });
+    invalidateAgentMailMessageListCache(workspaceId);
     return true;
   }
 
@@ -1283,6 +1325,7 @@ export async function deleteEmailThreadLeaderAware(
   if (ok) {
     const { recordEmailThreadRestSyncEvent } = await import("./sync.js");
     await recordEmailThreadRestSyncEvent(workspaceId, existing, "delete");
+    // deleteEmailThreadLocal already invalidated the list cache.
   }
   return ok;
 }

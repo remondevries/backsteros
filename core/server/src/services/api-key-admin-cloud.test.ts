@@ -45,6 +45,7 @@ describe("authenticateKeyAdminForward (OS-181)", () => {
       path,
       userId: "owner-1",
       workspaceId: "ws-1",
+      actorKind: "local_shell",
       body,
       timestampMs: 1_700_000_000_000,
     });
@@ -62,8 +63,9 @@ describe("authenticateKeyAdminForward (OS-181)", () => {
     });
     assert.equal(ok.ok, true);
     if (ok.ok) {
-      assert.equal(ok.userId, "owner-1");
-      assert.equal(ok.workspaceId, "ws-1");
+      assert.equal(ok.actor.userId, "owner-1");
+      assert.equal(ok.actor.workspaceId, "ws-1");
+      assert.equal(ok.actor.kind, "local_shell");
     }
 
     const rejected = authenticateKeyAdminForward({

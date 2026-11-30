@@ -52,6 +52,7 @@ describe("api-key-admin-cloud-forward (OS-181)", () => {
           path: "/internal/core-replication/api-keys",
           userId: "u1",
           workspaceId: "ws1",
+          actorKind: "local_shell",
           body: { name: "x" },
           fetchImpl: async () => {
             throw new Error("must not fetch");
@@ -76,6 +77,7 @@ describe("api-key-admin-cloud-forward (OS-181)", () => {
           path: "/internal/core-replication/api-keys",
           userId: "u1",
           workspaceId: "ws1",
+          actorKind: "local_shell",
           body: {},
           fetchImpl: async () => {
             throw new TypeError("fetch failed");
@@ -98,12 +100,14 @@ describe("api-key-admin-cloud-forward (OS-181)", () => {
       path: "/internal/core-replication/api-keys",
       userId: "u1",
       workspaceId: "ws1",
+      actorKind: "local_shell",
       body: { name: "CLI", kind: "access", scopes: ["tasks:write"] },
       fetchImpl: async (_url, init) => {
         const headers = new Headers(init?.headers);
         sawAuth = headers.get("Authorization") ?? "";
         assert.equal(sawAuth, `Bearer ${KEY_ADMIN_BEARER_MARKER}`);
         assert.ok(headers.get("x-backsteros-key-admin-signature"));
+        assert.equal(headers.get("x-backsteros-key-admin-actor-kind"), "local_shell");
         return new Response(
           JSON.stringify({
             apiKey: { id: "k1", workspaceId: "ws1", name: "CLI", scopes: [] },

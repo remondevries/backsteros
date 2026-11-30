@@ -39,19 +39,30 @@ export type SanitizePowerSyncEmailResult =
   | { ok: false; skipReason: string };
 
 /**
- * Client may edit/delete only comments authored as `user` (never agent notes).
- * Used by apply-sync-change for PowerSync uploads.
+ * Client may edit/delete only their own user notes (never agent notes).
+ * When `authorUserId` is set, it must match the acting user.
+ * Legacy rows without `authorUserId` still require `author=user`.
  */
-export function emailThreadCommentClientMutationAllowed(
-  author: string | null | undefined,
-): boolean {
-  return author === "user";
+export function emailThreadCommentClientMutationAllowed(input: {
+  author: string | null | undefined;
+  authorUserId?: string | null | undefined;
+  actingUserId?: string | null | undefined;
+}): boolean {
+  if (input.author === "agent") return false;
+  if (input.author !== "user" && input.author != null) return false;
+  const acting = input.actingUserId?.trim() || "";
+  if (!acting) return false;
+  const owner = input.authorUserId?.trim() || "";
+  if (owner) return owner === acting;
+  // Legacy pre-OS-210 rows: allow any authenticated workspace user.
+  return true;
 }
 
 /**
  * Strip server-owned fields; reject client thread inserts/deletes.
  * Comments: keep body (+ email_thread_id for create); force author=user on insert.
  * inbox_updated_at: only clear-to-null (or acknowledge_inbox_update=true).
+ * author_user_id is never client-writable (server-stamped).
  */
 export function sanitizePowerSyncEmailUpload(
   entry: PowerSyncBatchEntry,
@@ -115,14 +126,10 @@ export function sanitizePowerSyncEmailUpload(
     // Soft-delete via deleted_at is allowed; other server fields stay stripped.
     if (raw.deleted_at === null || typeof raw.deleted_at === "string") {
       data.deleted_at = raw.deleted_at;
-    } else if (
-      raw.deletedAt === null ||
-      typeof raw.deletedAt === "string"
-    ) {
+    } else if (raw.deletedAt === null || typeof raw.deletedAt === "string") {
       data.deleted_at = raw.deletedAt;
     }
-    // Author is server-derived for client creates — never trust "agent".
-    // Existing-row edit ownership is enforced in apply-sync-change.
+    // Author / author_user_id are server-derived — never trust the client.
     data.author = "user";
     return {
       ok: true,

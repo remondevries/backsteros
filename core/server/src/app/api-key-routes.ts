@@ -7,6 +7,7 @@ import {
   createApiKeySchema,
   listApiKeyAuditLogsQuerySchema,
   listApiKeyRequestLogsQuerySchema,
+  resolveCreateApiKeyFields,
   updateApiKeySchema,
   type ApiKeyAuditLog,
   type ApiKeyRequestLog,
@@ -19,13 +20,26 @@ import {
   forwardApiKeyAdminToCloud,
   shouldForwardApiKeyAdminToCloud,
 } from "../lib/api-key-admin-cloud-forward.js";
-import { cloudApiKeyAdminPath } from "../lib/api-key-admin-forward-auth.js";
+import {
+  cloudApiKeyAdminPath,
+  type KeyAdminActorKind,
+} from "../lib/api-key-admin-forward-auth.js";
+import {
+  assertMaySetApiKeyContactBinding,
+  assertOwnerOrSelfKeyTarget,
+} from "../lib/api-key-cross-key-policy.js";
 import { evaluateApiKeySecretAccess } from "../lib/api-key-secret-access.js";
+import {
+  assertScopePatchAllowed,
+  assertScopesWithinCaller,
+} from "../lib/api-key-scope-subset.js";
+import { assertScopeNarrowPreservesKeyType } from "../lib/api-key-scope-type.js";
 import { appendOpsLog } from "../lib/ops-log-buffer.js";
 import { toApiKey } from "../lib/mappers.js";
 import { requestClientAddress } from "../lib/request-address.js";
 import type { AuthContext } from "../middleware/auth.js";
 import { canManageApiKeys } from "../lib/powersync-auth.js";
+import { assertMayMutateRemonSessionKey } from "../lib/remon-owner-session.js";
 import { mirrorCloudMintedApiKeyLocally } from "../services/api-key-admin-local-mirror.js";
 import * as apiKeyService from "../services/api-keys.js";
 import type { DbApiKeyAuditLog, DbApiKeyRequestLog } from "../db/schema.js";
@@ -96,6 +110,77 @@ function actorFromAuth(auth: AuthContext, address: string | null) {
   };
 }
 
+function remonOwnerGateBody(
+  error: unknown,
+): { error: string; code: "forbidden" } | null {
+  if (!(error instanceof Error)) return null;
+  if (error.message === "OWNER_CONTACT_BIND_FORBIDDEN") {
+    return {
+      error: "Only Remon can bind a key to his own contact",
+      code: "forbidden",
+    };
+  }
+  if (error.message === "REMON_SESSION_KEY_FORBIDDEN") {
+    return {
+      error: "Only Remon can change his device/session keys",
+      code: "forbidden",
+    };
+  }
+  if (error.message.startsWith("CONTACT_BIND_FORBIDDEN")) {
+    return {
+      error:
+        "Only the owner session may set or change an API key's contact binding",
+      code: "forbidden",
+    };
+  }
+  if (error.message.startsWith("CROSS_KEY_FORBIDDEN")) {
+    return {
+      error:
+        "API keys can only manage their own key; owner session required for other keys",
+      code: "forbidden",
+    };
+  }
+  return null;
+}
+
+function scopeEscalationBody(
+  error: unknown,
+): { error: string; code: "forbidden" } | null {
+  if (!(error instanceof Error)) return null;
+  if (
+    error.message.startsWith("SCOPE_ESCALATION") ||
+    error.message.startsWith("SCOPE_WIDEN_FORBIDDEN") ||
+    error.message.startsWith("SCOPE_TYPE_CHANGE_FORBIDDEN")
+  ) {
+    return { error: error.message, code: "forbidden" };
+  }
+  return null;
+}
+
+function forwardActorKind(auth: AuthContext): KeyAdminActorKind {
+  return auth.kind === "api_key" ? "api_key" : "local_shell";
+}
+
+function assertCreateScopesWithinCaller(
+  auth: AuthContext,
+  createBody: {
+    kind: Parameters<typeof resolveCreateApiKeyFields>[0]["kind"];
+    contactId?: string | null;
+    scopes: string[];
+  },
+): void {
+  const resolved = resolveCreateApiKeyFields({
+    kind: createBody.kind,
+    contactId:
+      createBody.kind === "agent" ? (createBody.contactId ?? null) : null,
+    scopes: createBody.scopes,
+  });
+  assertScopesWithinCaller({
+    auth,
+    requestedScopes: resolved.scopes,
+  });
+}
+
 export function registerApiKeyRoutes(app: Hono) {
   async function authCanManageApiKeys(auth: AuthContext): Promise<boolean> {
     const contactIsWorkspaceOwner =
@@ -129,6 +214,9 @@ export function registerApiKeyRoutes(app: Hono) {
         path: input.path,
         userId: input.auth.userId!,
         workspaceId: input.auth.workspaceId,
+        actorKind: forwardActorKind(input.auth),
+        apiKeyId: input.auth.apiKeyId,
+        scopes: input.auth.scopes,
         body: input.body,
       });
       if (result.status >= 400) {
@@ -206,8 +294,8 @@ export function registerApiKeyRoutes(app: Hono) {
   }
 
   /**
-   * Agent persona keys (and the payment-proposal agent key) may only be
-   * revealed/rotated from the local shell. Missing keys fall through (404).
+   * Fail closed BEFORE lookup/forward: API keys may only reveal/rotate self.
+   * Then apply agent/payment/session rules when the row exists locally.
    */
   async function denyApiKeySecretAccess(
     auth: AuthContext,
@@ -216,6 +304,13 @@ export function registerApiKeyRoutes(app: Hono) {
     status: 403;
     body: { error: string; code: "forbidden" };
   } | null> {
+    try {
+      assertOwnerOrSelfKeyTarget({ auth, targetKeyId: keyId });
+    } catch (error) {
+      const gate = remonOwnerGateBody(error);
+      if (gate) return { status: 403, body: gate };
+      throw error;
+    }
     const target = await apiKeyService.getApiKeySecretAccessTarget(
       auth.workspaceId,
       keyId,
@@ -294,12 +389,67 @@ export function registerApiKeyRoutes(app: Hono) {
         );
       }
 
+      const createBody = c.req.valid("json");
+      try {
+        assertMaySetApiKeyContactBinding({
+          auth,
+          contactId:
+            createBody.kind === "agent" ? (createBody.contactId ?? null) : null,
+        });
+        assertCreateScopesWithinCaller(auth, createBody);
+      } catch (error) {
+        const ownerGate = remonOwnerGateBody(error);
+        if (ownerGate) return c.json(ownerGate, 403);
+        const scopeGate = scopeEscalationBody(error);
+        if (scopeGate) return c.json(scopeGate, 403);
+        if (error instanceof Error && error.message === "AGENT_CONTACT_REQUIRED") {
+          return c.json(badRequest("Agent keys require a contact"), 400);
+        }
+        if (error instanceof Error && error.message === "AGENT_SCOPES_REQUIRED") {
+          return c.json(
+            badRequest(
+              "Agent keys need at least one non-door scope (settings:write is not allowed)",
+            ),
+            400,
+          );
+        }
+        if (
+          error instanceof Error &&
+          (error.message === "ACCESS_SCOPES_REQUIRED" ||
+            error.message === "ACCESS_SCOPES_INVALID")
+        ) {
+          return c.json(
+            badRequest(
+              error.message === "ACCESS_SCOPES_INVALID"
+                ? "Access keys cannot include Applications marker or door-only scopes (tv, carddav)"
+                : "Access keys require at least one non-door scope",
+            ),
+            400,
+          );
+        }
+        if (
+          error instanceof Error &&
+          (error.message === "APPLICATIONS_SCOPES_REQUIRED" ||
+            error.message === "APPLICATIONS_SCOPES_INVALID")
+        ) {
+          return c.json(
+            badRequest(
+              error.message === "APPLICATIONS_SCOPES_INVALID"
+                ? "Applications keys cannot include settings, portal, or door-only scopes (tv, carddav)"
+                : "Applications keys require at least one data scope",
+            ),
+            400,
+          );
+        }
+        throw error;
+      }
+
       if (shouldForwardApiKeyAdminToCloud()) {
         const forwarded = await forwardMutationOrFail({
           auth,
           method: "POST",
           path: "/internal/core-replication/api-keys",
-          body: c.req.valid("json"),
+          body: createBody,
         });
         if (forwarded.kind === "error") {
           return c.json(forwarded.body, forwarded.status as 400);
@@ -320,7 +470,7 @@ export function registerApiKeyRoutes(app: Hono) {
         const { row, secret } = await apiKeyService.createApiKey(
           auth.workspaceId,
           auth.userId!,
-          c.req.valid("json"),
+          createBody,
           actorFromAuth(auth, requestClientAddress(c)),
         );
         const { notifyPeerOfEntityWrite } = await import(
@@ -335,6 +485,10 @@ export function registerApiKeyRoutes(app: Hono) {
         });
         return c.json({ apiKey: toApiKey(row), secret }, 201);
       } catch (error) {
+        const ownerGate = remonOwnerGateBody(error);
+        if (ownerGate) return c.json(ownerGate, 403);
+        const scopeGate = scopeEscalationBody(error);
+        if (scopeGate) return c.json(scopeGate, 403);
         if (error instanceof Error && error.message === "CONTACT_NOT_FOUND") {
           return c.json(notFound("Contact"), 404);
         }
@@ -409,13 +563,60 @@ export function registerApiKeyRoutes(app: Hono) {
         );
       }
 
+      const keyId = c.req.param("id");
+      const body = c.req.valid("json");
+      try {
+        // Fail closed before lookup/forward: API keys may only PATCH themselves.
+        assertOwnerOrSelfKeyTarget({ auth, targetKeyId: keyId });
+        await assertMayMutateRemonSessionKey({ auth, apiKeyId: keyId });
+        if ("contactId" in body) {
+          assertMaySetApiKeyContactBinding({
+            auth,
+            contactId: body.contactId ?? null,
+          });
+        }
+        if (body.scopes !== undefined) {
+          const existing = await apiKeyService.getActiveApiKeyAdminRow(
+            auth.workspaceId,
+            keyId,
+          );
+          if (existing) {
+            assertScopePatchAllowed({
+              auth,
+              existingScopes: existing.scopes,
+              nextScopes: body.scopes,
+            });
+            assertScopeNarrowPreservesKeyType({
+              contactId: existing.contactId,
+              existingScopes: existing.scopes,
+              nextScopes: body.scopes,
+            });
+          } else {
+            // Unknown locally: still refuse escalation; owner may forward.
+            // Cross-key API callers already refused above.
+            assertScopesWithinCaller({
+              auth,
+              requestedScopes: body.scopes,
+            });
+            if (!shouldForwardApiKeyAdminToCloud()) {
+              return c.json(notFound("API key"), 404);
+            }
+          }
+        }
+      } catch (error) {
+        const ownerGate = remonOwnerGateBody(error);
+        if (ownerGate) return c.json(ownerGate, 403);
+        const scopeGate = scopeEscalationBody(error);
+        if (scopeGate) return c.json(scopeGate, 403);
+        throw error;
+      }
+
       if (shouldForwardApiKeyAdminToCloud()) {
-        const keyId = c.req.param("id");
         const forwarded = await forwardMutationOrFail({
           auth,
           method: "PATCH",
           path: cloudApiKeyAdminPath(keyId),
-          body: c.req.valid("json"),
+          body,
         });
         if (forwarded.kind === "error") {
           if (forwarded.status === 404) {
@@ -435,8 +636,8 @@ export function registerApiKeyRoutes(app: Hono) {
       try {
         const row = await apiKeyService.updateApiKey(
           auth.workspaceId,
-          c.req.param("id"),
-          c.req.valid("json"),
+          keyId,
+          body,
           actorFromAuth(auth, requestClientAddress(c)),
         );
         if (!row) {
@@ -454,6 +655,10 @@ export function registerApiKeyRoutes(app: Hono) {
         });
         return c.json(toApiKey(row));
       } catch (error) {
+        const ownerGate = remonOwnerGateBody(error);
+        if (ownerGate) return c.json(ownerGate, 403);
+        const scopeGate = scopeEscalationBody(error);
+        if (scopeGate) return c.json(scopeGate, 403);
         if (error instanceof Error && error.message === "CONTACT_NOT_FOUND") {
           return c.json(notFound("Contact"), 404);
         }
@@ -516,11 +721,19 @@ export function registerApiKeyRoutes(app: Hono) {
       );
     }
 
-    const denied = await denyApiKeySecretAccess(auth, c.req.param("id"));
+    const keyId = c.req.param("id");
+    try {
+      await assertMayMutateRemonSessionKey({ auth, apiKeyId: keyId });
+    } catch (error) {
+      const ownerGate = remonOwnerGateBody(error);
+      if (ownerGate) return c.json(ownerGate, 403);
+      throw error;
+    }
+
+    const denied = await denyApiKeySecretAccess(auth, keyId);
     if (denied) return c.json(denied.body, denied.status);
 
     if (shouldForwardApiKeyAdminToCloud()) {
-      const keyId = c.req.param("id");
       const forwarded = await forwardMutationOrFail({
         auth,
         method: "POST",
@@ -554,7 +767,7 @@ export function registerApiKeyRoutes(app: Hono) {
     try {
       const rotated = await apiKeyService.rotateApiKey(
         auth.workspaceId,
-        c.req.param("id"),
+        keyId,
         actorFromAuth(auth, requestClientAddress(c)),
       );
       if (!rotated) {
@@ -604,8 +817,17 @@ export function registerApiKeyRoutes(app: Hono) {
       );
     }
 
+    const keyId = c.req.param("id");
+    try {
+      assertOwnerOrSelfKeyTarget({ auth, targetKeyId: keyId });
+      await assertMayMutateRemonSessionKey({ auth, apiKeyId: keyId });
+    } catch (error) {
+      const ownerGate = remonOwnerGateBody(error);
+      if (ownerGate) return c.json(ownerGate, 403);
+      throw error;
+    }
+
     if (shouldForwardApiKeyAdminToCloud()) {
-      const keyId = c.req.param("id");
       const actor = actorFromAuth(auth, requestClientAddress(c));
       const forwarded = await forwardMutationOrFail({
         auth,
@@ -615,6 +837,7 @@ export function registerApiKeyRoutes(app: Hono) {
       });
       if (forwarded.kind === "error") {
         // Mac-only keys: cloud 404 — revoke locally (monotonic / never blocked).
+        // Only reachable for owner shell or self (cross-key refused above).
         if (forwarded.status === 404) {
           const row = await apiKeyService.revokeApiKey(
             auth.workspaceId,

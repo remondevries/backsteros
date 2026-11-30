@@ -2,8 +2,12 @@
  * OS-181: HMAC auth for local→cloud API key admin forwards.
  *
  * Dedicated secret CORE_KEY_ADMIN_SECRET (never an agent key). Signature binds
- * method, path, acting user id, workspace id, timestamp, and body hash.
+ * method, path, acting user id, workspace id, actor kind/api-key/scopes,
+ * timestamp, and body hash.
  * The secret itself is never sent as a Bearer token — only the HMAC proves it.
+ *
+ * OS-214: actor kind + api key id + scopes travel in signed headers so the
+ * cloud re-checks policies as the real caller (never as an implicit owner shell).
  */
 
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
@@ -17,9 +21,14 @@ export const KEY_ADMIN_USER_HEADER = "x-backsteros-key-admin-user-id";
 export const KEY_ADMIN_WORKSPACE_HEADER = "x-backsteros-key-admin-workspace-id";
 export const KEY_ADMIN_TIMESTAMP_HEADER = "x-backsteros-key-admin-timestamp";
 export const KEY_ADMIN_SIGNATURE_HEADER = "x-backsteros-key-admin-signature";
+export const KEY_ADMIN_ACTOR_KIND_HEADER = "x-backsteros-key-admin-actor-kind";
+export const KEY_ADMIN_API_KEY_ID_HEADER = "x-backsteros-key-admin-api-key-id";
+export const KEY_ADMIN_SCOPES_HEADER = "x-backsteros-key-admin-scopes";
 
 /** ±5 minutes. */
 export const KEY_ADMIN_MAX_SKEW_MS = 5 * 60_000;
+
+export type KeyAdminActorKind = "local_shell" | "api_key";
 
 export type CoreKeyAdminSecretInspection =
   | { ok: true; secret: string }
@@ -60,11 +69,32 @@ export function hashKeyAdminBody(body: string): string {
   return createHash("sha256").update(body, "utf8").digest("hex");
 }
 
+export function normalizeKeyAdminScopesForSign(
+  scopes: readonly string[] | null | undefined,
+): string {
+  return [...(scopes ?? [])]
+    .map((scope) => scope.trim())
+    .filter(Boolean)
+    .sort()
+    .join(",");
+}
+
+export function parseKeyAdminScopesHeader(raw: string): string[] {
+  if (!raw.trim()) return [];
+  return raw
+    .split(",")
+    .map((scope) => scope.trim())
+    .filter(Boolean);
+}
+
 export function buildKeyAdminSigningPayload(input: {
   method: string;
   path: string;
   userId: string;
   workspaceId: string;
+  actorKind: KeyAdminActorKind;
+  apiKeyId: string;
+  scopes: string;
   timestampMs: number;
   body: string;
 }): string {
@@ -73,6 +103,9 @@ export function buildKeyAdminSigningPayload(input: {
     input.path,
     input.userId,
     input.workspaceId,
+    input.actorKind,
+    input.apiKeyId,
+    input.scopes,
     String(input.timestampMs),
     hashKeyAdminBody(input.body),
   ].join("\n");
@@ -85,6 +118,9 @@ export function signKeyAdminRequest(
     path: string;
     userId: string;
     workspaceId: string;
+    actorKind: KeyAdminActorKind;
+    apiKeyId: string;
+    scopes: string;
     timestampMs: number;
     body: string;
   },
@@ -104,6 +140,9 @@ function safeEqualUtf8(a: string, b: string): boolean {
 export type KeyAdminAuthHeaders = {
   userId: string;
   workspaceId: string;
+  actorKind: KeyAdminActorKind;
+  apiKeyId: string;
+  scopes: string;
   timestampMs: number;
   signature: string;
 };
@@ -120,6 +159,9 @@ export function parseKeyAdminAuthHeaders(
   };
   const userId = get(KEY_ADMIN_USER_HEADER);
   const workspaceId = get(KEY_ADMIN_WORKSPACE_HEADER);
+  const actorKindRaw = get(KEY_ADMIN_ACTOR_KIND_HEADER);
+  const apiKeyId = get(KEY_ADMIN_API_KEY_ID_HEADER);
+  const scopes = get(KEY_ADMIN_SCOPES_HEADER);
   const timestampRaw = get(KEY_ADMIN_TIMESTAMP_HEADER);
   const signature = get(KEY_ADMIN_SIGNATURE_HEADER);
   const timestampMs = Number(timestampRaw);
@@ -132,7 +174,21 @@ export function parseKeyAdminAuthHeaders(
   ) {
     return null;
   }
-  return { userId, workspaceId, timestampMs, signature };
+  if (actorKindRaw !== "local_shell" && actorKindRaw !== "api_key") {
+    return null;
+  }
+  if (actorKindRaw === "api_key" && !apiKeyId) {
+    return null;
+  }
+  return {
+    userId,
+    workspaceId,
+    actorKind: actorKindRaw,
+    apiKeyId,
+    scopes,
+    timestampMs,
+    signature,
+  };
 }
 
 export function verifyKeyAdminRequest(input: {
@@ -154,6 +210,9 @@ export function verifyKeyAdminRequest(input: {
     path: input.path,
     userId: input.headers.userId,
     workspaceId: input.headers.workspaceId,
+    actorKind: input.headers.actorKind,
+    apiKeyId: input.headers.apiKeyId,
+    scopes: input.headers.scopes,
     timestampMs: input.headers.timestampMs,
     body: input.body,
   });
@@ -169,15 +228,24 @@ export function keyAdminAuthHeaderRecord(input: {
   path: string;
   userId: string;
   workspaceId: string;
+  actorKind: KeyAdminActorKind;
+  apiKeyId?: string | null;
+  scopes?: readonly string[] | null;
   body: string;
   timestampMs?: number;
 }): Record<string, string> {
   const timestampMs = input.timestampMs ?? Date.now();
+  const apiKeyId =
+    input.actorKind === "api_key" ? (input.apiKeyId?.trim() ?? "") : "";
+  const scopes = normalizeKeyAdminScopesForSign(input.scopes);
   const signature = signKeyAdminRequest(input.secret, {
     method: input.method,
     path: input.path,
     userId: input.userId,
     workspaceId: input.workspaceId,
+    actorKind: input.actorKind,
+    apiKeyId,
+    scopes,
     timestampMs,
     body: input.body,
   });
@@ -185,6 +253,9 @@ export function keyAdminAuthHeaderRecord(input: {
     Authorization: `Bearer ${KEY_ADMIN_BEARER_MARKER}`,
     [KEY_ADMIN_USER_HEADER]: input.userId,
     [KEY_ADMIN_WORKSPACE_HEADER]: input.workspaceId,
+    [KEY_ADMIN_ACTOR_KIND_HEADER]: input.actorKind,
+    [KEY_ADMIN_API_KEY_ID_HEADER]: apiKeyId,
+    [KEY_ADMIN_SCOPES_HEADER]: scopes,
     [KEY_ADMIN_TIMESTAMP_HEADER]: String(timestampMs),
     [KEY_ADMIN_SIGNATURE_HEADER]: signature,
   };

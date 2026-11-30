@@ -221,6 +221,7 @@ async function main() {
       path: "/internal/core-replication/api-keys",
       userId: ownerUserId,
       workspaceId: row.workspaceId,
+      actorKind: "local_shell",
       body: {
         name: row.name,
         kind: row.contactId ? "agent" : "access",

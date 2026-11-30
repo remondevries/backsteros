@@ -510,6 +510,7 @@ export async function updateApiKey(
     name?: string;
     contactId?: string | null;
     expiresAt?: string | null;
+    scopes?: ApiKeyScope[];
   },
   actor?: ApiKeyActor | null,
 ) {
@@ -534,10 +535,14 @@ export async function updateApiKey(
     await assertExpiresAtWithinActorRights(actor, expiresAt ?? null);
     patch.expiresAt = expiresAt ?? null;
   }
+  if (input.scopes !== undefined) {
+    patch.scopes = [...input.scopes];
+  }
   if (
     patch.name === undefined &&
     patch.contactId === undefined &&
-    patch.expiresAt === undefined
+    patch.expiresAt === undefined &&
+    patch.scopes === undefined
   ) {
     return null;
   }
@@ -562,8 +567,8 @@ export async function updateApiKey(
       .limit(1);
     if (!before) return null;
 
-    // OS-182: never widen Access scopes on rename/expiry — least-privilege
-    // subsets must survive PATCH. Access identity is kind-at-create only.
+    // OS-182 / OS-214: scope patches are validated by the route (subset of
+    // caller + no widen beyond existing). Identity stays kind-at-create.
 
     const [row] = await tx
       .update(apiKeys)
@@ -596,6 +601,38 @@ export async function updateApiKey(
 
     return row;
   });
+}
+
+/** Active key scopes for PATCH policy; null when missing/revoked. */
+export async function getActiveApiKeyScopes(
+  workspaceId: string,
+  id: string,
+): Promise<ApiKeyScope[] | null> {
+  const row = await getActiveApiKeyAdminRow(workspaceId, id);
+  return row?.scopes ?? null;
+}
+
+/** Scopes + contact for PATCH type/scope policy; null when missing/revoked. */
+export async function getActiveApiKeyAdminRow(
+  workspaceId: string,
+  id: string,
+): Promise<{ scopes: ApiKeyScope[]; contactId: string | null } | null> {
+  const [row] = await db
+    .select({ scopes: apiKeys.scopes, contactId: apiKeys.contactId })
+    .from(apiKeys)
+    .where(
+      and(
+        eq(apiKeys.id, id),
+        eq(apiKeys.workspaceId, workspaceId),
+        isNull(apiKeys.revokedAt),
+      ),
+    )
+    .limit(1);
+  if (!row) return null;
+  return {
+    scopes: row.scopes as ApiKeyScope[],
+    contactId: row.contactId,
+  };
 }
 
 /**
@@ -635,7 +672,13 @@ export async function getApiKeySecretAccessTarget(
       .limit(1);
     isPaymentProposalAgentKey = Boolean(agent);
   }
-  return { contactId: row.contactId, isPaymentProposalAgentKey };
+  const { isRemonSessionApiKey } = await import("../lib/acting-user.js");
+  return {
+    apiKeyId: row.id,
+    contactId: row.contactId,
+    isPaymentProposalAgentKey,
+    isRemonSessionKey: isRemonSessionApiKey({ apiKeyId: row.id }),
+  };
 }
 
 /**

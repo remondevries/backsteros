@@ -8,8 +8,6 @@ import {
   buildTaskCommentRestPayload,
   commitRestEntityWrite,
   createTaskActivitySchema,
-  createTaskAgentRunCheckSchema,
-  createTaskAgentRunSchema,
   createTaskCommentSchema,
   db,
   forbidden,
@@ -29,45 +27,71 @@ import {
   subscribeAgentPresence,
   taskActivityService,
   taskAgentPresenceService,
-  taskAgentRunsService,
   taskCommentService,
   taskImageService,
   taskProjectService,
   toTaskActivity,
   toTaskComment,
   unauthorized,
-  updateTaskAgentRunCheckSchema,
-  updateTaskAgentRunSchema,
   updateTaskCommentSchema,
   updateTaskTimerSessionActorSchema,
   upsertTaskAgentPresenceSchema,
   withIdempotency,
-  writeActorForComment,
   writeActorFromAuth,
   zValidator,
 } from "../route-deps.js";
 import type { Hono } from "../route-deps.js";
+import { resolveActingUserId } from "../../lib/acting-user.js";
+import {
+  resolveCommentWriteActor,
+  resolvePortalMutationContactId,
+} from "../../lib/portal-comment-author.js";
+import { isWorkspaceOwnerUserId } from "../../lib/workspace-owner.js";
+import { taskCommentClientMutationAllowed } from "../../services/sync/powersync-task-comment-upload.js";
 
-function agentRunErrorStatus(error: unknown): 400 | 403 | 404 | 409 {
-  if (
-    error &&
-    typeof error === "object" &&
-    "status" in error &&
-    typeof (error as { status?: unknown }).status === "number"
-  ) {
-    const status = (error as { status: number }).status;
-    if (status === 404) return 404;
-    if (status === 403) return 403;
-    if (status === 409) return 409;
-  }
-  return 400;
+async function taskCommentWriteActor(
+  auth: ReturnType<typeof getAuth>,
+  taskId: string,
+  options?: {
+    activityActor?: "user" | "agent";
+    authorContactId?: string | null;
+  },
+) {
+  return resolveCommentWriteActor({
+    auth,
+    taskId,
+    activityActor: options?.activityActor,
+    authorContactId: options?.authorContactId,
+  });
 }
 
-function agentRunErrorCode(status: 400 | 403 | 404 | 409): string {
-  if (status === 404) return "not_found";
-  if (status === 403) return "forbidden";
-  if (status === 409) return "conflict";
-  return "bad_request";
+async function assertTaskCommentOwned(
+  auth: ReturnType<typeof getAuth>,
+  taskId: string,
+  comment: {
+    authorUserId: string | null;
+    authorContactId: string | null;
+  },
+  claimedContactId?: string | null,
+): Promise<boolean> {
+  const actingUserId = await resolveActingUserId(auth);
+  const actingIsWorkspaceOwner = await isWorkspaceOwnerUserId(
+    auth.workspaceId,
+    actingUserId,
+  );
+  const portalContactId = await resolvePortalMutationContactId({
+    auth,
+    taskId,
+    commentAuthorContactId: comment.authorContactId,
+    claimedContactId: claimedContactId ?? null,
+  });
+  return taskCommentClientMutationAllowed({
+    authorUserId: comment.authorUserId,
+    authorContactId: comment.authorContactId,
+    actingUserId,
+    actingContactId: portalContactId ?? auth.contactId,
+    actingIsWorkspaceOwner,
+  });
 }
 
 /** Task comments, activity log and agent presence. */
@@ -504,10 +528,23 @@ export function registerTaskCollaborationRoutes(app: Hono) {
       const taskIdRaw = c.req.param("id");
       const taskId = await routeTaskId(auth.workspaceId, taskIdRaw);
       if (!taskId) return c.json(notFound("Task"), 404);
-      const actor = writeActorForComment(auth, {
+      const resolved = await taskCommentWriteActor(auth, taskId, {
         activityActor: commentFields.activityActor,
         authorContactId: commentFields.authorContactId,
       });
+      if (!resolved.ok) {
+        return c.json(
+          { error: resolved.error, code: "forbidden" as const },
+          resolved.status,
+        );
+      }
+      const actor = resolved.actor;
+      if (!actor.userId && !actor.contactId) {
+        return c.json(
+          { error: "Comment author required", code: "forbidden" },
+          403,
+        );
+      }
 
       const withImages = async (
         row: NonNullable<
@@ -662,22 +699,57 @@ export function registerTaskCollaborationRoutes(app: Hono) {
       if (!taskId) return c.json(notFound("Task"), 404);
       const commentId = c.req.param("id");
       const { images: imageUploads, ...patch } = c.req.valid("json");
+      const existingForAuth = await taskCommentService.getTaskCommentRow(
+        auth.workspaceId,
+        commentId,
+      );
+      if (!existingForAuth || existingForAuth.taskId !== taskId) {
+        return c.json(notFound("Comment"), 404);
+      }
+      const claimedContactId =
+        c.req.query("authorContactId") ??
+        (typeof (patch as { authorContactId?: unknown }).authorContactId ===
+        "string"
+          ? (patch as { authorContactId: string }).authorContactId
+          : null);
+      if (
+        !(await assertTaskCommentOwned(
+          auth,
+          taskId,
+          existingForAuth,
+          claimedContactId,
+        ))
+      ) {
+        return c.json(
+          { error: "Comment not owned", code: "forbidden" },
+          403,
+        );
+      }
+      // Ownership claim only — never persisted as a comment field.
+      if ("authorContactId" in patch) {
+        delete (patch as { authorContactId?: string }).authorContactId;
+      }
       let row;
       if (isRestLeaderFirstWrite()) {
-        const existing = await taskCommentService.getTaskCommentRow(
-          auth.workspaceId,
-          commentId,
-        );
-        if (!existing || existing.taskId !== taskId) {
-          return c.json(notFound("Comment"), 404);
-        }
+        const existing = existingForAuth;
         if (Object.keys(patch).length > 0) {
+          const leaderPatch: Record<string, unknown> = { ...patch };
+          if (patch.resolved !== undefined) {
+            leaderPatch.resolvedAt = patch.resolved
+              ? new Date().toISOString()
+              : null;
+            delete leaderPatch.resolved;
+          }
           await commitRestEntityWrite({
             workspaceId: auth.workspaceId,
             entity: "task_comment",
             entityId: commentId,
             operation: "upsert",
-            payload: buildTaskCommentRestPayload(commentId, taskId, patch),
+            payload: buildTaskCommentRestPayload(
+              commentId,
+              taskId,
+              leaderPatch,
+            ),
           });
         }
         row = await taskCommentService.getTaskCommentRow(
@@ -772,6 +844,15 @@ export function registerTaskCollaborationRoutes(app: Hono) {
     if (!existing || existing.taskId !== taskId) {
       return c.json(notFound("Comment"), 404);
     }
+    const claimedContactId = c.req.query("authorContactId") ?? null;
+    if (
+      !(await assertTaskCommentOwned(auth, taskId, existing, claimedContactId))
+    ) {
+      return c.json(
+        { error: "Comment not owned", code: "forbidden" },
+        403,
+      );
+    }
     if (isRestLeaderFirstWrite()) {
       await commitRestEntityWrite({
         workspaceId: auth.workspaceId,
@@ -817,182 +898,4 @@ export function registerTaskCollaborationRoutes(app: Hono) {
     }
     return c.body(null, 204);
   });
-
-  app.post(
-    "/api/v1/tasks/:id/agent-runs",
-    zValidator("json", createTaskAgentRunSchema),
-    async (c) => {
-      const auth = getAuth(c);
-      if (!requireScope("tasks:write")(auth)) {
-        return c.json(auth ? forbidden() : unauthorized(), auth ? 403 : 401);
-      }
-      const taskIdRaw = c.req.param("id");
-      const taskId = await routeTaskId(auth.workspaceId, taskIdRaw);
-      if (!taskId) return c.json(notFound("Task"), 404);
-      const body = c.req.valid("json");
-      try {
-        const run = await taskAgentRunsService.createTaskAgentRun(
-          auth.workspaceId,
-          taskId,
-          body,
-          {
-            apiKeyId: auth.apiKeyId,
-            authorContactId: auth.contactId,
-            authorName: null,
-          },
-        );
-        return c.json(run, 201);
-      } catch (error) {
-        const status = agentRunErrorStatus(error);
-        const message =
-          error instanceof Error ? error.message : "Could not start agent run";
-        return c.json(
-          { error: message, code: agentRunErrorCode(status) },
-          status,
-        );
-      }
-    },
-  );
-
-  app.get("/api/v1/tasks/:id/agent-runs/active", async (c) => {
-    const auth = getAuth(c);
-    if (!requireScope("tasks:read")(auth)) {
-      return c.json(auth ? forbidden() : unauthorized(), auth ? 403 : 401);
-    }
-    const taskIdRaw = c.req.param("id");
-    const taskId = await routeTaskId(auth.workspaceId, taskIdRaw);
-    if (!taskId) return c.json(notFound("Task"), 404);
-    const run = await taskAgentRunsService.getActiveTaskAgentRun(
-      auth.workspaceId,
-      taskId,
-      { includeChecks: true },
-    );
-    if (!run) return c.json(notFound("Agent run"), 404);
-    return c.json(run);
-  });
-
-  app.get("/api/v1/tasks/:id/agent-runs/:runId", async (c) => {
-    const auth = getAuth(c);
-    if (!requireScope("tasks:read")(auth)) {
-      return c.json(auth ? forbidden() : unauthorized(), auth ? 403 : 401);
-    }
-    const taskIdRaw = c.req.param("id");
-    const taskId = await routeTaskId(auth.workspaceId, taskIdRaw);
-    if (!taskId) return c.json(notFound("Task"), 404);
-    const run = await taskAgentRunsService.getTaskAgentRun(
-      auth.workspaceId,
-      c.req.param("runId"),
-      { includeChecks: true },
-    );
-    if (!run || run.taskId !== taskId) return c.json(notFound("Agent run"), 404);
-    return c.json(run);
-  });
-
-  app.patch(
-    "/api/v1/tasks/:id/agent-runs/:runId",
-    zValidator("json", updateTaskAgentRunSchema),
-    async (c) => {
-      const auth = getAuth(c);
-      if (!requireScope("tasks:write")(auth)) {
-        return c.json(auth ? forbidden() : unauthorized(), auth ? 403 : 401);
-      }
-      const taskIdRaw = c.req.param("id");
-      const taskId = await routeTaskId(auth.workspaceId, taskIdRaw);
-      if (!taskId) return c.json(notFound("Task"), 404);
-      const existing = await taskAgentRunsService.getTaskAgentRun(
-        auth.workspaceId,
-        c.req.param("runId"),
-      );
-      if (!existing || existing.taskId !== taskId) {
-        return c.json(notFound("Agent run"), 404);
-      }
-      const body = c.req.valid("json");
-      const run = await taskAgentRunsService.updateTaskAgentRun(
-        auth.workspaceId,
-        c.req.param("runId"),
-        body,
-      );
-      if (!run) return c.json(notFound("Agent run"), 404);
-      return c.json(run);
-    },
-  );
-
-  app.get("/api/v1/tasks/:id/agent-runs/:runId/checks", async (c) => {
-    const auth = getAuth(c);
-    if (!requireScope("tasks:read")(auth)) {
-      return c.json(auth ? forbidden() : unauthorized(), auth ? 403 : 401);
-    }
-    const taskIdRaw = c.req.param("id");
-    const taskId = await routeTaskId(auth.workspaceId, taskIdRaw);
-    if (!taskId) return c.json(notFound("Task"), 404);
-    const run = await taskAgentRunsService.getTaskAgentRun(
-      auth.workspaceId,
-      c.req.param("runId"),
-    );
-    if (!run || run.taskId !== taskId) return c.json(notFound("Agent run"), 404);
-    const checks = await taskAgentRunsService.listTaskAgentRunChecks(
-      auth.workspaceId,
-      run.id,
-    );
-    return c.json({ checks: checks ?? [] });
-  });
-
-  app.post(
-    "/api/v1/tasks/:id/agent-runs/:runId/checks",
-    zValidator("json", createTaskAgentRunCheckSchema),
-    async (c) => {
-      const auth = getAuth(c);
-      if (!requireScope("tasks:write")(auth)) {
-        return c.json(auth ? forbidden() : unauthorized(), auth ? 403 : 401);
-      }
-      const taskIdRaw = c.req.param("id");
-      const taskId = await routeTaskId(auth.workspaceId, taskIdRaw);
-      if (!taskId) return c.json(notFound("Task"), 404);
-      const run = await taskAgentRunsService.getTaskAgentRun(
-        auth.workspaceId,
-        c.req.param("runId"),
-      );
-      if (!run || run.taskId !== taskId) {
-        return c.json(notFound("Agent run"), 404);
-      }
-      const body = c.req.valid("json");
-      const check = await taskAgentRunsService.createTaskAgentRunCheck(
-        auth.workspaceId,
-        run.id,
-        body,
-      );
-      if (!check) return c.json(notFound("Agent run"), 404);
-      return c.json(check, 201);
-    },
-  );
-
-  app.patch(
-    "/api/v1/tasks/:id/agent-runs/:runId/checks/:checkId",
-    zValidator("json", updateTaskAgentRunCheckSchema),
-    async (c) => {
-      const auth = getAuth(c);
-      if (!requireScope("tasks:write")(auth)) {
-        return c.json(auth ? forbidden() : unauthorized(), auth ? 403 : 401);
-      }
-      const taskIdRaw = c.req.param("id");
-      const taskId = await routeTaskId(auth.workspaceId, taskIdRaw);
-      if (!taskId) return c.json(notFound("Task"), 404);
-      const run = await taskAgentRunsService.getTaskAgentRun(
-        auth.workspaceId,
-        c.req.param("runId"),
-      );
-      if (!run || run.taskId !== taskId) {
-        return c.json(notFound("Agent run"), 404);
-      }
-      const body = c.req.valid("json");
-      const check = await taskAgentRunsService.updateTaskAgentRunCheck(
-        auth.workspaceId,
-        run.id,
-        c.req.param("checkId"),
-        body,
-      );
-      if (!check) return c.json(notFound("Check"), 404);
-      return c.json(check);
-    },
-  );
 }

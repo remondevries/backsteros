@@ -1527,6 +1527,34 @@
       "when": 1796520000000,
       "tag": "0216_letter_export_settings",
       "breakpoints": true
+    },
+    {
+      "idx": 218,
+      "version": "7",
+      "when": 1796530000000,
+      "tag": "0217_email_thread_comment_author_user_id",
+      "breakpoints": true
+    },
+    {
+      "idx": 219,
+      "version": "7",
+      "when": 1796540000000,
+      "tag": "0218_email_thread_comment_author_backfill",
+      "breakpoints": true
+    },
+    {
+      "idx": 220,
+      "version": "7",
+      "when": 1796550000000,
+      "tag": "0219_task_comment_author_user_backfill",
+      "breakpoints": true
+    },
+    {
+      "idx": 221,
+      "version": "7",
+      "when": 1796560000000,
+      "tag": "0220_fix_mislabelled_contact_author_roles",
+      "breakpoints": true
     }
   ]
 }

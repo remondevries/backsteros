@@ -2,6 +2,14 @@
  * OS-187: /api/v1/tickets — support tickets for the agents API.
  * All writes here are guaranteed not to send mail or notify the client.
  */
+import { resolveActingUserId } from "../../lib/acting-user.js";
+import {
+  resolveCommentWriteActor,
+  resolvePortalMutationContactId,
+  resolveSyncEmailsAuthorContactId,
+} from "../../lib/portal-comment-author.js";
+import { isWorkspaceOwnerUserId } from "../../lib/workspace-owner.js";
+import { taskCommentClientMutationAllowed } from "../../services/sync/powersync-task-comment-upload.js";
 import {
   buildTaskCommentRestPayload,
   buildTaskRestPayload,
@@ -32,7 +40,6 @@ import {
   toTaskComment,
   updateTicketCommentSchema,
   updateTicketSchema,
-  writeActorForComment,
   writeActorFromAuth,
   zValidator,
   ListQueryError,
@@ -339,14 +346,25 @@ export function registerTicketsRoutes(app: Hono) {
       if (!existing) return c.json(notFound("Ticket"), 404);
       const body = c.req.valid("json");
       const actor = writeActorFromAuth(auth, body.activityActor);
+      const resolvedAuthor = await resolveSyncEmailsAuthorContactId({
+        auth,
+        taskId: existing.id,
+        claimedContactId: body.authorContactId ?? "",
+        fallbackContactId:
+          actor.kind === "contact" ? actor.contactId ?? null : null,
+      });
+      if (!resolvedAuthor.ok) {
+        return c.json(
+          { error: resolvedAuthor.error, code: "forbidden" as const },
+          resolvedAuthor.status,
+        );
+      }
       const result = await syncTicketLinkedEmails({
         workspaceId: auth.workspaceId,
         taskId: existing.id,
         backfill: body.backfill === true,
         activityActor: body.activityActor ?? "agent",
-        authorContactId:
-          body.authorContactId ??
-          (actor.kind === "contact" ? actor.contactId ?? null : null),
+        authorContactId: resolvedAuthor.contactId,
       });
       if (!result) return c.json(notFound("Ticket"), 404);
       return c.json(result);
@@ -399,7 +417,25 @@ export function registerTicketsRoutes(app: Hono) {
       );
       if (!existing) return c.json(notFound("Ticket"), 404);
       const body = c.req.valid("json");
-      const actor = writeActorForComment(auth, body);
+      const resolved = await resolveCommentWriteActor({
+        auth,
+        taskId: existing.id,
+        activityActor: body.activityActor,
+        authorContactId: body.authorContactId,
+      });
+      if (!resolved.ok) {
+        return c.json(
+          { error: resolved.error, code: "forbidden" as const },
+          resolved.status,
+        );
+      }
+      const actor = resolved.actor;
+      if (!actor.userId && !actor.contactId) {
+        return c.json(
+          { error: "Comment author required", code: "forbidden" },
+          403,
+        );
+      }
 
       if (isRestLeaderFirstWrite()) {
         const commentId = newId();
@@ -484,14 +520,59 @@ export function registerTicketsRoutes(app: Hono) {
       ) {
         return c.json(notFound("Comment"), 404);
       }
+      const actingUserId = await resolveActingUserId(auth);
+      const actingIsWorkspaceOwner = await isWorkspaceOwnerUserId(
+        auth.workspaceId,
+        actingUserId,
+      );
+      const claimedContactId =
+        c.req.query("authorContactId") ??
+        (typeof (patch as { authorContactId?: unknown }).authorContactId ===
+        "string"
+          ? (patch as { authorContactId: string }).authorContactId
+          : null);
+      const portalContactId = await resolvePortalMutationContactId({
+        auth,
+        taskId: existing.id,
+        commentAuthorContactId: existingComment.authorContactId,
+        claimedContactId,
+      });
+      if (
+        !taskCommentClientMutationAllowed({
+          authorUserId: existingComment.authorUserId,
+          authorContactId: existingComment.authorContactId,
+          actingUserId,
+          actingContactId: portalContactId ?? auth.contactId,
+          actingIsWorkspaceOwner,
+        })
+      ) {
+        return c.json(
+          { error: "Comment not owned", code: "forbidden" },
+          403,
+        );
+      }
+      if ("authorContactId" in patch) {
+        delete (patch as { authorContactId?: string }).authorContactId;
+      }
 
       if (isRestLeaderFirstWrite()) {
+        const leaderPatch: Record<string, unknown> = { ...patch };
+        if (patch.resolved !== undefined) {
+          leaderPatch.resolvedAt = patch.resolved
+            ? new Date().toISOString()
+            : null;
+          delete leaderPatch.resolved;
+        }
         await commitRestEntityWrite({
           workspaceId: auth.workspaceId,
           entity: "task_comment",
           entityId: commentId,
           operation: "upsert",
-          payload: buildTaskCommentRestPayload(commentId, existing.id, patch),
+          payload: buildTaskCommentRestPayload(
+            commentId,
+            existing.id,
+            leaderPatch,
+          ),
         });
         const row = await taskCommentService.getTaskCommentRow(
           auth.workspaceId,

@@ -270,6 +270,7 @@ test("OS-181 cloud non-owner rejected on forwarded create", async () => {
       path,
       userId: `not-owner-${randomUUID()}`,
       workspaceId: owner.workspaceId,
+      actorKind: "local_shell",
       body,
       timestampMs: Date.now(),
     });
@@ -287,8 +288,7 @@ test("OS-181 cloud non-owner rejected on forwarded create", async () => {
     if (!auth.ok) return;
 
     const result = await handleCloudApiKeyCreate({
-      userId: auth.userId,
-      workspaceId: auth.workspaceId,
+      actor: auth.actor,
       json: JSON.parse(body),
     });
     assert.equal(result.status, 403);
@@ -304,6 +304,7 @@ test("OS-181 cloud non-owner rejected on forwarded create", async () => {
       path,
       userId: owner.userId,
       workspaceId: owner.workspaceId,
+      actorKind: "local_shell",
       body,
     });
     const ownerMap = new Map(

@@ -601,125 +601,22 @@ adds both persist (server-side dedupe).
 Remon: update the shared agent skill / CLI finish flow to use status+comment and
 `addLinkedCommitShas` instead of GET-then-replace.
 
-### Task agent factory runs (Brief → Build → Verify → Record)
+### Task agent factory (removed)
 
-Desktop task factory for codebase projects: a **Grok conductor** owns Brief and
-phase decisions; the Mac desktop kicks a **local Cursor ACP** session for Build
-and Record git ops. **Run + Brief thread state lives on cloud-core**
-(`task_agent_runs`, `task_agent_run_checks`, `chat_threads`) so Grok can reply
-and PATCH via `https://agent.backsteros.com`. Desktop creates/polls those rows
-on cloud (owner `sk_live_…`); they are not PowerSynced in v1. Local-core alone
-is not enough — agents never call the Mac.
+The Brief → Build → Verify → Record factory (`task_agent_runs`,
+`task_agent_run_checks`, `chat_threads.task_id`, `/tasks/{id}/agent-runs`, and
+the `taskAgentRun` webhook field) was removed from the code. The table drop is
+deferred: `task_agent_runs`, `task_agent_run_checks` and `chat_threads.task_id`
+stay in the database (unused) until a later deploy ships the drop migration, so
+a rollback to pre-removal builds keeps working. Existing shell DMs and messages
+are kept — the drop migration never deletes `chat_threads` / messages via
+`brief_thread_id`. `tasks.agent_chat_id` remains for CA-29 “Start working”
+Cursor bindings. Desktop still shows the Select agent panel; starting a run
+from a task is unwired (“coming soon”).
 
-**Start a run** (from desktop against **cloud** / the agents door; cancels any
-other active run on the task by default; opens a **task-scoped Brief thread**
-(`chat_threads.task_id` — separate from the shell DM with the same agent) and
-posts a wake message with task + project + cwd + repo context):
-
-```http
-POST https://agent.backsteros.com/api/v1/tasks/{taskId}/agent-runs
-Authorization: Bearer sk_live_…
-Content-Type: application/json
-
-{
-  "conductorAgentId": "agt_…",
-  "replaceActive": true,
-  "wakeConductor": true
-}
-```
-
-**Read / patch** (Grok uses the same host with its agent key)
-
-```http
-GET  /api/v1/tasks/{taskId}/agent-runs/active
-GET  /api/v1/tasks/{taskId}/agent-runs/{runId}
-PATCH /api/v1/tasks/{taskId}/agent-runs/{runId}
-{
-  "phase": "build",
-  "buildPrompt": "Implement …"
-}
-```
-
-
-Phases: `brief` | `build` | `verify` | `record` | `ship` | `done` | `failed`.
-Statuses: `active` | `paused` | `completed` | `cancelled`.
-`recordIntent`: `pr` | `commit`. Setting `phase` back to `brief` without an
-explicit `cycle` increments `cycle`. Setting `builderSessionId` also mirrors
-onto `tasks.agentChatId`.
-
-**Verify checks**
-
-```http
-GET   /api/v1/tasks/{taskId}/agent-runs/{runId}/checks
-POST  /api/v1/tasks/{taskId}/agent-runs/{runId}/checks
-PATCH /api/v1/tasks/{taskId}/agent-runs/{runId}/checks/{checkId}
-```
-
-Check statuses: `pending` | `running` | `pass` | `fail` | `skipped`.
-`POST` upserts by `(runId, key)`.
-
-**Webhook context:** when the Brief thread receives a user message, the outbound
-`agent.chat.message` webhook includes structured run ids so Grok does not scrape
-prose. When the task belongs to a project, the same payload also includes the
-structured `project` block (id / key / name / `channel` with uri + members) —
-same shape as project-room webhooks — without merging Brief into the channel
-room thread:
-
-```json
-{
-  "taskAgentRun": {
-    "id": "run_…",
-    "taskId": "tsk_…",
-    "phase": "brief",
-    "cycle": 1,
-    "status": "active"
-  },
-  "project": {
-    "id": "…",
-    "key": "OS",
-    "name": "BacksterOS",
-    "channel": { "uri": "grokbot://…", "name": "BacksterOS", "members": ["…"] }
-  }
-}
-```
-
-**Grok playbook:** Brief until ready → `phase=build` + `buildPrompt` → desktop
-starts a **fresh builder** Cursor ACP session → desktop posts a **Brief user
-message** (“Build turn finished…”) so the conductor webhook fires → create
-checks + `phase=verify` → **desktop** starts a **separate reviewer** Cursor ACP
-session (`forceNew`; does **not** overwrite `builderSessionId`) to execute
-pending checks (typecheck/lint locally, code-review by inspection), PATCHes
-check statuses → when all pass, desktop advances to `phase=record` **without**
-`recordIntent` and shows Remon a Commit vs Pull request choice in the Record
-section (not a Brief question to Grok) → after Remon picks, desktop **resumes
-the original builder** Cursor session to commit/PR → links HEAD → Brief notify
-→ desktop PATCHes `phase=done` (Grok is informed; not required to close the
-loop).
-
-If checks fail, stay on Verify / loop `phase=brief` via the conductor.
-
-Split of responsibility: Grok owns Brief + which checks exist; Remon picks
-Commit vs PR on desktop; the Mac hosts two Cursor ACP roles — **builder**
-(Build + Record) and **reviewer** (Verify only). Task comments alone do **not**
-wake the conductor; handoffs must be Brief messages.
-
-**Cursor session rules (desktop orchestrator):**
-
-| Phase | ACP session |
-| --- | --- |
-| Build | `forceNew` → stored as `builderSessionId` |
-| Verify | `forceNew` reviewer session (ephemeral; builder id preserved) |
-| Record | Resume `builderSessionId` so the coder finishes git |
-
-**Task status mirror:** creating a run (or advancing phase) also updates the
-task board status and OS-96 working badge for the selected conductor — unless
-the task is already `completed` / `canceled` / `duplicated`:
-
-| Factory phase | Task status | Agent-working flag |
-| --- | --- | --- |
-| `brief`, `build` | `in_progress` | Conductor contact, kind `working` |
-| `verify`, `record`, `ship`, `done` | `in_review` | Cleared (hand-off) |
-| `failed` / run cancelled | unchanged | Cleared for that conductor |
+Project-room webhooks still include the structured `project` / `channel` block.
+Agent DMs and rooms are unchanged (`POST /api/v1/chat/threads` with `agentId`
+or `projectId`).
 
 ### Agent-working marker (OS-96)
 
@@ -1361,12 +1258,6 @@ messages route to the project's **current** lead agent
 and not the Grok Bot DM room). If the lead changes, the new lead takes over
 for new messages. Missing lead / webhook → a clear **system** notice in the
 thread (not a silent drop).
-
-**Task Brief threads** are one conversation per task (`chat_threads.task_id`).
-They are created by the task agent factory wake path, never by
-`POST /api/v1/chat/threads` with `agentId` alone. Brief threads are excluded
-from the shell DM list (`GET /api/v1/chat/threads`) and from left-rail SSE
-notifications so conductor confirmations stay inside the task Brief pane.
 
 **Human message** (`event` must be matched exactly):
 

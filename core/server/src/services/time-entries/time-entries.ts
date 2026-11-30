@@ -1,6 +1,9 @@
 import { and, asc, desc, eq, gte, isNull, lte, sql } from "drizzle-orm";
 
-import type { TimeEntry } from "@backsteros/contracts";
+import {
+  OPEN_RUNNING_TIMER_WITHOUT_ENTRY_GRACE_MS,
+  type TimeEntry,
+} from "@backsteros/contracts";
 
 import { db } from "../../db/index.js";
 import {
@@ -32,6 +35,38 @@ import type {
 function toIso(value: Date | null | undefined): string | null {
   if (value == null) return null;
   return value.toISOString();
+}
+
+/**
+ * Resolve how many seconds an open entry should record on stop/checkpoint
+ * when the caller did not pass an explicit duration.
+ *
+ * - Fresh checkpoint (`updatedAt` within the chrome grace window): checkpointed
+ *   duration + wall seconds since that checkpoint.
+ * - Stale open (no recent checkpoint): freeze at the checkpointed duration —
+ *   never add the silent multi-day wall-clock gap.
+ */
+export function resolveOpenEntrySessionSeconds(input: {
+  startedAt: Date;
+  updatedAt: Date;
+  durationSeconds: number;
+  now?: Date;
+  staleMs?: number;
+}): number {
+  const now = input.now ?? new Date();
+  const checkpointed = Math.max(0, Math.round(input.durationSeconds ?? 0));
+  const lastTouchMs = input.updatedAt?.getTime?.() ?? NaN;
+  const startedMs = input.startedAt?.getTime?.() ?? NaN;
+  const touchMs = Number.isFinite(lastTouchMs) ? lastTouchMs : startedMs;
+  const staleMs = input.staleMs ?? OPEN_RUNNING_TIMER_WITHOUT_ENTRY_GRACE_MS;
+  if (!Number.isFinite(touchMs) || now.getTime() - touchMs > staleMs) {
+    return checkpointed;
+  }
+  const sinceCheckpoint = Math.max(
+    0,
+    Math.floor((now.getTime() - touchMs) / 1000),
+  );
+  return checkpointed + sinceCheckpoint;
 }
 
 export function toTimeEntry(row: TimeEntryRow): TimeEntry {
@@ -216,7 +251,7 @@ export async function listTimeEntries(
   if (query.actorContactId) {
     conditions.push(eq(timeEntries.actorContactId, query.actorContactId));
   }
-  if (query.openOnly === true) {
+  if (query.openOnly === true || query.open === true) {
     conditions.push(isNull(timeEntries.endedAt));
   }
   if (query.from) {
@@ -321,15 +356,17 @@ export async function checkpointOpenTimeEntry(
   if (!open) return null;
 
   const now = input.now ?? new Date();
-  const wallSeconds = Math.max(
-    0,
-    Math.floor((now.getTime() - open.startedAt.getTime()) / 1000),
-  );
+  const resolved = resolveOpenEntrySessionSeconds({
+    startedAt: open.startedAt,
+    updatedAt: open.updatedAt,
+    durationSeconds: open.durationSeconds ?? 0,
+    now,
+  });
   // Soft checkpoint stores the full entity-facing session elapsed for this
   // open row. Callers pass the entity total; convert to this session's share
   // when the passed value looks like a full-entity total (>= current open).
   const requested = Math.max(0, Math.round(input.durationSeconds));
-  const sessionSeconds = Math.max(wallSeconds, requested);
+  const sessionSeconds = Math.max(resolved, requested);
 
   const [row] = await executor
     .update(timeEntries)
@@ -357,6 +394,17 @@ export async function checkpointOpenTimeEntry(
     );
   }
   return row ?? null;
+}
+
+/** Open-session seconds implied by an entity total and the closed ledger sum. */
+export function sessionShareFromEntityTotal(
+  closedSum: number,
+  nextEntityTotalSeconds: number,
+): number {
+  return Math.max(
+    0,
+    Math.round(nextEntityTotalSeconds) - Math.max(0, Math.round(closedSum)),
+  );
 }
 
 /**
@@ -395,9 +443,9 @@ export async function checkpointOpenFromEntityTotal(
       ),
     );
   const closedSum = Math.max(0, Math.round(Number(closed?.total ?? 0)));
-  const sessionSeconds = Math.max(
-    0,
-    Math.round(nextEntityTotalSeconds) - closedSum,
+  const sessionSeconds = sessionShareFromEntityTotal(
+    closedSum,
+    nextEntityTotalSeconds,
   );
 
   const [row] = await executor
@@ -410,6 +458,8 @@ export async function checkpointOpenFromEntityTotal(
       and(
         eq(timeEntries.workspaceId, workspaceId),
         eq(timeEntries.id, open.id),
+        isNull(timeEntries.endedAt),
+        isNull(timeEntries.deletedAt),
       ),
     )
     .returning();
@@ -441,14 +491,15 @@ export async function stopOpenTimeEntry(
 
   const now = input.now ?? new Date();
   const endedAt = input.endedAt ?? now;
-  const wallSeconds = Math.max(
-    0,
-    Math.floor((endedAt.getTime() - open.startedAt.getTime()) / 1000),
-  );
   const durationSeconds =
     input.durationSeconds != null
       ? Math.max(0, Math.round(input.durationSeconds))
-      : Math.max(open.durationSeconds ?? 0, wallSeconds);
+      : resolveOpenEntrySessionSeconds({
+          startedAt: open.startedAt,
+          updatedAt: open.updatedAt,
+          durationSeconds: open.durationSeconds ?? 0,
+          now: endedAt,
+        });
 
   const [row] = await executor
     .update(timeEntries)
@@ -627,12 +678,17 @@ export async function updateTimeEntry(
   if (
     input.durationSeconds === undefined &&
     endedAt &&
+    existing.endedAt == null &&
     (input.startedAt !== undefined || input.endedAt !== undefined)
   ) {
-    durationSeconds = Math.max(
-      0,
-      Math.floor((endedAt.getTime() - startedAt.getTime()) / 1000),
-    );
+    // Closing an open row via PATCH without an explicit duration: use the
+    // checkpoint-aware resolver (not raw wall from startedAt).
+    durationSeconds = resolveOpenEntrySessionSeconds({
+      startedAt,
+      updatedAt: existing.updatedAt,
+      durationSeconds: existing.durationSeconds ?? 0,
+      now: endedAt,
+    });
   }
 
   const [row] = await executor

@@ -37,15 +37,20 @@ export const timeEntrySchema = z.object({
 });
 export type TimeEntry = z.infer<typeof timeEntrySchema>;
 
+const openQueryFlag = z
+  .enum(["true", "false"])
+  .optional()
+  .transform((value) => (value == null ? undefined : value === "true"));
+
 export const listTimeEntriesQuerySchema = z.object({
   entityType: timeEntryEntityTypeSchema.optional(),
   entityId: z.string().min(1).optional(),
   projectId: z.string().min(1).optional(),
   actorContactId: z.string().min(1).optional(),
-  openOnly: z
-    .enum(["true", "false"])
-    .optional()
-    .transform((value) => (value == null ? undefined : value === "true")),
+  /** Preferred query flag for open (ended_at IS NULL) rows. */
+  openOnly: openQueryFlag,
+  /** Alias for {@link openOnly} (`?open=true`). */
+  open: openQueryFlag,
   from: z.string().datetime().optional(),
   to: z.string().datetime().optional(),
   limit: z.coerce.number().int().min(1).max(200).optional(),

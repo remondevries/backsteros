@@ -737,12 +737,11 @@ function InboxPageBody() {
                 cwd={shellCwd ?? workingDirectory}
                 assigneeName={assignee?.name ?? null}
                 linkedCommitShas={linkedCommitShas}
-                agentsPane={({ onSelectAgent }) => (
+                agentsPane={() => (
                   <TaskAgentsPanel
                     candidates={taskAgents.candidates}
                     loading={taskAgents.loading}
                     roomKnown={taskAgents.roomKnown}
-                    onSelectAgent={onSelectAgent}
                   />
                 )}
               />

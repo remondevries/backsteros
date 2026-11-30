@@ -42,6 +42,11 @@ import {
   peekAgentMailMessageDetailCache,
   writeAgentMailMessageDetailCache,
 } from "../../lib/agentmail-message-detail-cache.js";
+import {
+  invalidateAgentMailMessageListCache,
+  listWithAgentMailMessageListCache,
+  type AgentMailListCacheMode,
+} from "../../lib/agentmail-message-list-cache.js";
 import { replySubject, resolveReplyPartyFromMessage } from "../../lib/email-reply-assembler.js";
 import { emailMessageLinkHref } from "../../lib/email-grok-wake.js";
 import { db } from "../../db/index.js";
@@ -93,7 +98,20 @@ export async function listAgentMailMessages(
   workspaceId: string,
   options: ListAgentMailMessagesOptions = {},
 ): Promise<AgentMailMessage[]> {
-  const notificationMode = options.notifications === "only" ? "only" : "exclude";
+  const notificationMode: AgentMailListCacheMode =
+    options.notifications === "only" ? "only" : "exclude";
+  // Serve a warm local list immediately; refresh AgentMail in the background.
+  return listWithAgentMailMessageListCache({
+    workspaceId,
+    mode: notificationMode,
+    fetchFresh: () => listAgentMailMessagesFresh(workspaceId, notificationMode),
+  });
+}
+
+async function listAgentMailMessagesFresh(
+  workspaceId: string,
+  notificationMode: AgentMailListCacheMode,
+): Promise<AgentMailMessage[]> {
   const { apiKey, inboxIds } = await getAgentMailCredentials(workspaceId);
   if (!apiKey) {
     throw new AgentMailApiError(400, "", "AgentMail API key is not configured");
@@ -832,6 +850,7 @@ async function removeAgentMailMessageAndLocal(
   }
 
   invalidateAgentMailMessageDetailCache(workspaceId, inboxId, messageId);
+  invalidateAgentMailMessageListCache(workspaceId);
   for (const threadMessageId of threadMessageIds) {
     invalidateAgentMailMessageDetailCache(workspaceId, inboxId, threadMessageId);
   }
@@ -920,6 +939,7 @@ export async function deleteAgentMailThreadMessage(
     { inboxId, messageId, threadId },
   ]);
   invalidateAgentMailMessageDetailCache(workspaceId, inboxId, messageId);
+  invalidateAgentMailMessageListCache(workspaceId);
 
   await deleteConceptReplyDraftsForMessage(client, inboxIds, messageId);
 
@@ -1040,6 +1060,7 @@ export async function markAgentMailMessageUnread(
     addLabels: ["unread"],
     removeLabels: ["read"],
   });
+  invalidateAgentMailMessageListCache(workspaceId);
   return { ok: true };
 }
 
@@ -1059,6 +1080,7 @@ export async function markAgentMailMessageRead(
     addLabels: ["read"],
     removeLabels: ["unread"],
   });
+  invalidateAgentMailMessageListCache(workspaceId);
   return { ok: true };
 }
 
@@ -1108,6 +1130,8 @@ export async function syncAgentMailEmailStatusLabel(
       error instanceof Error ? error.message : error,
     );
   }
+  // Triage / Waiting / Done / archive folders change what the list shows.
+  invalidateAgentMailMessageListCache(workspaceId);
 }
 
 /** Raw MIME source with the parsed header block — for the Source view. */

@@ -1,16 +1,35 @@
 /**
  * OS-181: cloud-side handlers for forwarded API key admin mutations.
+ * OS-214: re-check policies as the real Mac caller (never as implicit owner).
  */
 
-import { createApiKeySchema, updateApiKeySchema } from "@backsteros/contracts";
+import {
+  createApiKeySchema,
+  resolveCreateApiKeyFields,
+  updateApiKeySchema,
+  type ApiKeyScope,
+} from "@backsteros/contracts";
 
 import { extractBearerToken, verifyReplicationSecret } from "./core-replication/auth.js";
 import {
   inspectCoreKeyAdminSecret,
   KEY_ADMIN_BEARER_MARKER,
   parseKeyAdminAuthHeaders,
+  parseKeyAdminScopesHeader,
   verifyKeyAdminRequest,
+  type KeyAdminActorKind,
 } from "../lib/api-key-admin-forward-auth.js";
+import {
+  assertMaySetApiKeyContactBinding,
+  assertOwnerOrSelfKeyTarget,
+  isOwnerShellAuth,
+} from "../lib/api-key-cross-key-policy.js";
+import { evaluateApiKeySecretAccess } from "../lib/api-key-secret-access.js";
+import {
+  assertScopePatchAllowed,
+  assertScopesWithinCaller,
+} from "../lib/api-key-scope-subset.js";
+import { assertScopeNarrowPreservesKeyType } from "../lib/api-key-scope-type.js";
 import { toApiKey } from "../lib/mappers.js";
 import { assertWorkspaceOwner } from "./ops.js";
 import * as apiKeyService from "./api-keys.js";
@@ -19,6 +38,14 @@ import { getCoreReplicationConfig } from "./core-replication/config.js";
 export type ApiKeyAdminCloudHandlerResult = {
   status: number;
   body: unknown;
+};
+
+export type KeyAdminForwardActor = {
+  userId: string;
+  workspaceId: string;
+  kind: KeyAdminActorKind;
+  apiKeyId: string | null;
+  scopes: string[];
 };
 
 function unauthorized(message = "Unauthorized") {
@@ -55,7 +82,7 @@ export function authenticateKeyAdminForward(input: {
   env?: NodeJS.ProcessEnv;
   nowMs?: number;
 }):
-  | { ok: true; userId: string; workspaceId: string }
+  | { ok: true; actor: KeyAdminForwardActor }
   | { ok: false; result: ApiKeyAdminCloudHandlerResult } {
   const env = input.env ?? process.env;
   const config = getCoreReplicationConfig(env);
@@ -103,6 +130,12 @@ export function authenticateKeyAdminForward(input: {
       input.headerGet("x-backsteros-key-admin-user-id") ?? undefined,
     ["x-backsteros-key-admin-workspace-id"]:
       input.headerGet("x-backsteros-key-admin-workspace-id") ?? undefined,
+    ["x-backsteros-key-admin-actor-kind"]:
+      input.headerGet("x-backsteros-key-admin-actor-kind") ?? undefined,
+    ["x-backsteros-key-admin-api-key-id"]:
+      input.headerGet("x-backsteros-key-admin-api-key-id") ?? undefined,
+    ["x-backsteros-key-admin-scopes"]:
+      input.headerGet("x-backsteros-key-admin-scopes") ?? undefined,
     ["x-backsteros-key-admin-timestamp"]:
       input.headerGet("x-backsteros-key-admin-timestamp") ?? undefined,
     ["x-backsteros-key-admin-signature"]:
@@ -124,98 +157,200 @@ export function authenticateKeyAdminForward(input: {
   }
   return {
     ok: true,
-    userId: headers.userId,
-    workspaceId: headers.workspaceId,
+    actor: {
+      userId: headers.userId,
+      workspaceId: headers.workspaceId,
+      kind: headers.actorKind,
+      apiKeyId: headers.apiKeyId || null,
+      scopes: parseKeyAdminScopesHeader(headers.scopes),
+    },
   };
 }
 
-async function requireOwner(
-  workspaceId: string,
-  userId: string,
+async function requireForwardCaller(
+  actor: KeyAdminForwardActor,
 ): Promise<ApiKeyAdminCloudHandlerResult | null> {
-  const ok = await assertWorkspaceOwner(workspaceId, userId, null);
-  if (!ok) {
-    return forbidden("Only the workspace owner may manage API keys via cloud forward");
+  if (actor.kind === "local_shell") {
+    const ok = await assertWorkspaceOwner(actor.workspaceId, actor.userId, null);
+    if (!ok) {
+      return forbidden("Only the workspace owner may manage API keys via cloud forward");
+    }
+    return null;
+  }
+  if (actor.kind === "api_key" && actor.apiKeyId && actor.userId) {
+    // Signed Mac caller identity — do not upgrade to owner shell.
+    return null;
+  }
+  return forbidden(
+    "API key admin forward requires owner shell or a signed API-key caller",
+  );
+}
+
+function serviceActor(actor: KeyAdminForwardActor): {
+  userId: string;
+  kind: "local_shell" | "api_key";
+  apiKeyId: string | null;
+  address: null;
+} {
+  return {
+    userId: actor.userId,
+    kind: actor.kind,
+    apiKeyId: actor.apiKeyId,
+    address: null,
+  };
+}
+
+function policyAuth(actor: KeyAdminForwardActor) {
+  return {
+    kind: actor.kind,
+    apiKeyId: actor.apiKeyId,
+    scopes: actor.scopes as ApiKeyScope[],
+    workspaceId: actor.workspaceId,
+    userId: actor.userId,
+  };
+}
+
+function policyError(error: unknown): ApiKeyAdminCloudHandlerResult | null {
+  if (!(error instanceof Error)) return null;
+  if (
+    error.message.startsWith("CROSS_KEY_FORBIDDEN") ||
+    error.message.startsWith("CONTACT_BIND_FORBIDDEN") ||
+    error.message.startsWith("SCOPE_ESCALATION") ||
+    error.message.startsWith("SCOPE_WIDEN_FORBIDDEN") ||
+    error.message.startsWith("SCOPE_TYPE_CHANGE_FORBIDDEN")
+  ) {
+    return forbidden(error.message);
   }
   return null;
 }
 
-function actor(userId: string): {
-  userId: string;
-  kind: "local_shell";
-  apiKeyId: null;
-  address: null;
-} {
-  return { userId, kind: "local_shell", apiKeyId: null, address: null };
-}
-
 export async function handleCloudApiKeyCreate(input: {
-  workspaceId: string;
-  userId: string;
+  actor: KeyAdminForwardActor;
   json: unknown;
 }): Promise<ApiKeyAdminCloudHandlerResult> {
-  const denied = await requireOwner(input.workspaceId, input.userId);
+  const denied = await requireForwardCaller(input.actor);
   if (denied) return denied;
   const parsed = createApiKeySchema.safeParse(input.json);
   if (!parsed.success) {
     return badRequest(parsed.error.issues[0]?.message ?? "Invalid body");
   }
   try {
+    assertMaySetApiKeyContactBinding({
+      auth: policyAuth(input.actor),
+      contactId:
+        parsed.data.kind === "agent" ? (parsed.data.contactId ?? null) : null,
+    });
+    const resolved = resolveCreateApiKeyFields({
+      kind: parsed.data.kind,
+      contactId:
+        parsed.data.kind === "agent" ? (parsed.data.contactId ?? null) : null,
+      scopes: parsed.data.scopes,
+    });
+    assertScopesWithinCaller({
+      auth: policyAuth(input.actor),
+      requestedScopes: resolved.scopes,
+    });
     const { row, secret } = await apiKeyService.createApiKey(
-      input.workspaceId,
-      input.userId,
+      input.actor.workspaceId,
+      input.actor.userId,
       parsed.data,
-      actor(input.userId),
+      serviceActor(input.actor),
     );
     return {
       status: 201,
       body: { apiKey: toApiKey(row), secret },
     };
   } catch (error) {
+    const gated = policyError(error);
+    if (gated) return gated;
     return mapApiKeyServiceError(error);
   }
 }
 
 export async function handleCloudApiKeyUpdate(input: {
-  workspaceId: string;
-  userId: string;
+  actor: KeyAdminForwardActor;
   keyId: string;
   json: unknown;
 }): Promise<ApiKeyAdminCloudHandlerResult> {
-  const denied = await requireOwner(input.workspaceId, input.userId);
+  const denied = await requireForwardCaller(input.actor);
   if (denied) return denied;
   const parsed = updateApiKeySchema.safeParse(input.json);
   if (!parsed.success) {
     return badRequest(parsed.error.issues[0]?.message ?? "Invalid body");
   }
   try {
+    assertOwnerOrSelfKeyTarget({
+      auth: policyAuth(input.actor),
+      targetKeyId: input.keyId,
+    });
+    if ("contactId" in parsed.data) {
+      assertMaySetApiKeyContactBinding({
+        auth: policyAuth(input.actor),
+        contactId: parsed.data.contactId ?? null,
+      });
+    }
+    if (parsed.data.scopes !== undefined) {
+      const existing = await apiKeyService.getActiveApiKeyAdminRow(
+        input.actor.workspaceId,
+        input.keyId,
+      );
+      if (!existing) {
+        return { status: 404, body: { error: "API key not found", code: "not_found" } };
+      }
+      assertScopePatchAllowed({
+        auth: policyAuth(input.actor),
+        existingScopes: existing.scopes,
+        nextScopes: parsed.data.scopes,
+      });
+      assertScopeNarrowPreservesKeyType({
+        contactId: existing.contactId,
+        existingScopes: existing.scopes,
+        nextScopes: parsed.data.scopes,
+      });
+    }
     const row = await apiKeyService.updateApiKey(
-      input.workspaceId,
+      input.actor.workspaceId,
       input.keyId,
       parsed.data,
-      actor(input.userId),
+      serviceActor(input.actor),
     );
     if (!row) {
       return { status: 404, body: { error: "API key not found", code: "not_found" } };
     }
     return { status: 200, body: toApiKey(row) };
   } catch (error) {
+    const gated = policyError(error);
+    if (gated) return gated;
     return mapApiKeyServiceError(error);
   }
 }
 
 export async function handleCloudApiKeyRotate(input: {
-  workspaceId: string;
-  userId: string;
+  actor: KeyAdminForwardActor;
   keyId: string;
 }): Promise<ApiKeyAdminCloudHandlerResult> {
-  const denied = await requireOwner(input.workspaceId, input.userId);
+  const denied = await requireForwardCaller(input.actor);
   if (denied) return denied;
   try {
-    const rotated = await apiKeyService.rotateApiKey(
-      input.workspaceId,
+    assertOwnerOrSelfKeyTarget({
+      auth: policyAuth(input.actor),
+      targetKeyId: input.keyId,
+    });
+    const target = await apiKeyService.getApiKeySecretAccessTarget(
+      input.actor.workspaceId,
       input.keyId,
-      actor(input.userId),
+    );
+    if (!target) {
+      return { status: 404, body: { error: "API key not found", code: "not_found" } };
+    }
+    const decision = evaluateApiKeySecretAccess(policyAuth(input.actor), target);
+    if (!decision.allowed) {
+      return forbidden(decision.reason);
+    }
+    const rotated = await apiKeyService.rotateApiKey(
+      input.actor.workspaceId,
+      input.keyId,
+      serviceActor(input.actor),
     );
     if (!rotated) {
       return { status: 404, body: { error: "API key not found", code: "not_found" } };
@@ -225,26 +360,41 @@ export async function handleCloudApiKeyRotate(input: {
       body: { apiKey: toApiKey(rotated.row), secret: rotated.secret },
     };
   } catch (error) {
+    const gated = policyError(error);
+    if (gated) return gated;
     return mapApiKeyServiceError(error);
   }
 }
 
 export async function handleCloudApiKeyRevoke(input: {
-  workspaceId: string;
-  userId: string;
+  actor: KeyAdminForwardActor;
   keyId: string;
 }): Promise<ApiKeyAdminCloudHandlerResult> {
-  const denied = await requireOwner(input.workspaceId, input.userId);
+  const denied = await requireForwardCaller(input.actor);
   if (denied) return denied;
-  const row = await apiKeyService.revokeApiKey(
-    input.workspaceId,
-    input.keyId,
-    actor(input.userId),
-  );
-  if (!row) {
-    return { status: 404, body: { error: "API key not found", code: "not_found" } };
+  try {
+    assertOwnerOrSelfKeyTarget({
+      auth: policyAuth(input.actor),
+      targetKeyId: input.keyId,
+    });
+    // Self-revoke is allowed for Access keys; owner shell may revoke any.
+    if (!isOwnerShellAuth(input.actor) && input.actor.apiKeyId === input.keyId) {
+      // ok
+    }
+    const row = await apiKeyService.revokeApiKey(
+      input.actor.workspaceId,
+      input.keyId,
+      serviceActor(input.actor),
+    );
+    if (!row) {
+      return { status: 404, body: { error: "API key not found", code: "not_found" } };
+    }
+    return { status: 200, body: toApiKey(row) };
+  } catch (error) {
+    const gated = policyError(error);
+    if (gated) return gated;
+    return mapApiKeyServiceError(error);
   }
-  return { status: 200, body: toApiKey(row) };
 }
 
 function mapApiKeyServiceError(error: unknown): ApiKeyAdminCloudHandlerResult {

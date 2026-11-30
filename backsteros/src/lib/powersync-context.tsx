@@ -106,6 +106,12 @@ type SyncState = {
   /** Push pending CRUD to local-core. Returns true if at least one batch uploaded. */
   flushCrudUpload: () => Promise<boolean>;
   /**
+   * Drop a pending resolve-only task_comments CRUD batch without uploading
+   * (REST already applied resolve — avoids resolvedAt drift). Returns true when
+   * a matching batch was completed locally.
+   */
+  discardResolveOnlyCommentCrud: (commentId: string) => Promise<boolean>;
+  /**
    * Force a sync pass: flush pending uploads, then soft-reconnect the
    * PowerSync channel so downloads resume on a fresh stream.
    */
@@ -132,6 +138,7 @@ const idleState: SyncState = {
   flushCrudUpload: async () => {
     throw new Error("Offline database is not ready");
   },
+  discardResolveOnlyCommentCrud: async () => false,
   forceSync: async () => {
     throw new Error("Offline database is not ready");
   },
@@ -398,6 +405,33 @@ function AuthenticatedPowerSyncProvider({
     return uploaded;
   }, []);
 
+  const discardResolveOnlyCommentCrud = useCallback(
+    async (commentId: string) => {
+      const db = databaseRef.current;
+      if (!db) return false;
+      const id = commentId.trim();
+      if (!id) return false;
+      const pending = await db.getCrudBatch();
+      if (!pending?.crud?.length) return false;
+      const onlyResolveMirror = pending.crud.every((entry) => {
+        if (entry.table !== "task_comments") return false;
+        if (entry.id !== id) return false;
+        const data =
+          entry.opData && typeof entry.opData === "object"
+            ? (entry.opData as Record<string, unknown>)
+            : {};
+        const keys = Object.keys(data).filter((key) => key !== "id");
+        return keys.every(
+          (key) => key === "resolved_at" || key === "updated_at",
+        );
+      });
+      if (!onlyResolveMirror) return false;
+      await pending.complete();
+      return true;
+    },
+    [],
+  );
+
   const forceSync = useCallback(async () => {
     if (typeof navigator !== "undefined" && !navigator.onLine) {
       throw new Error("Offline — reconnect to the network first.");
@@ -527,6 +561,7 @@ function AuthenticatedPowerSyncProvider({
       createMetadata,
       patchMetadata,
       flushCrudUpload,
+      discardResolveOnlyCommentCrud,
       forceSync,
     };
     const prev = stableValueRef.current;
@@ -543,6 +578,7 @@ function AuthenticatedPowerSyncProvider({
       prev.error === next.error &&
       prev.retry === next.retry &&
       prev.createMetadata === next.createMetadata &&
+      prev.discardResolveOnlyCommentCrud === next.discardResolveOnlyCommentCrud &&
       prev.patchMetadata === next.patchMetadata &&
       prev.flushCrudUpload === next.flushCrudUpload &&
       prev.forceSync === next.forceSync
@@ -558,6 +594,7 @@ function AuthenticatedPowerSyncProvider({
     connecting,
     createMetadata,
     database,
+    discardResolveOnlyCommentCrud,
     downloadErrorMessage,
     flushCrudUpload,
     forceSync,

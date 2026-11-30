@@ -110,6 +110,7 @@ import * as crmGroupsService from "../crm-groups.js";
 import * as financeService from "../finance/finance.js";
 import * as emailThreadsService from "../email-threads.js";
 import { emailThreadCommentClientMutationAllowed } from "./powersync-email-upload.js";
+import { taskCommentClientMutationAllowed } from "./powersync-task-comment-upload.js";
 import * as recurringTaskService from "../recurring-tasks.js";
 import * as meetingService from "../meetings.js";
 import * as taskCommentService from "../task-comments.js";
@@ -1245,7 +1246,11 @@ export async function applySyncChange(
         if (!existing || existing.deletedAt) return null;
         if (
           options?.powerSyncClientUpload &&
-          !emailThreadCommentClientMutationAllowed(existing.author)
+          !emailThreadCommentClientMutationAllowed({
+            author: existing.author,
+            authorUserId: existing.authorUserId,
+            actingUserId: options.actingUserId,
+          })
         ) {
           throw new Error("EMAIL_THREAD_COMMENT_NOT_OWNED");
         }
@@ -1271,7 +1276,11 @@ export async function applySyncChange(
       if (existing && !existing.deletedAt) {
         if (
           options?.powerSyncClientUpload &&
-          !emailThreadCommentClientMutationAllowed(existing.author)
+          !emailThreadCommentClientMutationAllowed({
+            author: existing.author,
+            authorUserId: existing.authorUserId,
+            actingUserId: options.actingUserId,
+          })
         ) {
           throw new Error("EMAIL_THREAD_COMMENT_NOT_OWNED");
         }
@@ -1324,11 +1333,21 @@ export async function applySyncChange(
         : payload.author === "agent" || payload.author === "user"
           ? payload.author
           : "user";
+      const authorUserId = options?.powerSyncClientUpload
+        ? options.actingUserId?.trim() || null
+        : author === "agent"
+          ? null
+          : asString(payload.authorUserId) ||
+            options?.actingUserId?.trim() ||
+            null;
+      if (options?.powerSyncClientUpload && !authorUserId) {
+        throw new Error("EMAIL_THREAD_COMMENT_NOT_OWNED");
+      }
       await emailThreadsService.createEmailThreadComment(
         workspaceId,
         inboxId,
         threadKey,
-        { body, author },
+        { body, author, authorUserId },
         change.entity_id,
         executor,
         {
@@ -1520,6 +1539,25 @@ export async function applySyncChange(
 
     case "task_comment": {
       if (change.operation === "delete" || isSoftDeletePayload(change.payload)) {
+        if (options?.powerSyncClientUpload) {
+          const existingForAuth = await taskCommentService.getTaskCommentRow(
+            workspaceId,
+            change.entity_id,
+            executor,
+          );
+          if (
+            !existingForAuth ||
+            !taskCommentClientMutationAllowed({
+              authorUserId: existingForAuth.authorUserId,
+              authorContactId: existingForAuth.authorContactId,
+              actingUserId: options.actingUserId,
+              actingContactId: options.actingContactId,
+              actingIsWorkspaceOwner: options.actingIsWorkspaceOwner,
+            })
+          ) {
+            throw new Error("TASK_COMMENT_NOT_OWNED");
+          }
+        }
         const row = await taskCommentService.softDeleteTaskCommentRow(
           workspaceId,
           change.entity_id,
@@ -1533,19 +1571,71 @@ export async function applySyncChange(
         executor,
       );
       const payload = camelizePayload(change.payload, taskCommentKeys);
+      // `resolved` is an intent flag (not a DB column alias); accept it from the
+      // raw payload too in case camelize maps only known snapshot fields.
+      if (
+        payload.resolved === undefined &&
+        change.payload &&
+        typeof change.payload === "object"
+      ) {
+        const raw = change.payload as Record<string, unknown>;
+        if (raw.resolved !== undefined) payload.resolved = raw.resolved;
+      }
       if (existing) {
-        const parsed = updateTaskCommentSchema.safeParse({
-          body: payload.body,
-          resolvedAt: payload.resolvedAt,
-          visibility: payload.visibility,
-          authorSide: payload.authorSide,
-        });
+        if (options?.powerSyncClientUpload) {
+          if (
+            !taskCommentClientMutationAllowed({
+              authorUserId: existing.authorUserId,
+              authorContactId: existing.authorContactId,
+              actingUserId: options.actingUserId,
+              actingContactId: options.actingContactId,
+              actingIsWorkspaceOwner: options.actingIsWorkspaceOwner,
+            })
+          ) {
+            throw new Error("TASK_COMMENT_NOT_OWNED");
+          }
+        }
+        const resolvedIntent =
+          payload.resolved === true || payload.resolved === 1
+            ? true
+            : payload.resolved === false || payload.resolved === 0
+              ? false
+              : undefined;
+        const parsed = options?.powerSyncClientUpload
+          ? updateTaskCommentSchema.safeParse({
+              body: payload.body,
+              resolved: resolvedIntent,
+              visibility: payload.visibility,
+              authorSide: payload.authorSide,
+            })
+          : updateTaskCommentSchema.safeParse({
+              body: payload.body,
+              resolved: resolvedIntent,
+              visibility: payload.visibility,
+              authorSide: payload.authorSide,
+            });
         if (!parsed.success) throw new Error("INVALID_TASK_COMMENT");
+        // Replication/leader may still carry an absolute resolvedAt; apply only
+        // when this is not a PowerSync client upload.
+        const updateInput =
+          !options?.powerSyncClientUpload &&
+          payload.resolvedAt !== undefined &&
+          resolvedIntent === undefined
+            ? {
+                ...parsed.data,
+                resolvedAt:
+                  payload.resolvedAt === null
+                    ? null
+                    : typeof payload.resolvedAt === "string"
+                      ? payload.resolvedAt
+                      : undefined,
+              }
+            : parsed.data;
         const updated = await taskCommentService.updateTaskComment(
           workspaceId,
           existing.taskId,
           change.entity_id,
-          parsed.data,
+          updateInput,
           executor,
         );
         if (!updated) return null;
@@ -1576,6 +1666,14 @@ export async function applySyncChange(
         payload.importedByActor === "user" || payload.importedByActor === "agent"
           ? payload.importedByActor
           : null;
+      const authorUserId = options?.powerSyncClientUpload
+        ? options.actingUserId?.trim() || null
+        : typeof payload.authorUserId === "string"
+          ? payload.authorUserId
+          : null;
+      if (options?.powerSyncClientUpload && !authorUserId) {
+        throw new Error("TASK_COMMENT_AUTHOR_REQUIRED");
+      }
       const row = await taskCommentService.createTaskCommentRow(
         workspaceId,
         change.entity_id,
@@ -1586,36 +1684,55 @@ export async function applySyncChange(
             typeof payload.parentCommentId === "string"
               ? payload.parentCommentId
               : null,
-          authorUserId:
-            typeof payload.authorUserId === "string"
-              ? payload.authorUserId
-              : null,
-          authorContactId:
-            typeof payload.authorContactId === "string"
+          authorUserId,
+          authorContactId: options?.powerSyncClientUpload
+            ? null
+            : typeof payload.authorContactId === "string"
               ? payload.authorContactId
               : null,
-          authorEmail:
-            typeof payload.authorEmail === "string" ? payload.authorEmail : null,
+          authorEmail: options?.powerSyncClientUpload
+            ? null
+            : typeof payload.authorEmail === "string"
+              ? payload.authorEmail
+              : null,
           visibility,
           authorSide,
-          emailMessageId:
-            typeof payload.emailMessageId === "string"
+          emailMessageId: options?.powerSyncClientUpload
+            ? null
+            : typeof payload.emailMessageId === "string"
               ? payload.emailMessageId
               : null,
-          emailDirection,
-          emailSender:
-            typeof payload.emailSender === "string" ? payload.emailSender : null,
-          occurredAt:
-            typeof payload.occurredAt === "string" ? payload.occurredAt : null,
-          createdAt:
-            typeof payload.createdAt === "string" ? payload.createdAt : null,
-          importedAt:
-            typeof payload.importedAt === "string" ? payload.importedAt : null,
-          importedByContactId:
-            typeof payload.importedByContactId === "string"
+          emailDirection: options?.powerSyncClientUpload
+            ? null
+            : emailDirection,
+          emailSender: options?.powerSyncClientUpload
+            ? null
+            : typeof payload.emailSender === "string"
+              ? payload.emailSender
+              : null,
+          occurredAt: options?.powerSyncClientUpload
+            ? null
+            : typeof payload.occurredAt === "string"
+              ? payload.occurredAt
+              : null,
+          createdAt: options?.powerSyncClientUpload
+            ? null
+            : typeof payload.createdAt === "string"
+              ? payload.createdAt
+              : null,
+          importedAt: options?.powerSyncClientUpload
+            ? null
+            : typeof payload.importedAt === "string"
+              ? payload.importedAt
+              : null,
+          importedByContactId: options?.powerSyncClientUpload
+            ? null
+            : typeof payload.importedByContactId === "string"
               ? payload.importedByContactId
               : null,
-          importedByActor,
+          importedByActor: options?.powerSyncClientUpload
+            ? null
+            : importedByActor,
         },
         executor,
       );

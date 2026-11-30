@@ -261,6 +261,9 @@ export function registerCoreReplicationRoutes(app: Hono) {
         payload?: Record<string, unknown>;
         event_mutation_id?: string;
         power_sync_client_upload?: boolean;
+        acting_user_id?: string;
+        acting_contact_id?: string;
+        acting_is_workspace_owner?: boolean;
       }>;
     };
 
@@ -309,6 +312,9 @@ export function registerCoreReplicationRoutes(app: Hono) {
         payload: raw.payload ?? {},
         eventMutationId: raw.event_mutation_id?.trim() || undefined,
         powerSyncClientUpload: raw.power_sync_client_upload === true,
+        actingUserId: raw.acting_user_id?.trim() || undefined,
+        actingContactId: raw.acting_contact_id?.trim() || undefined,
+        actingIsWorkspaceOwner: raw.acting_is_workspace_owner === true,
       });
     }
 
@@ -1267,8 +1273,7 @@ export function registerCoreReplicationRoutes(app: Hono) {
     c: Context,
     path: string,
     run: (ctx: {
-      userId: string;
-      workspaceId: string;
+      actor: import("../api-key-admin-cloud.js").KeyAdminForwardActor;
       body: unknown;
     }) => Promise<{ status: number; body: unknown }>,
   ): Promise<Response> {
@@ -1295,8 +1300,7 @@ export function registerCoreReplicationRoutes(app: Hono) {
       return c.json(auth.result.body, auth.result.status as 401);
     }
     const result = await run({
-      userId: auth.userId,
-      workspaceId: auth.workspaceId,
+      actor: auth.actor,
       body,
     });
     return c.json(result.body, result.status as 200);
@@ -1307,8 +1311,7 @@ export function registerCoreReplicationRoutes(app: Hono) {
     return handleKeyAdminForward(
       c,
       "/internal/core-replication/api-keys",
-      ({ userId, workspaceId, body }) =>
-        handleCloudApiKeyCreate({ userId, workspaceId, json: body }),
+      ({ actor, body }) => handleCloudApiKeyCreate({ actor, json: body }),
     );
   });
 
@@ -1316,8 +1319,8 @@ export function registerCoreReplicationRoutes(app: Hono) {
     const keyId = c.req.param("id");
     const path = `/internal/core-replication/api-keys/${keyId}`;
     const { handleCloudApiKeyUpdate } = await import("../api-key-admin-cloud.js");
-    return handleKeyAdminForward(c, path, ({ userId, workspaceId, body }) =>
-      handleCloudApiKeyUpdate({ userId, workspaceId, keyId, json: body }),
+    return handleKeyAdminForward(c, path, ({ actor, body }) =>
+      handleCloudApiKeyUpdate({ actor, keyId, json: body }),
     );
   });
 
@@ -1325,8 +1328,8 @@ export function registerCoreReplicationRoutes(app: Hono) {
     const keyId = c.req.param("id");
     const path = `/internal/core-replication/api-keys/${keyId}/rotate`;
     const { handleCloudApiKeyRotate } = await import("../api-key-admin-cloud.js");
-    return handleKeyAdminForward(c, path, ({ userId, workspaceId }) =>
-      handleCloudApiKeyRotate({ userId, workspaceId, keyId }),
+    return handleKeyAdminForward(c, path, ({ actor }) =>
+      handleCloudApiKeyRotate({ actor, keyId }),
     );
   });
 
@@ -1334,8 +1337,8 @@ export function registerCoreReplicationRoutes(app: Hono) {
     const keyId = c.req.param("id");
     const path = `/internal/core-replication/api-keys/${keyId}/revoke`;
     const { handleCloudApiKeyRevoke } = await import("../api-key-admin-cloud.js");
-    return handleKeyAdminForward(c, path, ({ userId, workspaceId }) =>
-      handleCloudApiKeyRevoke({ userId, workspaceId, keyId }),
+    return handleKeyAdminForward(c, path, ({ actor }) =>
+      handleCloudApiKeyRevoke({ actor, keyId }),
     );
   });
 

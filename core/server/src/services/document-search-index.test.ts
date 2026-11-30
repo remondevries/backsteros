@@ -5,7 +5,13 @@ import {
   checksumForContent,
   documentContentEtag,
 } from "../lib/storage.ts";
-import { isLiveBacksterosDatabaseUrl } from "./document-search-live-url.ts";
+import {
+  assertAllowedTestDatabaseUrl,
+  assertConnectedDatabaseIsTest,
+  assertSqlClientConnectedToTestDatabase,
+  isAllowedTestDatabaseUrl,
+  isLiveBacksterosDatabaseUrl,
+} from "./document-search-live-url.ts";
 import { decideBackfillStamp } from "./document-search-stamp.ts";
 
 describe("isLiveBacksterosDatabaseUrl", () => {
@@ -28,6 +34,98 @@ describe("isLiveBacksterosDatabaseUrl", () => {
       ),
       true,
     );
+  });
+});
+
+describe("isAllowedTestDatabaseUrl (allowlist)", () => {
+  it("only accepts plain backsteros_test path", () => {
+    assert.equal(
+      isAllowedTestDatabaseUrl(
+        "postgresql://backsteros:x@127.0.0.1:5433/backsteros_test",
+      ),
+      true,
+    );
+    assert.equal(
+      isAllowedTestDatabaseUrl(
+        "postgresql://backsteros:x@127.0.0.1:5433/backsteros_test?sslmode=disable",
+      ),
+      true,
+    );
+    assert.equal(
+      isAllowedTestDatabaseUrl(
+        "postgresql://backsteros:x@127.0.0.1:5433/backsteros",
+      ),
+      false,
+    );
+    assert.equal(
+      isAllowedTestDatabaseUrl(
+        "postgresql://backsteros:x@127.0.0.1:5433/other_db",
+      ),
+      false,
+    );
+    assert.throws(() =>
+      assertAllowedTestDatabaseUrl(
+        "postgresql://backsteros:x@127.0.0.1:5433/backsteros",
+      ),
+    );
+  });
+
+  it("refuses path backsteros_test with database/dbname/options query retargets", () => {
+    const base = "postgresql://backsteros:x@127.0.0.1:5433/backsteros_test";
+    // Non-existent probe names only — never connect to live backsteros.
+    for (const query of [
+      "database=backsteros",
+      "database=probe_os214_nonexistent",
+      "db=probe_os214_nonexistent",
+      "dbname=probe_os214_nonexistent",
+      "options=-csearch_path%3Dpg_catalog",
+      "DATABASE=Backsteros",
+    ]) {
+      assert.equal(
+        isAllowedTestDatabaseUrl(`${base}?${query}`),
+        false,
+        query,
+      );
+      assert.throws(
+        () => assertAllowedTestDatabaseUrl(`${base}?${query}`),
+        /query parameter|retarget/i,
+        query,
+      );
+    }
+  });
+});
+
+describe("assertConnectedDatabaseIsTest", () => {
+  it("accepts backsteros_test and refuses other / probe names without connecting", () => {
+    assertConnectedDatabaseIsTest("backsteros_test");
+    assert.throws(() => assertConnectedDatabaseIsTest("backsteros"));
+    assert.throws(() =>
+      assertConnectedDatabaseIsTest("probe_os214_nonexistent"),
+    );
+    assert.throws(() => assertConnectedDatabaseIsTest(""));
+  });
+
+  it("mocked sql client refuses non-test current_database", async () => {
+    await assert.rejects(
+      () =>
+        assertSqlClientConnectedToTestDatabase({
+          unsafe: async () => [{ current_database: "backsteros" }],
+        }),
+      /connected database/i,
+    );
+    await assert.rejects(
+      () =>
+        assertSqlClientConnectedToTestDatabase({
+          unsafe: async () => [
+            { current_database: "probe_os214_nonexistent" },
+          ],
+        }),
+      /connected database/i,
+    );
+    const name = await assertSqlClientConnectedToTestDatabase({
+      unsafe: async () => [{ current_database: "backsteros_test" }],
+    });
+    assert.equal(name, "backsteros_test");
   });
 });
 

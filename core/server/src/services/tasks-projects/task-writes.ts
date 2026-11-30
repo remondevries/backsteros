@@ -326,8 +326,9 @@ async function createTaskWithExecutor(
       linkedCommitShas: input.linkedCommitShas ?? [],
       automateCompletion: input.automateCompletion ?? false,
       habitId: input.habitId ?? null,
-      trackedMinutes: input.trackedMinutes ?? null,
-      trackedDurationSeconds: input.trackedDurationSeconds ?? null,
+      // Cache is derived from time_entries via applyEntityTrackedDuration.
+      trackedMinutes: null,
+      trackedDurationSeconds: null,
       completedAt: status === "completed" ? (writeAt ?? new Date()) : null,
       agentCreatedAt,
       ...(inboxUpdatedAt !== undefined ? { inboxUpdatedAt } : {}),
@@ -426,6 +427,12 @@ async function createTaskWithExecutor(
         },
         executor as unknown as timeEntryService.DbExecutor,
       );
+      const refreshed = await executor
+        .select()
+        .from(tasks)
+        .where(and(eq(tasks.workspaceId, workspaceId), eq(tasks.id, row.id)))
+        .limit(1);
+      if (refreshed[0]) row = refreshed[0];
     }
   }
 
@@ -785,8 +792,8 @@ export async function updateTask(
         ? { autoReviewDeliveryStatus: input.autoReviewDeliveryStatus }
         : {}),
       habitId: input.habitId,
-      trackedMinutes: input.trackedMinutes,
-      trackedDurationSeconds: input.trackedDurationSeconds,
+      // Do not write the duration cache here — applyEntityTrackedDuration
+      // below recomputes it from the ledger so PATCH cannot diverge.
       completedAt,
       agentInboxApprovedAt,
       ...(inboxUpdatedAt !== undefined ? { inboxUpdatedAt } : {}),

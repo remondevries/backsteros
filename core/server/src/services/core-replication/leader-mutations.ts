@@ -53,12 +53,27 @@ export type LeaderMutationChange = {
   eventMutationId?: string;
   /** Set when the mutation originated from PowerSync `/write` (email upload guards). */
   powerSyncClientUpload?: boolean;
+  /** Authenticated user for PowerSync comment ownership (OS-210). */
+  actingUserId?: string | null;
+  /** Contact from JWT / API key (OS-214). */
+  actingContactId?: string | null;
+  /** Workspace owner may moderate any task comment (OS-214). */
+  actingIsWorkspaceOwner?: boolean;
+};
+
+export type LeaderMutationSkipped = {
+  table: string;
+  id: string;
+  op: string;
+  reason: string;
 };
 
 export type LeaderMutationResult = {
   lastSyncId: number;
   events: SyncEventRow[];
   source: "leader" | "local_fallback";
+  /** PowerSync permanent validation skips (OS-210) for the client upload UI. */
+  skipped?: LeaderMutationSkipped[];
 };
 
 function replicationHeaders(secret: string): HeadersInit {
@@ -129,6 +144,7 @@ export async function acceptLeaderMutations(input: {
 }): Promise<LeaderMutationResult> {
   const deviceId = input.deviceId ?? "replica";
   const events: SyncEventRow[] = [];
+  const skipped: LeaderMutationSkipped[] = [];
 
   for (const change of input.changes) {
     const eventMutationId =
@@ -159,6 +175,9 @@ export async function acceptLeaderMutations(input: {
           // Connect stamps channelStatus=connecting via REST then twins here.
           allowChannelConnectStatus: true,
           powerSyncClientUpload: change.powerSyncClientUpload === true,
+          actingUserId: change.actingUserId,
+          actingContactId: change.actingContactId,
+          actingIsWorkspaceOwner: change.actingIsWorkspaceOwner === true,
         });
       } catch (error) {
         // Same set as the local PowerSync apply path. A 500 makes the client
@@ -172,6 +191,12 @@ export async function acceptLeaderMutations(input: {
           "powersync skipped permanent validation error",
           `${change.operation} ${change.entity}/${change.entityId}: ${error.message}`,
         );
+        skipped.push({
+          table: `${change.entity}s`,
+          id: change.entityId,
+          op: change.operation,
+          reason: error.message,
+        });
         await tx
           .update(mutationReceipts)
           .set({
@@ -328,7 +353,7 @@ export async function acceptLeaderMutations(input: {
     .onConflictDoNothing();
 
   const lastSyncId = await getWorkspaceLastSyncId(input.workspaceId);
-  return { lastSyncId, events, source: "leader" };
+  return { lastSyncId, events, source: "leader", skipped };
 }
 
 async function applyLeaderEventsLocally(
@@ -458,6 +483,15 @@ export async function forwardMutationsToLeader(input: {
             event_mutation_id: change.eventMutationId,
             ...(change.powerSyncClientUpload
               ? { power_sync_client_upload: true }
+              : {}),
+            ...(change.actingUserId
+              ? { acting_user_id: change.actingUserId }
+              : {}),
+            ...(change.actingContactId
+              ? { acting_contact_id: change.actingContactId }
+              : {}),
+            ...(change.actingIsWorkspaceOwner
+              ? { acting_is_workspace_owner: true }
               : {}),
           })),
         }),

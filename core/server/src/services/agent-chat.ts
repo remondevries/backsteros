@@ -51,7 +51,6 @@ import {
   chatThreadMessages,
   chatThreads,
   projects,
-  taskAgentRuns,
   tasks,
 } from "../db/schema.js";
 import { newId } from "../lib/crypto.js";
@@ -67,7 +66,6 @@ import {
   type AgentChatWebhookMessage,
   type AgentChatWebhookPayload,
   type AgentChatWebhookProject,
-  type AgentChatWebhookTaskAgentRun,
   type AgentOutboundWebhookPayload,
   type AgentWebhookTestPayload,
   buildAgentChatReplyUrl,
@@ -218,58 +216,6 @@ async function resolveProjectLeadContext(
   return { project, leadAgent: leadAgent ?? null };
 }
 
-async function findTaskAgentRunForBriefThread(
-  workspaceId: string,
-  threadId: string,
-): Promise<AgentChatWebhookTaskAgentRun | null> {
-  const [row] = await db
-    .select({
-      id: taskAgentRuns.id,
-      taskId: taskAgentRuns.taskId,
-      phase: taskAgentRuns.phase,
-      cycle: taskAgentRuns.cycle,
-      status: taskAgentRuns.status,
-    })
-    .from(taskAgentRuns)
-    .where(
-      and(
-        eq(taskAgentRuns.workspaceId, workspaceId),
-        eq(taskAgentRuns.briefThreadId, threadId),
-        eq(taskAgentRuns.status, "active"),
-      ),
-    )
-    .orderBy(desc(taskAgentRuns.createdAt))
-    .limit(1);
-  if (!row) return null;
-  return {
-    id: row.id,
-    taskId: row.taskId,
-    phase: row.phase,
-    cycle: row.cycle,
-    status: row.status,
-  };
-}
-
-/**
- * Project (+ Channel) context for a task Brief thread. Does not change routing —
- * Brief replies still go to the thread's conductor agent.
- */
-async function resolveWebhookProjectForTaskBrief(
-  workspaceId: string,
-  taskId: string,
-): Promise<AgentChatWebhookProject | null> {
-  const [task] = await db
-    .select({ projectId: tasks.projectId })
-    .from(tasks)
-    .where(and(eq(tasks.workspaceId, workspaceId), eq(tasks.id, taskId)))
-    .limit(1);
-  const projectId = task?.projectId?.trim();
-  if (!projectId) return null;
-  const ctx = await resolveProjectLeadContext(workspaceId, projectId);
-  if (!ctx) return null;
-  return toWebhookProject(ctx.project);
-}
-
 function toWebhookProject(
   project: ProjectLeadContext["project"],
 ): AgentChatWebhookProject {
@@ -330,7 +276,6 @@ async function insertSystemNotice(
   agentId: string,
   body: string,
   now: Date,
-  taskId?: string | null,
 ): Promise<ChatThreadMessage> {
   const [messageRow] = await db
     .insert(chatThreadMessages)
@@ -353,7 +298,6 @@ async function insertSystemNotice(
     threadId,
     agentId,
     message,
-    taskId,
   });
   return message;
 }
@@ -366,8 +310,6 @@ function publishStatusEvent(input: {
   at: Date;
   pendingReplyAt: Date | null;
   label?: string | null;
-  /** Task Brief threads stay out of the left-rail DM SSE feed. */
-  taskId?: string | null;
 }): ChatThreadAgentStatus {
   const label =
     input.state === "working" ? (input.label?.trim() || null) : null;
@@ -379,12 +321,10 @@ function publishStatusEvent(input: {
     pendingReplyAt: input.pendingReplyAt?.toISOString() ?? null,
     label,
   };
-  if (!input.taskId) {
-    publishAgentShellChatStatus({
-      workspaceId: input.workspaceId,
-      ...payload,
-    });
-  }
+  publishAgentShellChatStatus({
+    workspaceId: input.workspaceId,
+    ...payload,
+  });
   return payload;
 }
 
@@ -393,7 +333,6 @@ function toThread(row: {
   workspaceId: string;
   agentId: string;
   projectId?: string | null;
-  taskId?: string | null;
   pendingReplyAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
@@ -403,7 +342,6 @@ function toThread(row: {
     workspaceId: row.workspaceId,
     agentId: row.agentId,
     projectId: row.projectId ?? null,
-    taskId: row.taskId ?? null,
     pendingReplyAt: row.pendingReplyAt?.toISOString() ?? null,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
@@ -714,10 +652,7 @@ function publishShellMessageEvent(input: {
   threadId: string;
   agentId: string;
   message: ChatThreadMessage;
-  /** Task Brief threads stay out of the left-rail DM SSE feed. */
-  taskId?: string | null;
 }): void {
-  if (input.taskId) return;
   const attachmentPreview =
     input.message.attachments && input.message.attachments.length > 0
       ? input.message.attachments
@@ -779,11 +714,10 @@ export async function listChatThreads(
   workspaceId: string,
   agentId?: string,
 ): Promise<{ threads: ChatThreadListItem[]; hasMore: boolean }> {
-  // DM notification list — project rooms and task Briefs are opened elsewhere.
+  // DM notification list — project rooms are opened elsewhere.
   const conditions = [
     eq(chatThreads.workspaceId, workspaceId),
     isNull(chatThreads.projectId),
-    isNull(chatThreads.taskId),
   ];
   if (agentId) conditions.push(eq(chatThreads.agentId, agentId));
   const rows = await db
@@ -940,7 +874,6 @@ export async function getOrCreateChatThread(
           workspaceId,
           agentId: lead.id,
           projectId,
-          taskId: null,
           pendingReplyAt: null,
           createdAt: now,
           updatedAt: now,
@@ -983,7 +916,6 @@ export async function getOrCreateChatThread(
         eq(chatThreads.workspaceId, workspaceId),
         eq(chatThreads.agentId, agentId),
         isNull(chatThreads.projectId),
-        isNull(chatThreads.taskId),
       ),
     )
     .limit(1);
@@ -998,81 +930,12 @@ export async function getOrCreateChatThread(
         workspaceId,
         agentId,
         projectId: null,
-        taskId: null,
         pendingReplyAt: null,
         createdAt: now,
         updatedAt: now,
       })
       .returning();
     thread = created!;
-  }
-
-  const freshThread = await clearStalePendingReplyAt(thread);
-  const loaded = await loadMessages(workspaceId, freshThread.id);
-  return {
-    ...toThread(freshThread),
-    agentName: agent.name,
-    messages: loaded.messages,
-    hasMore: loaded.hasMore,
-  };
-}
-
-/**
- * Task factory Brief conversation — one thread per task, separate from the
- * shell DM with the same agent and from project rooms.
- */
-export async function getOrCreateTaskBriefThread(
-  workspaceId: string,
-  input: { taskId: string; agentId: string },
-): Promise<ChatThreadWithMessages> {
-  const taskId = input.taskId.trim();
-  const agentId = input.agentId.trim();
-  if (!taskId) throw badRequest("taskId is required");
-  if (!agentId) throw badRequest("agentId is required");
-
-  const [agent] = await db
-    .select()
-    .from(agents)
-    .where(and(eq(agents.workspaceId, workspaceId), eq(agents.id, agentId)))
-    .limit(1);
-  if (!agent) throw notFound("Agent");
-  if (!agent.enabled) throw badRequest("Agent is disabled");
-
-  const [existing] = await db
-    .select()
-    .from(chatThreads)
-    .where(
-      and(
-        eq(chatThreads.workspaceId, workspaceId),
-        eq(chatThreads.taskId, taskId),
-      ),
-    )
-    .limit(1);
-
-  let thread = existing;
-  const now = new Date();
-  if (!thread) {
-    const [created] = await db
-      .insert(chatThreads)
-      .values({
-        id: newId(),
-        workspaceId,
-        agentId,
-        projectId: null,
-        taskId,
-        pendingReplyAt: null,
-        createdAt: now,
-        updatedAt: now,
-      })
-      .returning();
-    thread = created!;
-  } else if (thread.agentId !== agentId) {
-    const [updated] = await db
-      .update(chatThreads)
-      .set({ agentId, updatedAt: now })
-      .where(eq(chatThreads.id, thread.id))
-      .returning();
-    thread = updated ?? { ...thread, agentId, updatedAt: now };
   }
 
   const freshThread = await clearStalePendingReplyAt(thread);
@@ -1515,7 +1378,6 @@ export async function postChatThreadMessage(
       threadId,
       agentId: agent.id,
       message,
-      taskId: thread.taskId,
     });
     // Posting a reply implicitly marks the agent idle (clears step label).
     publishStatusEvent({
@@ -1526,7 +1388,6 @@ export async function postChatThreadMessage(
       at: now,
       pendingReplyAt: null,
       label: null,
-      taskId: thread.taskId,
     });
 
     return {
@@ -1650,20 +1511,6 @@ export async function postChatThreadMessage(
         CONTEXT_MESSAGE_LIMIT,
       );
       const deliveryId = newId();
-      const taskAgentRun = await findTaskAgentRunForBriefThread(
-        workspaceId,
-        threadId,
-      );
-      // Brief threads are task-scoped (not project rooms) — still attach the
-      // same structured project/channel block so the conductor sees Channel
-      // uri + members without merging into the project room conversation.
-      if (!webhookProject && thread.taskId) {
-        webhookProject =
-          (await resolveWebhookProjectForTaskBrief(
-            workspaceId,
-            thread.taskId,
-          )) ?? undefined;
-      }
       const payload: AgentChatWebhookPayload = {
         event: AGENT_CHAT_WEBHOOK_EVENT,
         workspaceId,
@@ -1676,7 +1523,6 @@ export async function postChatThreadMessage(
         deliveryId,
         timestamp: now.toISOString(),
         ...(webhookProject ? { project: webhookProject } : {}),
-        ...(taskAgentRun ? { taskAgentRun } : {}),
       };
       // On local-core, webhook_url is stripped from the roster — forward the
       // payload to cloud (where secrets live) instead of requiring a local URL.
@@ -1846,7 +1692,6 @@ export async function updateChatThreadMessage(
     threadId,
     agentId: agent.id,
     message,
-    taskId: thread.taskId,
   });
 
   return { message };
@@ -1937,7 +1782,7 @@ export async function answerChatThreadMessageChoices(
 
   const answeredMessage = toMessage(updatedRow);
   const [threadRow] = await db
-    .select({ agentId: chatThreads.agentId, taskId: chatThreads.taskId })
+    .select({ agentId: chatThreads.agentId })
     .from(chatThreads)
     .where(
       and(
@@ -1952,7 +1797,6 @@ export async function answerChatThreadMessageChoices(
       threadId,
       agentId: threadRow.agentId,
       message: answeredMessage,
-      taskId: threadRow.taskId,
     });
   }
 
@@ -2073,7 +1917,7 @@ export async function answerChatThreadMessageApproval(
     if (!refreshed) throw notFound("Message");
     const refreshedMessage = toMessage(refreshed);
     const [threadRow] = await db
-      .select({ agentId: chatThreads.agentId, taskId: chatThreads.taskId })
+      .select({ agentId: chatThreads.agentId })
       .from(chatThreads)
       .where(
         and(
@@ -2088,7 +1932,6 @@ export async function answerChatThreadMessageApproval(
         threadId,
         agentId: threadRow.agentId,
         message: refreshedMessage,
-        taskId: threadRow.taskId,
       });
     }
     return { message: refreshedMessage, reply: null };
@@ -2122,7 +1965,7 @@ export async function answerChatThreadMessageApproval(
 
   const answeredMessage = toMessage(updatedRow);
   const [threadRow] = await db
-    .select({ agentId: chatThreads.agentId, taskId: chatThreads.taskId })
+    .select({ agentId: chatThreads.agentId })
     .from(chatThreads)
     .where(
       and(
@@ -2137,7 +1980,6 @@ export async function answerChatThreadMessageApproval(
       threadId,
       agentId: threadRow.agentId,
       message: answeredMessage,
-      taskId: threadRow.taskId,
     });
   }
 
@@ -2225,7 +2067,7 @@ export async function answerChatThreadMessageForm(
 
   const answeredMessage = toMessage(updatedRow);
   const [threadRow] = await db
-    .select({ agentId: chatThreads.agentId, taskId: chatThreads.taskId })
+    .select({ agentId: chatThreads.agentId })
     .from(chatThreads)
     .where(
       and(
@@ -2240,7 +2082,6 @@ export async function answerChatThreadMessageForm(
       threadId,
       agentId: threadRow.agentId,
       message: answeredMessage,
-      taskId: threadRow.taskId,
     });
   }
 
@@ -2348,7 +2189,7 @@ export async function answerChatThreadMessageEmailDraft(
 
   const answeredMessage = toMessage(updatedRow);
   const [threadRow] = await db
-    .select({ agentId: chatThreads.agentId, taskId: chatThreads.taskId })
+    .select({ agentId: chatThreads.agentId })
     .from(chatThreads)
     .where(
       and(
@@ -2363,7 +2204,6 @@ export async function answerChatThreadMessageEmailDraft(
       threadId,
       agentId: threadRow.agentId,
       message: answeredMessage,
-      taskId: threadRow.taskId,
     });
   }
 
@@ -2442,7 +2282,6 @@ export async function setChatThreadAgentStatus(
     at: now,
     pendingReplyAt: updated?.pendingReplyAt ?? pendingReplyAt,
     label: state === "working" ? label : null,
-    taskId: thread.taskId,
   });
 }
 

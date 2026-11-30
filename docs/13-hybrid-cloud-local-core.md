@@ -285,6 +285,26 @@ first** (`commitRestEntityWrite*` / PowerSync upload → leader apply → ordere
 **Background spawners** (e.g. recurring-task runner) run on **cloud leader only**
 (`CORE_REPLICATION_ROLE !== local`).
 
+**bunq transaction fetch schedule** (`BUNQ_TRANSACTION_SYNC_INTERVAL_MINUTES`,
+default 30 on `CORE_REPLICATION_ROLE=cloud`, `0` = off) runs **only on
+cloud-core**. It calls the same `syncBankAccountFromBunq` path as Finance Sync /
+desktop open (read-only insert into `financial_transactions`). Local-core keeps
+forwarding manual sync to cloud (`/internal/core-replication/bunq-sync`); the
+Mac never dials bunq. Independent of the stuck-approved payment sweeper and all
+`BUNQ_PAYMENT_*` flags. Last scheduled sync is logged in-process only (no
+`bunq_last_synced_at` column — avoid a schema change for this).
+
+**Google Calendar push + schedule** (`GOOGLE_CALENDAR_WEBHOOK_BASE_URL`,
+`GOOGLE_CALENDAR_SYNC_INTERVAL_MINUTES`) is **cloud-owned**. Cloud-core
+registers watches at `https://agent.backsteros.com/api/v1/webhooks/google-calendar`
+(explicit base preferred; cloud falls back to that door). Interval default
+**15** minutes on cloud (`0` = off); the tick reuses the same window sync as
+Settings Sync / webhook and renews watches. Local-core still runs manual /
+calendar-open sync against Google (pull only) and never creates or renews
+watch channels — simplest way to avoid two cores competing for Google push.
+`external_calendar_events` twins via normal secrets/table replication. Unset
+`GOOGLE_CALENDAR_WEBHOOK_BASE_URL` on the Mac.
+
 ### Intentional twin-only (do not “fix” to leader-first without a plan)
 
 These rely on Phase B table twin (`REPLICATED_TABLES`). Accept twin lag; do not

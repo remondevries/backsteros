@@ -139,7 +139,8 @@ export async function patchTaskCommentViaPowerSyncOrApi(
     commentId: string;
     existing: TaskComment;
     body?: string;
-    resolvedAt?: string | null;
+    /** Resolve/unresolve intent — server stamps resolvedAt. */
+    resolved?: boolean;
   },
 ): Promise<TaskComment> {
   const updated = await client.requestJson<TaskComment>(
@@ -149,9 +150,7 @@ export async function patchTaskCommentViaPowerSyncOrApi(
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         ...(input.body !== undefined ? { body: input.body.trim() } : {}),
-        ...(input.resolvedAt !== undefined
-          ? { resolvedAt: input.resolvedAt }
-          : {}),
+        ...(input.resolved !== undefined ? { resolved: input.resolved } : {}),
       }),
     },
   );
@@ -160,8 +159,10 @@ export async function patchTaskCommentViaPowerSyncOrApi(
     try {
       const sqliteValues: Record<string, unknown> = {};
       if (input.body !== undefined) sqliteValues.body = input.body.trim();
-      if (input.resolvedAt !== undefined) {
-        sqliteValues.resolved_at = input.resolvedAt;
+      // REST already stamped resolvedAt. Mirror locally for instant UI, then
+      // discard the resolve-only CRUD so it is not uploaded twice (drift).
+      if (input.resolved !== undefined) {
+        sqliteValues.resolved_at = updated.resolvedAt;
       }
       sqliteValues.updated_at = updated.updatedAt;
       if (Object.keys(sqliteValues).length > 0) {
@@ -170,7 +171,17 @@ export async function patchTaskCommentViaPowerSyncOrApi(
           input.commentId,
           sqliteValues,
         );
-        await flushCommentCrudUpload(powerSync);
+        if (input.resolved !== undefined && input.body === undefined) {
+          const discarded =
+            (await powerSync.discardResolveOnlyCommentCrud?.(
+              input.commentId,
+            )) ?? false;
+          if (!discarded) {
+            // Mixed pending CRUD — leave for normal upload; server keeps stamp.
+          }
+        } else if (input.body !== undefined) {
+          await flushCommentCrudUpload(powerSync);
+        }
       }
     } catch (error) {
       console.warn("[desktop] local comment patch mirror deferred", error);

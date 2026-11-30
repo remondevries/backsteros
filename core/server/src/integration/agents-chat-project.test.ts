@@ -20,6 +20,10 @@ import {
   users,
   workspaces,
 } from "../db/schema.js";
+import {
+  reloadRemonSessionApiKeyIdsFromEnv,
+  setRemonSessionApiKeyIdsForTests,
+} from "../lib/acting-user.js";
 import { apiKeyLookupPrefix, hashApiKey } from "../lib/crypto.js";
 import { AGENT_CHAT_WEBHOOK_SECRET_HEADER } from "../lib/agent-chat-webhook.js";
 
@@ -35,6 +39,7 @@ const newSecret = (kind: "live" | "agent" = "live") =>
     : `sk_live_${randomUUID().replaceAll("-", "")}`;
 
 after(async () => {
+  reloadRemonSessionApiKeyIdsFromEnv();
   await sqlClient.end();
 });
 
@@ -174,6 +179,7 @@ test("project chat room: routes to lead, auth, no-lead notice", async (context) 
       contactId: otherContactId,
     },
   ]);
+  setRemonSessionApiKeyIdsForTests([ownerKeyId]);
 
   const leadAgent = await json(app, "/api/v1/agents", ownerSecret, {
     method: "POST",

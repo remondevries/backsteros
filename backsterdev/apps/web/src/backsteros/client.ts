@@ -586,7 +586,7 @@ export async function createBacksterosTaskComment(
 export async function updateBacksterosTaskComment(
   taskId: string,
   commentId: string,
-  patch: { readonly body?: string; readonly resolvedAt?: string | null },
+  patch: { readonly body?: string; readonly resolved?: boolean },
 ): Promise<BacksterosTaskComment> {
   return backsterosFetchJson<BacksterosTaskComment>(
     `/api/v1/tasks/${encodeURIComponent(taskId)}/comments/${encodeURIComponent(commentId)}`,

@@ -22,6 +22,10 @@ import {
   users,
   workspaces,
 } from "../db/schema.js";
+import {
+  reloadRemonSessionApiKeyIdsFromEnv,
+  setRemonSessionApiKeyIdsForTests,
+} from "../lib/acting-user.js";
 import { apiKeyLookupPrefix, hashApiKey } from "../lib/crypto.js";
 import { AGENT_CHAT_WEBHOOK_SECRET_HEADER } from "../lib/agent-chat-webhook.js";
 import { defaultChatEmailDraftDeps } from "../services/agent-chat-email-draft.js";
@@ -38,6 +42,7 @@ const newSecret = (kind: "live" | "agent" = "live") =>
     : `sk_live_${randomUUID().replaceAll("-", "")}`;
 
 after(async () => {
+  reloadRemonSessionApiKeyIdsFromEnv();
   await sqlClient.end();
 });
 
@@ -211,6 +216,7 @@ test("email draft card: mock send, discard, owner-only, one-shot 409", async (co
     scopes: [...AGENT_API_KEY_SCOPES],
     contactId,
   });
+  setRemonSessionApiKeyIdsForTests([ownerKeyId]);
 
   const created = await json(app, "/api/v1/agents", ownerSecret, {
     method: "POST",

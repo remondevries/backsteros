@@ -334,7 +334,7 @@ export function useBacksterosTaskDetail(taskId: string | null): {
   const editComment = useCallback(
     async (
       commentId: string,
-      patch: { readonly body?: string; readonly resolvedAt?: string | null },
+      patch: { readonly body?: string; readonly resolved?: boolean },
     ) => {
       if (!taskId) return;
       if (patch.body != null && !patch.body.trim()) return;

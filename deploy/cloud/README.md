@@ -121,6 +121,9 @@ docker compose -f deploy/cloud/docker-compose.yml exec backsteros sh
 | `BACKSTEROS_SECRET_ENCRYPTION_KEY` | Shared key (auto-review webhook secrets; legacy bunq key). |
 | `BUNQ_PAYMENT_APPROVER_TOTP_SECRET`, `BUNQ_PAYMENT_APPROVER_API_KEY_IDS` | Payment approver identity. **Leave unset while payments are off.** |
 | `BUNQ_PAYMENT_DAILY_CAP_EUR`, `BUNQ_PAYMENT_MAX_OPEN_PROPOSALS`, `BUNQ_PAYMENT_NEW_PAYEE_POLICY`, `BUNQ_PAYMENT_ALLOWED_IBANS` | Guardrails; empty falls back to the code defaults. |
+| `BUNQ_TRANSACTION_SYNC_INTERVAL_MINUTES` | Cloud-only scheduled **read-only** bunq transaction fetch into `financial_transactions` (same path as Finance Sync). Default **30** when unset on `CORE_REPLICATION_ROLE=cloud`; **0 = off**. Never set on the Mac / local-core. Independent of payment flags — does not create, approve, or send payments. |
+| `GOOGLE_CALENDAR_WEBHOOK_BASE_URL` | Public HTTPS origin Google Calendar push webhooks hit. Prefer `https://agent.backsteros.com` (agents door → cloud-core). When unset on `CORE_REPLICATION_ROLE=cloud`, core falls back to that door. **Never set on the Mac / local-core** (local never registers watches). |
+| `GOOGLE_CALENDAR_SYNC_INTERVAL_MINUTES` | Cloud-only scheduled Google Calendar rolling-window sync (+ watch renew). Default **15** when unset on `CORE_REPLICATION_ROLE=cloud`; **0 = off**. Never set on the Mac / local-core. Manual Sync / calendar-open still work on both cores (local pulls without touching watches). |
 
 - **Encrypt:** bunq secrets are sealed with `BACKSTEROS_BUNQ_SECRET_ENCRYPTION_KEY` when set, else `BACKSTEROS_SECRET_ENCRYPTION_KEY`, else `CORE_REPLICATION_SECRET`.
 - **Decrypt fallback:** bunq key → `BACKSTEROS_SECRET_ENCRYPTION_KEY` → `CORE_REPLICATION_SECRET`, so values written under the old key stay readable. Auto-review webhook secrets keep using `BACKSTEROS_SECRET_ENCRYPTION_KEY` (then `CORE_REPLICATION_SECRET`) and do not need the bunq key.

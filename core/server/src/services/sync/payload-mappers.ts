@@ -125,6 +125,10 @@ export const POWERSYNC_SKIPPABLE_ERRORS = new Set([
   "ORGANIZATION_NOT_FOUND",
   "INVALID_RECURRING_TASK",
   "INVALID_TASK_COMMENT",
+  "TASK_COMMENT_NOT_OWNED",
+  "POWERSYNC_SCOPE_DENIED",
+  "TASK_COMMENT_AUTHOR_REQUIRED",
+  "TASK_COMMENT_RESOLVED_AT_FORBIDDEN",
   "INVALID_TASK_ACTIVITY",
   "INVALID_CONTACT_RELATIONSHIP",
   "INVALID_CRM_RELATIONSHIP_LABEL",
@@ -405,8 +409,11 @@ export const taskCommentKeys = {
   imported_at: "importedAt",
   imported_by_contact_id: "importedByContactId",
   imported_by_actor: "importedByActor",
+  /** Resolve/unresolve intent (OS-211) — server stamps resolvedAt. */
+  resolved: "resolved",
   resolved_at: "resolvedAt",
   created_at: "createdAt",
+  deleted_at: "deletedAt",
 };
 
 export const taskActivityKeys = {
@@ -516,6 +523,7 @@ export const emailThreadCommentKeys = {
   email_thread_id: "emailThreadId",
   body: "body",
   author: "author",
+  author_user_id: "authorUserId",
 };
 
 export const recurringTaskKeys = {

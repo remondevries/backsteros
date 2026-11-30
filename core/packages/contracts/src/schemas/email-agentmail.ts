@@ -280,6 +280,8 @@ export const emailThreadCommentSchema = z.object({
   emailThreadId: z.string(),
   body: z.string(),
   author: emailThreadCommentAuthorSchema,
+  /** Workspace user id for `user` notes (OS-210 ownership). */
+  authorUserId: z.string().nullable().optional(),
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
 });

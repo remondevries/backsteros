@@ -9,6 +9,7 @@ import { getCoreReplicationConfig } from "../services/core-replication/config.js
 import {
   inspectCoreKeyAdminSecret,
   keyAdminAuthHeaderRecord,
+  type KeyAdminActorKind,
 } from "./api-key-admin-forward-auth.js";
 
 const FORWARD_TIMEOUT_MS = 30_000;
@@ -50,6 +51,10 @@ export async function forwardApiKeyAdminToCloud(input: {
   path: string;
   userId: string;
   workspaceId: string;
+  /** Real Mac caller — cloud re-checks policy; never upgrade to owner. */
+  actorKind: KeyAdminActorKind;
+  apiKeyId?: string | null;
+  scopes?: readonly string[] | null;
   body: unknown;
   fetchImpl?: typeof fetch;
   env?: NodeJS.ProcessEnv;
@@ -86,6 +91,9 @@ export async function forwardApiKeyAdminToCloud(input: {
     path: input.path,
     userId: input.userId,
     workspaceId: input.workspaceId,
+    actorKind: input.actorKind,
+    apiKeyId: input.apiKeyId,
+    scopes: input.scopes,
     body: bodyText,
   });
 

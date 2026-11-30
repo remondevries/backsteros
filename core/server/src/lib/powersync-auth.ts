@@ -173,6 +173,12 @@ export function getPowerSyncUrl(request?: {
 export async function signPowerSyncToken(
   subject: string,
   workspaceId: string,
+  options?: {
+    userId?: string | null;
+    contactId?: string | null;
+    /** When set (API key mint), /powersync/write enforces table write scopes. */
+    scopes?: readonly string[] | null;
+  },
 ): Promise<string> {
   assertPowerSyncSecrets();
   const secret = process.env.POWERSYNC_JWT_SECRET;
@@ -180,7 +186,17 @@ export async function signPowerSyncToken(
     throw new Error("POWERSYNC_JWT_SECRET is required");
   }
 
-  return new SignJWT({ workspace_id: workspaceId })
+  const userId = options?.userId?.trim() || undefined;
+  const contactId = options?.contactId?.trim() || undefined;
+  const scopes = (options?.scopes ?? [])
+    .map((scope) => String(scope).trim())
+    .filter(Boolean);
+  return new SignJWT({
+    workspace_id: workspaceId,
+    ...(userId ? { user_id: userId } : {}),
+    ...(contactId ? { contact_id: contactId } : {}),
+    ...(scopes.length > 0 ? { scopes } : {}),
+  })
     .setProtectedHeader({ alg: "HS256", kid: "backsteros-powersync-1" })
     .setSubject(subject)
     .setIssuedAt()

@@ -1,3 +1,5 @@
+import { isPortalRestrictedApiKeyScopes } from "@backsteros/contracts";
+
 import type { AuthContext } from "../middleware/auth.js";
 
 export type TaskWriteActor = {
@@ -26,9 +28,10 @@ export function writeActorFromAuth(
 
 /**
  * Resolve the comment write actor.
- * API-key callers may override authorship with `authorContactId`
- * (client portal, agent contact profile). Explicit contact wins over
- * `activityActor: "agent"` so agent comments can show as a person.
+ *
+ * OS-214: API keys cannot stamp authorship as an arbitrary contact.
+ * Override is allowed only when it matches the key's own contactId, or when
+ * the key is portal-scoped (client portal writes as the client contact).
  */
 export function writeActorForComment(
   auth: AuthContext,
@@ -38,13 +41,17 @@ export function writeActorForComment(
   },
 ): TaskWriteActor {
   const override = options?.authorContactId?.trim() || null;
-  // Prefer explicit portal/agent contact over anonymous Agent / key contact.
   if (override && auth.apiKeyId) {
-    return {
-      userId: null,
-      contactId: override,
-      kind: "contact",
-    };
+    const keyContact = auth.contactId?.trim() || "";
+    const portal = isPortalRestrictedApiKeyScopes(auth.scopes);
+    if (portal || (keyContact && keyContact === override)) {
+      return {
+        userId: null,
+        contactId: override,
+        kind: "contact",
+      };
+    }
+    // Spoofed override — ignore and fall through to key/auth identity.
   }
   if (options?.activityActor === "agent") {
     // API keys with an attached contact still show as that person.

@@ -91,6 +91,77 @@ async function assertApiKey(
   }
 }
 
+/**
+ * One API key → one agent persona (OS-213). Shared keys collapse identities
+ * for authorship / PowerSync acting-user. Reject attaching a key already
+ * linked to another agent in the workspace.
+ */
+async function assertApiKeyNotShared(
+  workspaceId: string,
+  apiKeyId: string,
+  exceptAgentId?: string,
+): Promise<void> {
+  const conditions = [
+    eq(agents.workspaceId, workspaceId),
+    eq(agents.apiKeyId, apiKeyId),
+  ];
+  if (exceptAgentId) conditions.push(ne(agents.id, exceptAgentId));
+  const [linked] = await db
+    .select({ id: agents.id, name: agents.name })
+    .from(agents)
+    .where(and(...conditions))
+    .orderBy(desc(agents.enabled), asc(agents.createdAt))
+    .limit(1);
+  if (linked) {
+    throw Object.assign(
+      new Error(
+        `API key is already linked to agent "${linked.name}" (${linked.id}). Use one key per agent.`,
+      ),
+      { status: 409, code: "conflict", existingAgentId: linked.id },
+    );
+  }
+}
+
+/** Group agent rows that share an api_key_id (for audit / repair). */
+export function groupAgentsBySharedApiKey(
+  rows: ReadonlyArray<{ id: string; name: string; apiKeyId: string | null }>,
+): Array<{
+  apiKeyId: string;
+  agents: Array<{ id: string; name: string }>;
+}> {
+  const byKey = new Map<string, Array<{ id: string; name: string }>>();
+  for (const row of rows) {
+    const keyId = row.apiKeyId?.trim();
+    if (!keyId) continue;
+    const list = byKey.get(keyId) ?? [];
+    list.push({ id: row.id, name: row.name });
+    byKey.set(keyId, list);
+  }
+  return [...byKey.entries()]
+    .filter(([, agentsForKey]) => agentsForKey.length > 1)
+    .map(([apiKeyId, agentsForKey]) => ({
+      apiKeyId,
+      agents: agentsForKey,
+    }));
+}
+
+/** List API keys currently linked to more than one agent in a workspace. */
+export async function listSharedApiKeysAcrossAgents(
+  workspaceId: string,
+): Promise<
+  Array<{ apiKeyId: string; agents: Array<{ id: string; name: string }> }>
+> {
+  const rows = await db
+    .select({
+      id: agents.id,
+      name: agents.name,
+      apiKeyId: agents.apiKeyId,
+    })
+    .from(agents)
+    .where(eq(agents.workspaceId, workspaceId));
+  return groupAgentsBySharedApiKey(rows);
+}
+
 /** Throws 409 when another agent in the workspace already has this Grok Bot id. */
 async function assertGrokbotAgentIdFree(
   workspaceId: string,
@@ -253,23 +324,7 @@ export async function createAgent(
   await assertContact(workspaceId, input.contactId);
   await assertApiKey(workspaceId, input.apiKeyId);
   if (input.apiKeyId != null) {
-    const [linked] = await db
-      .select({ id: agents.id })
-      .from(agents)
-      .where(
-        and(
-          eq(agents.workspaceId, workspaceId),
-          eq(agents.apiKeyId, input.apiKeyId),
-        ),
-      )
-      .orderBy(desc(agents.enabled), asc(agents.createdAt))
-      .limit(1);
-    if (linked) {
-      throw Object.assign(
-        new Error("An agent already exists for this API key"),
-        { status: 409, code: "conflict", existingAgentId: linked.id },
-      );
-    }
+    await assertApiKeyNotShared(workspaceId, input.apiKeyId);
   }
   const webhookUrl =
     input.webhookUrl === undefined
@@ -324,7 +379,12 @@ export async function updateAgent(
   if (!existing) return null;
 
   if ("contactId" in input) await assertContact(workspaceId, input.contactId);
-  if ("apiKeyId" in input) await assertApiKey(workspaceId, input.apiKeyId);
+  if ("apiKeyId" in input) {
+    await assertApiKey(workspaceId, input.apiKeyId);
+    if (input.apiKeyId != null) {
+      await assertApiKeyNotShared(workspaceId, input.apiKeyId, agentId);
+    }
+  }
 
   const patch: Partial<typeof agents.$inferInsert> = {
     updatedAt: new Date(),

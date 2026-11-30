@@ -123,34 +123,12 @@ Desktop replaces the card via SSE. Progress PATCHes do **not** fire `agent.chat.
 
 Full shapes: `docs/04-api-and-sync.md` (Shell agent chat webhooks).
 
-## Task agent factory (Brief → Build → Verify → Record)
+## Task agent factory (removed)
 
-Desktop starts a run on **cloud-core** (this door). The Brief thread
-(`chat_threads.task_id` — separate from the shell DM) and `task_agent_runs` row
-live here — not on the Mac — so conductor replies and phase PATCHes work.
-Desktop watches the run and runs local Cursor ACP for Build / Record.
-
-When the wake / Brief webhook includes `taskAgentRun`, use those ids (do not
-scrape prose). Brief webhooks also include `project` (+ `channel` uri/members)
-when the task has a project — same shape as project-room chat, separate thread:
-
-```http
-PATCH /api/v1/tasks/{taskId}/agent-runs/{runId}
-Authorization: Bearer <your agent API key>
-{
-  "phase": "build",
-  "buildPrompt": "Implement …"
-}
-```
-
-Also: `GET …/agent-runs/active`, `GET …/agent-runs/{runId}`, and
-`GET|POST|PATCH …/agent-runs/{runId}/checks`. Reply to Brief only via the
-webhook `replyUrl` / same `threadId`. Playbook: Brief → `build` + `buildPrompt`
-→ desktop ACP → Brief “Build turn finished…” → you POST checks + `phase=verify`
-→ desktop ACP executes checks and PATCHes statuses → on pass, desktop opens
-Record and Remon picks Commit vs PR in the UI (do not ask that in Brief) →
-desktop ACP records → Brief notify → `done`. On failed checks, loop `brief`
-(cycle++) from Verify. Details: `docs/04-api-and-sync.md` (Task agent factory runs).
+The Brief → Build → Verify → Record factory and `/tasks/{id}/agent-runs` APIs
+are gone. Keep using shell DMs and project rooms (`replyUrl` / `threadId` from
+webhooks). `tasks.agentChatId` is still the CA-29 coding-session binding — not
+a factory Brief id. See `docs/04-api-and-sync.md` (Task agent factory).
 
 ## Project restore
 

@@ -19,6 +19,8 @@ import { startMeetingPortalReminderScheduler } from "./services/meeting-portal-e
 import { startRecurringTaskRunner } from "./services/recurring-tasks.js";
 import { startAutoReviewWebhookWorker } from "./services/auto-review-webhook.js";
 import { startBunqPaymentSweeper } from "./services/bunq-payment-proposals.js";
+import { startBunqTransactionSyncScheduler } from "./services/finance/bunq-transaction-sync-scheduler.js";
+import { startGoogleCalendarSyncScheduler } from "./services/google-calendar-sync-scheduler.js";
 import { startSyncEventsRetentionPruner } from "./services/sync/sync-events-retention.js";
 
 loadBacksterosR2Env();
@@ -104,5 +106,7 @@ serve(
     startCoreReplicationWorker();
     startSyncEventsRetentionPruner();
     startBunqPaymentSweeper();
+    startBunqTransactionSyncScheduler();
+    startGoogleCalendarSyncScheduler();
   },
 );

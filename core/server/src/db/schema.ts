@@ -1850,97 +1850,6 @@ export const taskAgentPresence = pgTable(
   ],
 );
 
-/**
- * Multi-phase agent factory run on a task (Brief → Build → Verify → Record → Ship).
- * Grok (conductor) advances phases via API; desktop executes local Cursor ACP.
- */
-export const taskAgentRuns = pgTable(
-  "task_agent_runs",
-  {
-    id: text("id").primaryKey(),
-    workspaceId: text("workspace_id")
-      .notNull()
-      .references(() => workspaces.id, { onDelete: "cascade" }),
-    taskId: text("task_id")
-      .notNull()
-      .references(() => tasks.id, { onDelete: "cascade" }),
-    projectId: text("project_id").references(() => projects.id, {
-      onDelete: "set null",
-    }),
-    conductorAgentId: text("conductor_agent_id")
-      .notNull()
-      .references(() => agents.id, { onDelete: "restrict" }),
-    conductorContactId: text("conductor_contact_id").references(
-      () => contacts.id,
-      { onDelete: "set null" },
-    ),
-    /** brief | build | verify | record | ship | done | failed */
-    phase: text("phase").notNull().default("brief"),
-    cycle: integer("cycle").notNull().default(1),
-    /** active | paused | completed | cancelled */
-    status: text("status").notNull().default("active"),
-    briefThreadId: text("brief_thread_id").references(() => chatThreads.id, {
-      onDelete: "set null",
-    }),
-    /** Cursor ACP session id (also mirrored on tasks.agent_chat_id). */
-    builderSessionId: text("builder_session_id"),
-    buildPrompt: text("build_prompt"),
-    /** pr | commit | null */
-    recordIntent: text("record_intent"),
-    recordNotes: text("record_notes"),
-    lastError: text("last_error"),
-    createdAt: timestamp("created_at", { withTimezone: true })
-      .notNull()
-      .defaultNow(),
-    updatedAt: timestamp("updated_at", { withTimezone: true })
-      .notNull()
-      .defaultNow(),
-  },
-  (table) => [
-    index("task_agent_runs_workspace_id_idx").on(table.workspaceId),
-    index("task_agent_runs_task_id_idx").on(table.taskId),
-    index("task_agent_runs_task_status_idx").on(table.taskId, table.status),
-    index("task_agent_runs_conductor_agent_id_idx").on(table.conductorAgentId),
-  ],
-);
-
-export type DbTaskAgentRun = typeof taskAgentRuns.$inferSelect;
-
-export const taskAgentRunChecks = pgTable(
-  "task_agent_run_checks",
-  {
-    id: text("id").primaryKey(),
-    workspaceId: text("workspace_id")
-      .notNull()
-      .references(() => workspaces.id, { onDelete: "cascade" }),
-    runId: text("run_id")
-      .notNull()
-      .references(() => taskAgentRuns.id, { onDelete: "cascade" }),
-    key: text("key").notNull(),
-    label: text("label").notNull(),
-    /** pending | running | pass | fail | skipped */
-    status: text("status").notNull().default("pending"),
-    detail: text("detail"),
-    logText: text("log_text"),
-    sortOrder: integer("sort_order").notNull().default(0),
-    startedAt: timestamp("started_at", { withTimezone: true }),
-    finishedAt: timestamp("finished_at", { withTimezone: true }),
-    createdAt: timestamp("created_at", { withTimezone: true })
-      .notNull()
-      .defaultNow(),
-    updatedAt: timestamp("updated_at", { withTimezone: true })
-      .notNull()
-      .defaultNow(),
-  },
-  (table) => [
-    index("task_agent_run_checks_run_id_idx").on(table.runId),
-    index("task_agent_run_checks_workspace_id_idx").on(table.workspaceId),
-    uniqueIndex("task_agent_run_checks_run_key_uidx").on(table.runId, table.key),
-  ],
-);
-
-export type DbTaskAgentRunCheck = typeof taskAgentRunChecks.$inferSelect;
-
 export const documents = pgTable(
   "documents",
   {
@@ -3101,6 +3010,10 @@ export const emailThreadComments = pgTable(
       .references(() => emailThreads.id, { onDelete: "cascade" }),
     body: text("body").notNull().default(""),
     author: text("author").notNull().default("user"),
+    /** Workspace user who wrote a `user` note — PowerSync edit/delete gate (OS-210). */
+    authorUserId: text("author_user_id").references(() => users.id, {
+      onDelete: "set null",
+    }),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
@@ -3113,6 +3026,7 @@ export const emailThreadComments = pgTable(
   (table) => [
     index("email_thread_comments_email_thread_id_idx").on(table.emailThreadId),
     index("email_thread_comments_workspace_id_idx").on(table.workspaceId),
+    index("email_thread_comments_author_user_id_idx").on(table.authorUserId),
     index("email_thread_comments_created_at_idx").on(table.createdAt),
     index("email_thread_comments_deleted_at_idx").on(table.deletedAt),
   ],
@@ -3723,17 +3637,10 @@ export const chatThreads = pgTable(
       .references(() => agents.id, { onDelete: "cascade" }),
     /**
      * When set, this is a project chat room (one per project). Null = DM with
-     * the agent (or a task Brief when taskId is set). Lead agent for routing is
-     * resolved from projects.lead_agent_contact_id.
+     * the agent. Lead agent for routing is resolved from
+     * projects.lead_agent_contact_id.
      */
     projectId: text("project_id").references(() => projects.id, {
-      onDelete: "cascade",
-    }),
-    /**
-     * When set, this is a task factory Brief thread (one per task). Separate
-     * from shell DMs (`project_id` and `task_id` both null) and project rooms.
-     */
-    taskId: text("task_id").references(() => tasks.id, {
       onDelete: "cascade",
     }),
     /**
@@ -3751,17 +3658,13 @@ export const chatThreads = pgTable(
   (table) => [
     uniqueIndex("chat_threads_workspace_agent_dm_uidx")
       .on(table.workspaceId, table.agentId)
-      .where(sql`${table.projectId} is null and ${table.taskId} is null`),
+      .where(sql`${table.projectId} is null`),
     uniqueIndex("chat_threads_workspace_project_uidx")
       .on(table.workspaceId, table.projectId)
       .where(sql`${table.projectId} is not null`),
-    uniqueIndex("chat_threads_workspace_task_brief_uidx")
-      .on(table.workspaceId, table.taskId)
-      .where(sql`${table.taskId} is not null`),
     index("chat_threads_workspace_id_idx").on(table.workspaceId),
     index("chat_threads_agent_id_idx").on(table.agentId),
     index("chat_threads_project_id_idx").on(table.projectId),
-    index("chat_threads_task_id_idx").on(table.taskId),
   ],
 );
 

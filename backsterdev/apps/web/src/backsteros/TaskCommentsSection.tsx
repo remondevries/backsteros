@@ -210,7 +210,7 @@ export function BacksterosTaskCommentsSection(props: {
   readonly onAdd: (body: string, parentCommentId?: string | null) => Promise<void>;
   readonly onEdit: (
     commentId: string,
-    patch: { readonly body?: string; readonly resolvedAt?: string | null },
+    patch: { readonly body?: string; readonly resolved?: boolean },
   ) => Promise<void>;
   readonly onDelete: (commentId: string) => Promise<void>;
 }) {
@@ -406,7 +406,7 @@ export function BacksterosTaskCommentsSection(props: {
       setSavingCommentId(comment.id);
       try {
         await props.onEdit(comment.id, {
-          resolvedAt: comment.resolvedAt ? null : new Date().toISOString(),
+          resolved: !comment.resolvedAt,
         });
       } catch (error) {
         toastManager.add({
