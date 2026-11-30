@@ -13,10 +13,18 @@ const REST_LEADER_ENTITIES = [
   "email_thread_comment",
 ] as const;
 
-const REST_LEADER_TABLES = [
-  "financial_transactions",
+/** Still REST-leader upload only (Tier C — not client PowerSync). */
+const REST_LEADER_UPLOAD_ONLY_TABLES = ["financial_transactions"] as const;
+
+/** Email is published + client-uploadable; still twins via replication. */
+const EMAIL_POWERSYNC_TABLES = [
   "email_threads",
   "email_thread_comments",
+] as const;
+
+const REPLICATED_REST_LEADER_TABLES = [
+  "financial_transactions",
+  ...EMAIL_POWERSYNC_TABLES,
 ] as const;
 
 describe("finance + email REST-leader sync entities", () => {
@@ -26,8 +34,8 @@ describe("finance + email REST-leader sync entities", () => {
     }
   });
 
-  it("keeps entities off PowerSync upload registry (REST leader-first only)", () => {
-    for (const table of REST_LEADER_TABLES) {
+  it("keeps financial_transactions off PowerSync upload registry", () => {
+    for (const table of REST_LEADER_UPLOAD_ONLY_TABLES) {
       assert.ok(
         !(POWERSYNC_TABLES as readonly string[]).includes(table),
         `${table} must not be client-uploadable via PowerSync`,
@@ -35,8 +43,17 @@ describe("finance + email REST-leader sync entities", () => {
     }
   });
 
+  it("publishes email_threads / email_thread_comments on PowerSync upload registry", () => {
+    for (const table of EMAIL_POWERSYNC_TABLES) {
+      assert.ok(
+        (POWERSYNC_TABLES as readonly string[]).includes(table),
+        `${table} must be client-uploadable via PowerSync`,
+      );
+    }
+  });
+
   it("twins tables via core replication", () => {
-    for (const table of REST_LEADER_TABLES) {
+    for (const table of REPLICATED_REST_LEADER_TABLES) {
       assert.ok((REPLICATED_TABLES as readonly string[]).includes(table));
     }
   });

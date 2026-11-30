@@ -51,6 +51,8 @@ export type LeaderMutationChange = {
   payload: Record<string, unknown>;
   /** Unique id for the sync_events / receipt row (defaults to parent:entity:id). */
   eventMutationId?: string;
+  /** Set when the mutation originated from PowerSync `/write` (email upload guards). */
+  powerSyncClientUpload?: boolean;
 };
 
 export type LeaderMutationResult = {
@@ -156,6 +158,7 @@ export async function acceptLeaderMutations(input: {
           habitTaskChangesOut,
           // Connect stamps channelStatus=connecting via REST then twins here.
           allowChannelConnectStatus: true,
+          powerSyncClientUpload: change.powerSyncClientUpload === true,
         });
       } catch (error) {
         // Same set as the local PowerSync apply path. A 500 makes the client
@@ -453,6 +456,9 @@ export async function forwardMutationsToLeader(input: {
             operation: change.operation,
             payload: change.payload,
             event_mutation_id: change.eventMutationId,
+            ...(change.powerSyncClientUpload
+              ? { power_sync_client_upload: true }
+              : {}),
           })),
         }),
       },

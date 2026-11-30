@@ -380,6 +380,51 @@ const habits = new Table({
   ...commonDates,
 });
 
+/** Email thread metadata — no AgentMail bodies. No soft-delete column. */
+const email_threads = new Table(
+  {
+    inbox_id: column.text,
+    thread_key: column.text,
+    number: column.integer,
+    organization_id: column.text,
+    contact_id: column.text,
+    assignee_id: column.text,
+    project_id: column.text,
+    message_parties: column.text,
+    status: column.text,
+    priority: column.integer,
+    due_date: column.text,
+    inbox_updated_at: column.text,
+    last_processed_inbound_message_id: column.text,
+    last_processed_inbound_at: column.text,
+    created_at: column.text,
+    updated_at: column.text,
+  },
+  {
+    indexes: {
+      inbox_thread: ["inbox_id", "thread_key"],
+      assignee: ["assignee_id"],
+      due_date: ["due_date"],
+    },
+  },
+);
+
+/** Internal notes on email threads (not AgentMail). */
+const email_thread_comments = new Table(
+  {
+    email_thread_id: column.text,
+    body: column.text,
+    author: column.text,
+    ...commonDates,
+  },
+  {
+    indexes: {
+      thread: ["email_thread_id"],
+      deleted_at: ["deleted_at"],
+    },
+  },
+);
+
 const meetings = new Table(
   {
     number: column.integer,
@@ -646,6 +691,8 @@ export const appSchema = new Schema({
   financial_recurrings,
   cashflow_planner_entries,
   habits,
+  email_threads,
+  email_thread_comments,
   meetings,
   task_comments,
   task_activities,

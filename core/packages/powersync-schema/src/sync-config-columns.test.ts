@@ -49,8 +49,8 @@ const DETAIL_ONLY_SCHEMA_COLUMNS: Readonly<Record<string, readonly string[]>> = 
   // Unused in contact/org UI (they edit `summary`); kept off the sync stream.
   organizations: ["notes"],
   contacts: ["notes"],
-  // Meeting notes/transcription: desktop REST detail (`useDesktopMeetingNotes`).
-  meetings: ["notes", "transcription"],
+  // transcription stays Tier-C / REST detail; notes are on the meetings stream.
+  meetings: ["transcription"],
 };
 
 describe("PowerSync sync-config ↔ powersync-schema columns", () => {

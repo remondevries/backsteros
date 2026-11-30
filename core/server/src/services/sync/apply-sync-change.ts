@@ -1100,12 +1100,15 @@ export async function applySyncChange(
     }
 
     case "email_thread": {
+      const existing = await emailThreadsService.getEmailThreadById(
+        workspaceId,
+        change.entity_id,
+        executor,
+      );
       if (change.operation === "delete" || isSoftDeletePayload(change.payload)) {
-        const existing = await emailThreadsService.getEmailThreadById(
-          workspaceId,
-          change.entity_id,
-          executor,
-        );
+        if (options?.powerSyncClientUpload) {
+          throw new Error("EMAIL_THREAD_CLIENT_DELETE_FORBIDDEN");
+        }
         if (!existing) return null;
         await emailThreadsService.deleteEmailThreadLocal(
           workspaceId,
@@ -1115,7 +1118,7 @@ export async function applySyncChange(
         );
         return emailThreadSnapshot(existing);
       }
-      const payload = camelizePayload(change.payload, emailThreadKeys);
+      let payload = camelizePayload(change.payload, emailThreadKeys);
       for (const key of ["messageParties", "messageParty"] as const) {
         const raw = payload[key];
         if (typeof raw === "string") {
@@ -1126,35 +1129,70 @@ export async function applySyncChange(
           }
         }
       }
+      // PowerSync clients often PATCH only metadata; resolve identity from the
+      // existing row (never invent inbox/thread from client-owned columns).
+      if (options?.powerSyncClientUpload) {
+        if (!existing) {
+          throw new Error("EMAIL_THREAD_CLIENT_INSERT_FORBIDDEN");
+        }
+        const dueRaw = payload.dueDate;
+        let dueDate = dueRaw;
+        if (typeof dueRaw === "string" && /^\d{4}-\d{2}-\d{2}$/.test(dueRaw.trim())) {
+          dueDate = `${dueRaw.trim()}T12:00:00.000Z`;
+        }
+        payload = {
+          status: payload.status,
+          priority: payload.priority,
+          dueDate,
+          assigneeId: payload.assigneeId,
+          projectId: payload.projectId,
+          contactId: payload.contactId,
+          organizationId: payload.organizationId,
+        };
+      }
       const inboxId =
-        typeof payload.inboxId === "string" ? payload.inboxId.trim() : "";
+        (typeof payload.inboxId === "string" ? payload.inboxId.trim() : "") ||
+        existing?.inboxId ||
+        "";
       const threadKey =
-        typeof payload.threadKey === "string" ? payload.threadKey.trim() : "";
-      if (!inboxId || !threadKey) throw new Error("INVALID_EMAIL_THREAD");
+        (typeof payload.threadKey === "string"
+          ? payload.threadKey.trim()
+          : "") ||
+        existing?.threadKey ||
+        "";
+      if (!inboxId || !threadKey) {
+        throw new Error(
+          existing ? "INVALID_EMAIL_THREAD" : "EMAIL_THREAD_NOT_FOUND",
+        );
+      }
       const parsed = updateEmailThreadMetadataSchema.safeParse(payload);
       if (!parsed.success) throw new Error("INVALID_EMAIL_THREAD");
       // Cursor fields are internal (not on the public update schema) but must
-      // still round-trip through leader sync (OS-188).
+      // still round-trip through leader sync (OS-188). Never from PowerSync.
       const internalPatch: emailThreadsService.EmailThreadMetadataPatch = {
         ...parsed.data,
       };
-      if (payload.lastProcessedInboundMessageId !== undefined) {
-        internalPatch.lastProcessedInboundMessageId =
-          typeof payload.lastProcessedInboundMessageId === "string"
-            ? payload.lastProcessedInboundMessageId
-            : payload.lastProcessedInboundMessageId === null
-              ? null
-              : undefined;
+      if (!options?.powerSyncClientUpload) {
+        if (payload.lastProcessedInboundMessageId !== undefined) {
+          internalPatch.lastProcessedInboundMessageId =
+            typeof payload.lastProcessedInboundMessageId === "string"
+              ? payload.lastProcessedInboundMessageId
+              : payload.lastProcessedInboundMessageId === null
+                ? null
+                : undefined;
+        }
+        if (payload.lastProcessedInboundAt !== undefined) {
+          internalPatch.lastProcessedInboundAt =
+            typeof payload.lastProcessedInboundAt === "string"
+              ? payload.lastProcessedInboundAt
+              : payload.lastProcessedInboundAt === null
+                ? null
+                : undefined;
+        }
       }
-      if (payload.lastProcessedInboundAt !== undefined) {
-        internalPatch.lastProcessedInboundAt =
-          typeof payload.lastProcessedInboundAt === "string"
-            ? payload.lastProcessedInboundAt
-            : payload.lastProcessedInboundAt === null
-              ? null
-              : undefined;
-      }
-      const preferredNumber = asNumber(payload.number);
+      const preferredNumber = options?.powerSyncClientUpload
+        ? undefined
+        : asNumber(payload.number);
       const meta = await emailThreadsService.updateEmailThreadMetadata(
         workspaceId,
         inboxId,
@@ -1220,17 +1258,34 @@ export async function applySyncChange(
         return row ? emailThreadCommentSnapshot(row) : null;
       }
       if (change.operation === "patch") return null;
-      const inboxId =
+      let inboxId =
         typeof payload.inboxId === "string" ? payload.inboxId.trim() : "";
-      const threadKey =
+      let threadKey =
         typeof payload.threadKey === "string" ? payload.threadKey.trim() : "";
+      const emailThreadId = asString(
+        payload.emailThreadId ?? change.payload.email_thread_id,
+      );
+      if ((!inboxId || !threadKey) && emailThreadId) {
+        const thread = await emailThreadsService.getEmailThreadById(
+          workspaceId,
+          emailThreadId,
+          executor,
+        );
+        if (thread) {
+          inboxId = thread.inboxId;
+          threadKey = thread.threadKey;
+        }
+      }
       const body =
         typeof payload.body === "string" ? payload.body.trim() : "";
       if (!inboxId || !threadKey || !body) {
         throw new Error("INVALID_EMAIL_THREAD_COMMENT");
       }
-      const author =
-        payload.author === "agent" || payload.author === "user"
+      // Client PowerSync uploads: author is always the signed-in user path.
+      // Replication may still carry agent notes from REST.
+      const author = options?.powerSyncClientUpload
+        ? "user"
+        : payload.author === "agent" || payload.author === "user"
           ? payload.author
           : "user";
       await emailThreadsService.createEmailThreadComment(
@@ -1241,9 +1296,7 @@ export async function applySyncChange(
         change.entity_id,
         executor,
         {
-          emailThreadId: asString(
-            payload.emailThreadId ?? change.payload.email_thread_id,
-          ),
+          emailThreadId,
         },
       );
       const row = await emailThreadsService.getEmailThreadCommentRow(

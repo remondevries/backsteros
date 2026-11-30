@@ -35,4 +35,10 @@ export type ApplySyncChangeOptions = {
    * Leader mutations and peerReplay always allow; client PowerSync must not.
    */
   allowChannelConnectStatus?: boolean;
+  /**
+   * PowerSync `/write` upload (and leader-first replay of those mutations).
+   * Restricts email_threads / email_thread_comments client-writable fields and
+   * forbids client thread inserts/deletes. Peer replication must leave this unset.
+   */
+  powerSyncClientUpload?: boolean;
 };

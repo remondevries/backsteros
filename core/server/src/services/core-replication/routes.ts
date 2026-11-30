@@ -260,6 +260,7 @@ export function registerCoreReplicationRoutes(app: Hono) {
         operation?: string;
         payload?: Record<string, unknown>;
         event_mutation_id?: string;
+        power_sync_client_upload?: boolean;
       }>;
     };
 
@@ -307,6 +308,7 @@ export function registerCoreReplicationRoutes(app: Hono) {
         operation: operation as SyncOperation,
         payload: raw.payload ?? {},
         eventMutationId: raw.event_mutation_id?.trim() || undefined,
+        powerSyncClientUpload: raw.power_sync_client_upload === true,
       });
     }
 

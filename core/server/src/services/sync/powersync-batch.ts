@@ -12,6 +12,8 @@ import {
   appendMeetingDerivedCrmActivitySyncEvents,
 } from "./derived-events.js";
 import { POWERSYNC_SKIPPABLE_ERRORS } from "./payload-mappers.js";
+import { sanitizePowerSyncEmailUpload } from "./powersync-email-upload.js";
+
 function mapPowerSyncTable(table: string): SyncEntity | null {
   switch (table) {
     case "projects":
@@ -58,6 +60,10 @@ function mapPowerSyncTable(table: string): SyncEntity | null {
       return "crm_activity";
     case "task_labels":
       return "task_label";
+    case "email_threads":
+      return "email_thread";
+    case "email_thread_comments":
+      return "email_thread_comment";
     default:
       return null;
   }
@@ -89,19 +95,29 @@ export async function applyPowerSyncBatch(input: {
     operation: SyncOperation;
     payload: Record<string, unknown>;
     eventMutationId: string;
+    powerSyncClientUpload?: boolean;
   }> = [];
 
   for (const [index, entry] of input.batch.entries()) {
-    const entity = mapPowerSyncTable(entry.table);
+    const sanitized = sanitizePowerSyncEmailUpload(entry);
+    if (!sanitized.ok) {
+      console.warn(
+        `[powersync] skipping ${entry.op} ${entry.table}/${entry.id}: ${sanitized.skipReason}`,
+      );
+      continue;
+    }
+    const safeEntry = sanitized.entry;
+    const entity = mapPowerSyncTable(safeEntry.table);
     if (!entity) continue;
-    const operation = mapPowerSyncOp(entry.op);
-    const payload = entry.data ?? {};
+    const operation = mapPowerSyncOp(safeEntry.op);
+    const payload = safeEntry.data ?? {};
     changes.push({
       entity,
-      entityId: entry.id,
+      entityId: safeEntry.id,
       operation: operation === "patch" ? "upsert" : operation,
-      payload: operation === "delete" ? payload : { ...payload, id: entry.id },
+      payload: operation === "delete" ? payload : { ...payload, id: safeEntry.id },
       eventMutationId: `${input.mutationId}:${index}`,
+      powerSyncClientUpload: true,
     });
   }
 
@@ -264,10 +280,18 @@ export async function applyPowerSyncBatch(input: {
     }
 
     for (const [index, entry] of input.batch.entries()) {
-      const entity = mapPowerSyncTable(entry.table);
+      const sanitized = sanitizePowerSyncEmailUpload(entry);
+      if (!sanitized.ok) {
+        console.warn(
+          `[powersync] skipping ${entry.op} ${entry.table}/${entry.id}: ${sanitized.skipReason}`,
+        );
+        continue;
+      }
+      const safeEntry = sanitized.entry;
+      const entity = mapPowerSyncTable(safeEntry.table);
       if (!entity) continue;
-      const operation = mapPowerSyncOp(entry.op);
-      let payload = entry.data ?? {};
+      const operation = mapPowerSyncOp(safeEntry.op);
+      let payload = safeEntry.data ?? {};
       // Never accept portal password hashes from the PowerSync client — REST
       // `portalPassword` is the only write path for credentials.
       if (
@@ -285,15 +309,17 @@ export async function applyPowerSyncBatch(input: {
       }
       const change: SyncChange = {
         entity,
-        entity_id: entry.id,
+        entity_id: safeEntry.id,
         operation,
-        payload: operation === "delete" ? payload : { ...payload, id: entry.id },
+        payload:
+          operation === "delete" ? payload : { ...payload, id: safeEntry.id },
         updated_at: Date.now(),
       };
       try {
         const habitTaskChangesOut: HabitTaskSyncChange[] = [];
         await applySyncChange(input.workspaceId, change, tx, {
           habitTaskChangesOut,
+          powerSyncClientUpload: true,
         });
         const eventMutationId = `${input.mutationId}:${index}`;
         await recordSyncEvent({
@@ -301,14 +327,14 @@ export async function applyPowerSyncBatch(input: {
           mutationId: eventMutationId,
           deviceId: input.deviceId,
           entity,
-          entityId: entry.id,
+          entityId: safeEntry.id,
           operation: operation === "patch" ? "upsert" : operation,
           payload: change.payload,
         }, tx);
         if (entity === "meeting") {
           await appendMeetingDerivedCrmActivitySyncEvents(
             input.workspaceId,
-            entry.id,
+            safeEntry.id,
             eventMutationId,
             input.deviceId,
             tx,
@@ -331,13 +357,13 @@ export async function applyPowerSyncBatch(input: {
           POWERSYNC_SKIPPABLE_ERRORS.has(error.message)
         ) {
           console.warn(
-            `[powersync] skipping ${entry.op} ${entry.table}/${entry.id}: ${error.message}`,
+            `[powersync] skipping ${safeEntry.op} ${safeEntry.table}/${safeEntry.id}: ${error.message}`,
           );
           const { appendOpsLog } = await import("../../lib/ops-log-buffer.js");
           appendOpsLog(
             "warn",
             "powersync skipped permanent validation error",
-            `${entry.op} ${entry.table}/${entry.id}: ${error.message}`,
+            `${safeEntry.op} ${safeEntry.table}/${safeEntry.id}: ${error.message}`,
           );
           continue;
         }

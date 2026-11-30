@@ -60,6 +60,8 @@ export const POWERSYNC_TABLES = [
   "crm_group_members",
   "crm_activities",
   "task_labels",
+  "email_threads",
+  "email_thread_comments",
 ] as const;
 export type PowerSyncTable = (typeof POWERSYNC_TABLES)[number];
 
