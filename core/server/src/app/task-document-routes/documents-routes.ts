@@ -1,4 +1,5 @@
 import {
+  DOCUMENT_IDS_MAX_LIMIT,
   DOCUMENTS_DEFAULT_LIMIT,
   DocumentPropertyError,
   ListQueryError,
@@ -79,6 +80,11 @@ function versionActorFromAuth(
   };
 }
 
+/** Mockable deps for GET /api/v1/documents (OS-206 unit tests). */
+export const documentsListRouteDeps = {
+  listDocuments: documentService.listDocuments,
+};
+
 /** Documents (metadata, content, properties, sections) and journal days. */
 export function registerDocumentsRoutes(app: Hono) {
   app.get(
@@ -112,14 +118,50 @@ export function registerDocumentsRoutes(app: Hono) {
 
       const audience = parseMultiQueryValues(c.req.queries("audience") ?? []);
       const status = parseMultiQueryValues(c.req.queries("status") ?? []);
-      const { limit, appliedDefault } = parseDocumentsListLimit(
-        query.limit != null ? String(query.limit) : undefined,
-      );
-      if (appliedDefault) {
-        c.header(
-          "X-BacksterOS-Hint",
-          `Default limit=${DOCUMENTS_DEFAULT_LIMIT} applied. Pass limit=1..200 explicitly.`,
+      /*
+       * Prefer repeated `ids` query keys when present; otherwise the schema’s
+       * joined string. Empty `ids` → empty list (OS-206).
+       */
+      const idsProvided = query.ids !== undefined;
+      const ids = idsProvided
+        ? parseExactMultiQueryValues(
+            (c.req.queries("ids")?.length ?? 0) > 0
+              ? (c.req.queries("ids") ?? [])
+              : query.ids,
+          )
+        : [];
+      if (idsProvided && ids.length > DOCUMENT_IDS_MAX_LIMIT) {
+        return c.json(
+          {
+            error: `ids accepts at most ${DOCUMENT_IDS_MAX_LIMIT} document ids; chunk the request`,
+            code: "bad_request",
+            field: "ids",
+          },
+          400,
         );
+      }
+      if (idsProvided && ids.length === 0) {
+        return c.json({ documents: [] });
+      }
+
+      let limit: number | undefined;
+      let offset: number | undefined;
+      if (!idsProvided) {
+        const parsed = parseDocumentsListLimit(
+          query.limit != null ? String(query.limit) : undefined,
+        );
+        limit = parsed.limit;
+        offset = query.offset;
+        if (parsed.appliedDefault) {
+          c.header(
+            "X-BacksterOS-Hint",
+            `Default limit=${DOCUMENTS_DEFAULT_LIMIT} applied. Pass limit=1..200 explicitly.`,
+          );
+        }
+      } else if (query.limit != null) {
+        const parsed = parseDocumentsListLimit(String(query.limit));
+        limit = parsed.limit;
+        offset = query.offset;
       }
 
       let projectId = query.projectId;
@@ -138,17 +180,21 @@ export function registerDocumentsRoutes(app: Hono) {
         }
       }
 
-      const rows = await documentService.listDocuments(auth.workspaceId, {
-        type:
-          typeFilter.kind === "documentType" ? typeFilter.values : undefined,
-        propertyType:
-          typeFilter.kind === "propertyType" ? typeFilter.values : undefined,
-        audience: audience.length ? audience : undefined,
-        status: status.length ? status : undefined,
-        projectId,
-        limit,
-        offset: query.offset,
-      });
+      const rows = await documentsListRouteDeps.listDocuments(
+        auth.workspaceId,
+        {
+          type:
+            typeFilter.kind === "documentType" ? typeFilter.values : undefined,
+          propertyType:
+            typeFilter.kind === "propertyType" ? typeFilter.values : undefined,
+          audience: audience.length ? audience : undefined,
+          status: status.length ? status : undefined,
+          projectId,
+          ids: idsProvided ? ids : undefined,
+          limit,
+          offset,
+        },
+      );
       return c.json({ documents: rows.map(toDocument) });
     },
   );

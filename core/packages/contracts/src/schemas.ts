@@ -82,6 +82,7 @@ export {
   apiKeyRequestLogSchema,
   listApiKeyRequestLogsQuerySchema,
   DOCUMENT_LIST_MAX_LIMIT,
+  DOCUMENT_IDS_MAX_LIMIT,
   LIST_DEFAULT_LIMIT,
   LIST_MAX_LIMIT,
   DOCUMENTS_DEFAULT_LIMIT,

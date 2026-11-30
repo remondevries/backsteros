@@ -374,6 +374,8 @@ export async function getSpaceTree(workspaceId: string, spaceId: string) {
     kind: string;
     parentId: string | null;
     updatedAt: string | null;
+    /** Present so Firm can skip per-article publish-status GETs (OS-206). */
+    publishStatus: string;
   }> = [];
   const stack = [spaceId];
   const seen = new Set<string>();
@@ -391,6 +393,7 @@ export async function getSpaceTree(workspaceId: string, spaceId: string) {
         updatedAt: child.updatedAt
           ? new Date(child.updatedAt).toISOString()
           : null,
+        publishStatus: child.publishStatus ?? "concept",
       });
       if (child.kind === "folder") stack.push(child.id);
     }

@@ -184,6 +184,11 @@ export async function listDocuments(
     audience?: string[];
     /** Property status from the OS-26 properties index. */
     status?: string[];
+    /**
+     * Restrict to these document ids (OS-206). Empty → no rows.
+     * Unknown / other-workspace / deleted ids are omitted.
+     */
+    ids?: string[];
     /** Page size after filters (omit for all matching rows). */
     limit?: number;
     /** Rows to skip after filters (only applied when `limit` is set). */
@@ -200,10 +205,21 @@ export async function listDocuments(
   // OS-162 / audit #14: never ensure/heal hierarchy on list (write-on-read).
   // Use POST /api/v1/spaces/heal or spaces create paths instead.
 
+  const ids = (filters?.ids ?? [])
+    .map((id) => id.trim())
+    .filter(Boolean);
+  if (filters?.ids && ids.length === 0) {
+    return [];
+  }
+
   const conditions = [
     eq(documents.workspaceId, workspaceId),
     isNull(documents.deletedAt),
   ];
+
+  if (ids.length > 0) {
+    conditions.push(inArray(documents.id, ids));
+  }
 
   if (structuralTypes.length === 1) {
     conditions.push(eq(documents.type, structuralTypes[0]!));

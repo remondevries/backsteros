@@ -671,6 +671,13 @@ export const listApiKeyRequestLogsQuerySchema = z.object({
 /** Max page size for GET /api/v1/documents (same band as activities / ops logs). */
 export const DOCUMENT_LIST_MAX_LIMIT = 200;
 
+/**
+ * Max document ids accepted by GET /api/v1/documents?ids=… (OS-206).
+ * Matches {@link DOCUMENT_LIST_MAX_LIMIT}; callers should chunk larger sets.
+ * Oversized lists are rejected with 400 (not silently truncated).
+ */
+export const DOCUMENT_IDS_MAX_LIMIT = 200;
+
 /** Shared list pagination (OS-59) — opt in with `paginated=true` or `cursor`. */
 export const LIST_DEFAULT_LIMIT = 50;
 
@@ -820,6 +827,9 @@ const optionalQueryString = z
  * and sets `X-BacksterOS-Hint` (OS-59). When set, clamped to 1..DOCUMENT_LIST_MAX_LIMIT.
  * `type` must be a structural document type (knowledge|project|journal) or a
  * known semantic property type (house-rule, runbook, …).
+ * `ids` (OS-206): comma-separated or repeated document ids; max
+ * {@link DOCUMENT_IDS_MAX_LIMIT}. Empty `ids` → empty list. Unknown ids are
+ * omitted. When `ids` is set, the default page limit is not applied.
  */
 export const listDocumentsQuerySchema = z.object({
   /**
@@ -832,6 +842,11 @@ export const listDocumentsQuerySchema = z.object({
   audience: optionalQueryString,
   /** Property status filter (comma-separated or repeated). */
   status: optionalQueryString,
+  /**
+   * Restrict to these document ids (comma-separated or repeated). Workspace-
+   * scoped; deleted rows omitted. Cap: DOCUMENT_IDS_MAX_LIMIT.
+   */
+  ids: optionalQueryString,
   limit: z.coerce.number().int().min(1).max(DOCUMENT_LIST_MAX_LIMIT).optional(),
   offset: z.coerce.number().int().min(0).optional(),
 });

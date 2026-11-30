@@ -39,6 +39,7 @@ export {
   crmGroupMemberInputSchema,
   crmRelationshipLabelInputSchema,
   deleteDevicePushTokenSchema,
+  DOCUMENT_IDS_MAX_LIMIT,
   documentRetrievalQuerySchema,
   emailAgentDraftInputSchema,
   emailComposeDraftInputSchema,
