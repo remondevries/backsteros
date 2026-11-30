@@ -173,6 +173,8 @@ export type TaskListItem = {
   projectId: string | null;
   projectKey: string | null;
   dueDate: string | null;
+  /** Set when this row is a habit day-instance (clients hide these from Tasks). */
+  habitId: string | null;
   linkedDocumentIds: string[];
   linkedContactIds: string[];
   linkedTaskIds: string[];
@@ -729,6 +731,9 @@ export async function listTasksPaginated(
       projectKey: row.projectKey ?? null,
       dueDate: row.dueDate?.toISOString() ?? null,
       followUpDate: row.followUpDate?.toISOString() ?? null,
+      habitId: row.habitId ?? null,
+      trackedMinutes: row.trackedMinutes ?? null,
+      trackedDurationSeconds: row.trackedDurationSeconds ?? null,
       linkedDocumentIds: links.linkedDocumentIds,
       linkedContactIds,
       linkedTaskIds: links.linkedTaskIds,

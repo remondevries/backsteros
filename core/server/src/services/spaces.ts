@@ -354,6 +354,12 @@ export async function deleteSpace(workspaceId: string, spaceId: string) {
   return documentService.deleteDocument(workspaceId, spaceId);
 }
 
+function compareDocumentsBySortOrder(a: DbDocument, b: DbDocument): number {
+  const order = (a.sortOrder ?? 0) - (b.sortOrder ?? 0);
+  if (order !== 0) return order;
+  return a.title.localeCompare(b.title);
+}
+
 export async function getSpaceTree(workspaceId: string, spaceId: string) {
   const rows = await listKnowledge(workspaceId);
   const space = rows.find((row) => row.id === spaceId && row.kind === "folder");
@@ -366,6 +372,9 @@ export async function getSpaceTree(workspaceId: string, spaceId: string) {
     list.push(row);
     childrenByParent.set(key, list);
   }
+  for (const [key, list] of childrenByParent) {
+    childrenByParent.set(key, list.slice().sort(compareDocumentsBySortOrder));
+  }
 
   const nodes: Array<{
     id: string;
@@ -373,6 +382,7 @@ export async function getSpaceTree(workspaceId: string, spaceId: string) {
     path: string;
     kind: string;
     parentId: string | null;
+    sortOrder: number;
     updatedAt: string | null;
     /** Present so Firm can skip per-article publish-status GETs (OS-206). */
     publishStatus: string;
@@ -390,6 +400,7 @@ export async function getSpaceTree(workspaceId: string, spaceId: string) {
         path: child.path,
         kind: child.kind,
         parentId: child.parentId,
+        sortOrder: child.sortOrder ?? 0,
         updatedAt: child.updatedAt
           ? new Date(child.updatedAt).toISOString()
           : null,

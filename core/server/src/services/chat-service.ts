@@ -676,10 +676,36 @@ export async function deleteChatConversation(
     throw Object.assign(new Error("Conversation not found"), { status: 404 });
   }
 
+  // Resolve in Chatwoot first. Sync imports open conversations with
+  // reviveDeleted, so a local soft-delete alone comes back on the next sync.
+  const credentials = await getChatwootCredentials(workspaceId);
+  if (credentials && conversation.externalId?.trim()) {
+    const alreadyResolved =
+      normalizeStatus(conversation.status) === "resolved";
+    if (!alreadyResolved) {
+      const client = createChatwootClient(credentials);
+      try {
+        await client.toggleConversationStatus(
+          conversation.externalId,
+          "resolved",
+        );
+      } catch (error) {
+        if (!(error instanceof ChatwootApiError && error.status === 404)) {
+          throw error;
+        }
+        // Remote already gone — still soft-delete locally.
+      }
+    }
+  }
+
   const now = new Date();
   await db
     .update(chatConversations)
-    .set({ deletedAt: now, updatedAt: now })
+    .set({
+      deletedAt: now,
+      updatedAt: now,
+      status: "resolved",
+    })
     .where(eq(chatConversations.id, conversation.id));
 
   publishChatUpdated({

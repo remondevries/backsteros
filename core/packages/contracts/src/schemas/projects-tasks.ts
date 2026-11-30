@@ -750,6 +750,12 @@ export const taskListItemSchema = z.object({
   dueDate: z.string().datetime().nullable(),
   /** Chase date while status is `waiting` (same shape as dueDate). */
   followUpDate: z.string().datetime().nullable().optional(),
+  /** Habit day-instance link when this task is a habit occurrence. */
+  habitId: z.string().nullable().optional(),
+  /** Manual / timer tracked duration (whole minutes; legacy). */
+  trackedMinutes: z.number().int().nonnegative().nullable().optional(),
+  /** Manual / timer tracked duration (whole seconds). */
+  trackedDurationSeconds: z.number().int().nonnegative().nullable().optional(),
   linkedDocumentIds: z.array(z.string()),
   linkedContactIds: z.array(z.string()),
   linkedTaskIds: z.array(z.string()),

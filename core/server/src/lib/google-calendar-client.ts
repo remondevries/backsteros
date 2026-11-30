@@ -69,6 +69,11 @@ export type GoogleCalendarAttendee = {
 /** Controls whether Google emails invitees about the change. Prefer `none` for silent sync. */
 export type GoogleCalendarSendUpdates = "all" | "externalOnly" | "none";
 
+export type GoogleCalendarConferenceEntryPoint = {
+  entryPointType?: string;
+  uri?: string;
+};
+
 export type GoogleCalendarEvent = {
   id?: string;
   status?: string;
@@ -78,6 +83,12 @@ export type GoogleCalendarEvent = {
   summary?: string;
   description?: string;
   location?: string;
+  /** Classic Google Meet URL when present. */
+  hangoutLink?: string;
+  /** Newer Meet / Zoom / Teams conference payload (needs conferenceDataVersion=1). */
+  conferenceData?: {
+    entryPoints?: GoogleCalendarConferenceEntryPoint[];
+  };
   creator?: { email?: string };
   organizer?: { email?: string };
   attendees?: GoogleCalendarAttendee[];
@@ -89,6 +100,26 @@ export type GoogleCalendarEvent = {
   visibility?: string;
   recurringEventId?: string;
 };
+
+/** Prefer street location; else Meet/conference join URL for Firm video chips. */
+export function resolveGoogleCalendarEventLocation(
+  event: GoogleCalendarEvent,
+): string | null {
+  const location = event.location?.trim();
+  if (location) return location;
+  const hangout = event.hangoutLink?.trim();
+  if (hangout) return hangout;
+  for (const entry of event.conferenceData?.entryPoints ?? []) {
+    const uri = entry.uri?.trim();
+    if (!uri) continue;
+    if ((entry.entryPointType ?? "").toLowerCase() === "video") return uri;
+  }
+  for (const entry of event.conferenceData?.entryPoints ?? []) {
+    const uri = entry.uri?.trim();
+    if (uri) return uri;
+  }
+  return null;
+}
 
 function eventWriteUrl(
   calendarId: string,
@@ -286,6 +317,8 @@ export class GoogleCalendarClient {
         timeMin: input.timeMin,
         timeMax: input.timeMax,
         maxResults: "2500",
+        // Required for hangoutLink / conferenceData (Google Meet join URLs).
+        conferenceDataVersion: "1",
         pageToken,
       });
       for (const item of page.items ?? []) {

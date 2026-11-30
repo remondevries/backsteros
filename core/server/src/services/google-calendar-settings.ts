@@ -34,6 +34,7 @@ import {
   GoogleCalendarApiError,
   GoogleCalendarClient,
   refreshGoogleAccessToken,
+  resolveGoogleCalendarEventLocation,
   type GoogleCalendarEvent,
 } from "../lib/google-calendar-client.js";
 
@@ -608,6 +609,7 @@ export async function syncGoogleCalendar(
         );
         seenIds.add(id);
         const title = event.summary?.trim() || "(No title)";
+        const location = resolveGoogleCalendarEventLocation(event);
         await db
           .insert(externalCalendarEvents)
           .values({
@@ -619,7 +621,7 @@ export async function syncGoogleCalendar(
             icalUid: event.iCalUID?.trim() || null,
             title,
             description: event.description?.trim() || null,
-            location: event.location?.trim() || null,
+            location,
             status: event.status?.trim() || null,
             htmlLink: event.htmlLink?.trim() || null,
             startAt: times.startAt,
@@ -638,7 +640,7 @@ export async function syncGoogleCalendar(
               icalUid: event.iCalUID?.trim() || null,
               title,
               description: event.description?.trim() || null,
-              location: event.location?.trim() || null,
+              location,
               status: event.status?.trim() || null,
               htmlLink: event.htmlLink?.trim() || null,
               startAt: times.startAt,
@@ -657,7 +659,7 @@ export async function syncGoogleCalendar(
           .update(meetings)
           .set({
             title,
-            location: event.location?.trim() || null,
+            location,
             startAt: times.startAt,
             endAt: times.endAt,
             updatedAt: new Date(),
