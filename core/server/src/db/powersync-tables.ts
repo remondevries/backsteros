@@ -31,6 +31,12 @@ export const POWERSYNC_PUBLICATION_TABLES = [
   "crm_group_members",
   "crm_activities",
   "task_labels",
+  // OS-204 / OS-202 — already in sync-config.yaml; must be published so
+  // PowerSync can stream them (download-only — see sync-constants).
+  "document_activities",
+  "document_versions",
+  "pdf_export_brands",
+  "pdf_export_document_settings",
 ] as const;
 
 export type PowerSyncPublicationTable =

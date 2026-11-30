@@ -69,6 +69,11 @@ export const POWERSYNC_DOWNLOAD_ONLY_TABLES = [
   "mentions",
   "task_activities",
   "time_entries",
+  // OS-204 / OS-202 — sync-config streams these; clients must not upload.
+  "document_activities",
+  "document_versions",
+  "pdf_export_brands",
+  "pdf_export_document_settings",
 ] as const;
 
 export const POWERSYNC_OPS = ["PUT", "PATCH", "DELETE"] as const;
