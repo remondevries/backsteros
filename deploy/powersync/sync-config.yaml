@@ -37,8 +37,9 @@ streams:
       - SELECT id, entry_type, name, amount_cents, due_date, group_label, sort_order, created_at, updated_at, deleted_at FROM cashflow_planner_entries WHERE workspace_id = auth.parameter('workspace_id')
       # Habit description stays synced — mobile habits SQL reads it (OS-163 review).
       - SELECT id, title, icon, description, project_id, cadence, cadence_anchor_ymd, sort_order, created_at, updated_at, deleted_at FROM habits WHERE workspace_id = auth.parameter('workspace_id')
-      # notes / transcription are Tier-C-ish detail — REST / detail fetch only (OS-163 #4).
-      - SELECT id, number, title, summary, status, format, location, location_organization_id, project_id, organization_id, attendee_contact_ids, attendee_portal_emails, start_at, end_at, tracked_minutes, tracked_duration_seconds, external_calendar_event_id, inbox_updated_at, sort_order, created_at, updated_at, deleted_at FROM meetings WHERE workspace_id = auth.parameter('workspace_id')
+      # transcription stays Tier-C (often huge / ASR dumps) — REST detail only (OS-163 #4).
+      # notes are moderate CRM text; include so Firm/desktop can edit offline without REST.
+      - SELECT id, number, title, summary, notes, status, format, location, location_organization_id, project_id, organization_id, attendee_contact_ids, attendee_portal_emails, start_at, end_at, tracked_minutes, tracked_duration_seconds, external_calendar_event_id, inbox_updated_at, sort_order, created_at, updated_at, deleted_at FROM meetings WHERE workspace_id = auth.parameter('workspace_id')
       # Prefer task_activities for comments; keep task_comments.body for orphan rows (OS-163 review).
       # OS-187: visibility / author_side / email timeline + import audit fields.
       - SELECT id, task_id, parent_comment_id, author_user_id, author_contact_id, author_email, body, visibility, author_side, email_message_id, email_direction, email_sender, occurred_at, imported_at, imported_by_contact_id, imported_by_actor, resolved_at, created_at, updated_at, deleted_at FROM task_comments WHERE workspace_id = auth.parameter('workspace_id')
