@@ -1182,9 +1182,61 @@ export function assembleComposeEmail(input: {
   };
 }
 
-/** Escape plain text for a multipart HTML alternative that preserves line breaks. */
+/**
+ * Escape plain text for a multipart HTML alternative: line breaks, markdown
+ * `[label](https://…)` links, and bare http(s) URLs become real anchors.
+ * Recipients prefer the HTML part — without `<a>` tags, URLs stay dead text.
+ */
 export function plainTextEmailToHtml(text: string): string {
-  return escapeEmailHtml(text).replace(/\n/g, "<br>\n");
+  return formatPlainEmailHtml(text);
+}
+
+/** Escape + linkify + newlines → `<br>` (body / full-text HTML path). */
+function formatPlainEmailHtml(text: string): string {
+  return linkifyEscapedEmailText(escapeEmailHtml(text)).replace(/\n/g, "<br>\n");
+}
+
+function isSafeHttpUrl(raw: string): boolean {
+  try {
+    const url = new URL(raw);
+    return url.protocol === "http:" || url.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * On already-escaped text: markdown links first, then bare http(s) URLs.
+ * Skips text already inside `<a>…</a>` so markdown links are not double-wrapped.
+ */
+function linkifyEscapedEmailText(escaped: string): string {
+  const withMarkdown = escaped.replace(
+    /\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/gi,
+    (full, label: string, href: string) => {
+      const decoded = href.replace(/&amp;/g, "&");
+      if (!isSafeHttpUrl(decoded)) return full;
+      return `<a href="${href}">${label}</a>`;
+    },
+  );
+
+  const parts = withMarkdown.split(/(<a\b[^>]*>[\s\S]*?<\/a>)/gi);
+  return parts
+    .map((part, index) => {
+      if (index % 2 === 1) return part;
+      return part.replace(/https?:\/\/(?:[^\s<>"']|&amp;)+/gi, (raw) => {
+        let href = raw;
+        let trail = "";
+        while (/[.,;:!?)]$/.test(href)) {
+          trail = href.slice(-1) + trail;
+          href = href.slice(0, -1);
+        }
+        if (!href) return raw;
+        const decoded = href.replace(/&amp;/g, "&");
+        if (!isSafeHttpUrl(decoded)) return raw;
+        return `<a href="${href}">${href}</a>${trail}`;
+      });
+    })
+    .join("");
 }
 
 function isReplyableExternalAddress(raw: string, ours: string | null): boolean {
@@ -1435,7 +1487,8 @@ export function assembleEmailHtml(
     /\n/g,
     "<br>\n",
   );
-  const bodyHtml = escapeEmailHtml(assembled.body).replace(/\n/g, "<br>\n");
+  // Body only — greeting/sign-off stay plain escaped text.
+  const bodyHtml = formatPlainEmailHtml(assembled.body);
   const signOffHtml = escapeEmailHtml(assembled.signOff).replace(/\n/g, "<br>\n");
   const cid = options?.signOffAvatarCid?.trim() || null;
   const img = EMAIL_SIGN_OFF_AVATAR_IMG_EDGE;

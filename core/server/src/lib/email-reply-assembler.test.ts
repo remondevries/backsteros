@@ -94,6 +94,60 @@ describe("email-reply-assembler", () => {
     assert.doesNotMatch(html, /&lt;script/);
   });
 
+  it("autolinks bare http(s) URLs in plain-text HTML", () => {
+    const html = plainTextEmailToHtml(
+      "See https://example.com/path?q=1&x=2 for details.",
+    );
+    assert.match(
+      html,
+      /<a href="https:\/\/example\.com\/path\?q=1&amp;x=2">https:\/\/example\.com\/path\?q=1&amp;x=2<\/a>/,
+    );
+    assert.match(html, / for details\./);
+  });
+
+  it("turns markdown [label](url) into anchors without double-wrapping", () => {
+    const html = plainTextEmailToHtml(
+      "Open [the portal](https://portal.example.com/app) today.",
+    );
+    assert.match(
+      html,
+      /<a href="https:\/\/portal\.example\.com\/app">the portal<\/a>/,
+    );
+    assert.doesNotMatch(html, /<a href="[^"]+"><a href=/);
+  });
+
+  it("escapes XSS and ignores unsafe link schemes", () => {
+    const html = plainTextEmailToHtml(
+      'Hi <script>alert(1)</script> and [x](javascript:alert(1)) plus https://ok.example/',
+    );
+    assert.match(html, /&lt;script&gt;/);
+    assert.doesNotMatch(html, /<script>/);
+    assert.doesNotMatch(html, /href="javascript:/);
+    assert.match(html, /\[x\]\(javascript:alert\(1\)\)/);
+    assert.match(
+      html,
+      /<a href="https:\/\/ok\.example\/">https:\/\/ok\.example\/<\/a>/,
+    );
+  });
+
+  it("assembleEmailHtml linkifies the body but not the greeting shell", () => {
+    const html = assembleEmailHtml({
+      greeting: "Hi Ada,",
+      body: "Docs: https://docs.example.com\nAlso [here](https://here.example.com).",
+      signOff: "Best,\nRemon",
+    });
+    assert.match(
+      html,
+      /<a href="https:\/\/docs\.example\.com">https:\/\/docs\.example\.com<\/a>/,
+    );
+    assert.match(
+      html,
+      /<a href="https:\/\/here\.example\.com">here<\/a>/,
+    );
+    assert.match(html, /Hi Ada,/);
+    assert.match(html, /Best,<br>\nRemon/);
+  });
+
   it("html footer places avatar beside sign-off text like the compose UI", () => {
     const assembled = assembleReplyEmail({
       from: "Ada Lovelace <ada@example.com>",
