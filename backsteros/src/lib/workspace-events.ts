@@ -204,6 +204,30 @@ export function isEmailWorkspaceKind(kind: WorkspaceUpdatedKind): boolean {
   return EMAIL_KINDS.has(kind);
 }
 
+/**
+ * Debounced window listener for bursty SSE (e.g. Moneybird sync inserting many
+ * financial_transaction rows). Coalesces to one handler run after quiet period.
+ */
+export function addDebouncedWindowListener(
+  type: string,
+  handler: () => void,
+  debounceMs = 350,
+): () => void {
+  let timer: number | null = null;
+  const onEvent = () => {
+    if (timer != null) window.clearTimeout(timer);
+    timer = window.setTimeout(() => {
+      timer = null;
+      handler();
+    }, debounceMs);
+  };
+  window.addEventListener(type, onEvent);
+  return () => {
+    if (timer != null) window.clearTimeout(timer);
+    window.removeEventListener(type, onEvent);
+  };
+}
+
 function parseWorkspaceUpdatedKind(value: unknown): WorkspaceUpdatedKind | null {
   if (typeof value !== "string") return null;
   return WORKSPACE_UPDATED_KINDS.has(value)

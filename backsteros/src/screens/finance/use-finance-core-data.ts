@@ -30,7 +30,10 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { useDesktopAvatarSrcMap } from "../../lib/avatar-src";
 import { uploadDesktopAvatar } from "../../lib/avatar-upload";
 import { useDesktopPowerSync } from "../../lib/powersync-context";
-import { WORKSPACE_FINANCE_UPDATED_EVENT } from "../../lib/workspace-events";
+import {
+  addDebouncedWindowListener,
+  WORKSPACE_FINANCE_UPDATED_EVENT,
+} from "../../lib/workspace-events";
 import {
   createBankAccountViaPowerSyncOrApi,
   createFinancialCategoryViaPowerSyncOrApi,
@@ -172,22 +175,16 @@ export function useFinanceCoreData({
     ]);
   }, [refreshAccounts, refreshCategories, refreshGoals, refreshRecurrings]);
 
-  // Peer / portal finance writes → refresh catalogs before PowerSync catches up.
+  // Peer / portal / Moneybird-scheduler finance writes → refresh catalogs.
   useEffect(() => {
-    const onFinanceUpdated = () => {
+    return addDebouncedWindowListener(WORKSPACE_FINANCE_UPDATED_EVENT, () => {
       void Promise.all([
         refreshAccounts().catch(() => {}),
         refreshCategories().catch(() => {}),
         refreshGoals().catch(() => {}),
         refreshRecurrings().catch(() => {}),
       ]);
-    };
-    window.addEventListener(WORKSPACE_FINANCE_UPDATED_EVENT, onFinanceUpdated);
-    return () =>
-      window.removeEventListener(
-        WORKSPACE_FINANCE_UPDATED_EVENT,
-        onFinanceUpdated,
-      );
+    });
   }, [refreshAccounts, refreshCategories, refreshGoals, refreshRecurrings]);
 
   useEffect(() => {

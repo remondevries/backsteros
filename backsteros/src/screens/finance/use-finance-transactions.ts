@@ -29,7 +29,10 @@ import {
   type Dispatch,
   type SetStateAction,
 } from "react";
-import { WORKSPACE_FINANCE_UPDATED_EVENT } from "../../lib/workspace-events";
+import {
+  addDebouncedWindowListener,
+  WORKSPACE_FINANCE_UPDATED_EVENT,
+} from "../../lib/workspace-events";
 import { accountSlug } from "./finance-page-helpers";
 
 /** String-href navigate used by finance page hooks (Phase 5c). */
@@ -246,15 +249,9 @@ export function useFinanceTransactions({
   useEffect(() => {
     if (!showTransactions) return;
     if (!allAccountsSelected && !selected) return;
-    const onFinanceUpdated = () => {
+    return addDebouncedWindowListener(WORKSPACE_FINANCE_UPDATED_EVENT, () => {
       void loadTransactions();
-    };
-    window.addEventListener(WORKSPACE_FINANCE_UPDATED_EVENT, onFinanceUpdated);
-    return () =>
-      window.removeEventListener(
-        WORKSPACE_FINANCE_UPDATED_EVENT,
-        onFinanceUpdated,
-      );
+    });
   }, [allAccountsSelected, loadTransactions, selected, showTransactions]);
 
   useEffect(() => {

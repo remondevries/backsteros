@@ -243,10 +243,15 @@ describe("hybrid write bar", () => {
     );
 
     // Central choke-point: every record*RestSyncEvent wakes the peer so new
-    // cloud REST routes cannot silently skip replication again.
+    // cloud REST routes cannot silently skip replication again — and publishes
+    // workspace SSE on this core so open shells refresh without a hard reload.
     const syncLog = readSrc("sync-log.ts");
     assert.ok(syncLog.includes("notifyPeerOfEntityWrite"));
     assert.ok(syncLog.includes('reason: "rest-sync-event"'));
+    assert.ok(
+      syncLog.includes("publishWorkspaceUpdatedFromSyncEvent"),
+      "recordRestEntitySyncEvent must publish workspace.updated for open shells",
+    );
 
     const spaces = readSrc("../app/spaces-routes.ts");
     assert.ok(spaces.includes("wakeSpacesDocuments"));

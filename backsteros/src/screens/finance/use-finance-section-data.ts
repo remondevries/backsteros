@@ -26,6 +26,10 @@ import {
   type Dispatch,
   type SetStateAction,
 } from "react";
+import {
+  addDebouncedWindowListener,
+  WORKSPACE_FINANCE_UPDATED_EVENT,
+} from "../../lib/workspace-events";
 
 export function useFinanceSectionData({
   client,
@@ -575,6 +579,56 @@ export function useFinanceSectionData({
     accountCashflowYear,
     fetchAccountCashflow,
     fetchAccountMetrics,
+  ]);
+
+  // Moneybird/bunq/REST finance writes → live balances + dashboard/account panels.
+  useEffect(() => {
+    return addDebouncedWindowListener(WORKSPACE_FINANCE_UPDATED_EVENT, () => {
+      void refreshAccountBalances().catch(() => {});
+      if (navId === "dashboard") {
+        void refreshReviewTransactions().catch(() => {});
+        void (async () => {
+          try {
+            const body = await client.requestJson<FinanceAssetsDebt>(
+              `/api/v1/finance/assets-debt?range=${encodeURIComponent(assetsDebtRange)}`,
+            );
+            setAssetsDebt(body);
+          } catch {
+            /* keep last snapshot */
+          }
+        })();
+      }
+      if (navId === "goals") {
+        void refreshMonthIncome().catch(() => {});
+      }
+      if (selectedAccountId) {
+        void fetchAccountMetrics(selectedAccountId)
+          .then((metrics) => {
+            setAccountMetrics(metrics);
+            setAccountBalanceById((current) => ({
+              ...current,
+              [metrics.accountId]: metrics.balanceCents,
+            }));
+          })
+          .catch(() => {});
+      }
+      if (selectedCategoryId) {
+        void fetchCategoryMetrics(selectedCategoryId)
+          .then((metrics) => setCategoryMetrics(metrics))
+          .catch(() => {});
+      }
+    });
+  }, [
+    assetsDebtRange,
+    client,
+    fetchAccountMetrics,
+    fetchCategoryMetrics,
+    navId,
+    refreshAccountBalances,
+    refreshMonthIncome,
+    refreshReviewTransactions,
+    selectedAccountId,
+    selectedCategoryId,
   ]);
 
   useEffect(() => {

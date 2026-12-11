@@ -90,6 +90,20 @@ export async function recordRestEntitySyncEvent(input: {
     });
   };
 
+  /** Open shells on THIS core need SSE immediately (Moneybird/bunq sync, etc.). */
+  const wakeLocalShells = () => {
+    void import("./core-replication/sync-event-live-publish.js").then(
+      ({ publishWorkspaceUpdatedFromSyncEvent }) => {
+        publishWorkspaceUpdatedFromSyncEvent(input.workspaceId, {
+          entity: input.entity,
+          entityId: input.entityId,
+          operation: input.operation,
+          payload: input.payload,
+        });
+      },
+    );
+  };
+
   if (shouldForwardMutationsToLeader()) {
     const result = await commitMutationsLeaderFirst({
       workspaceId: input.workspaceId,
@@ -155,6 +169,9 @@ export async function recordRestEntitySyncEvent(input: {
 
   if (status === "recorded") {
     wakePeer();
+    // Cloud/standalone path never went through acceptLeaderMutations, so SSE
+    // would otherwise stay silent until a full client refresh.
+    wakeLocalShells();
   }
   return status;
 }

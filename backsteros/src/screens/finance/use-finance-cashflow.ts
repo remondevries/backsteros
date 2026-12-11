@@ -8,7 +8,10 @@ import type {
 import type { FinanceNavId } from "@backsteros/ui";
 import { useCallback, useEffect, useState } from "react";
 import { useDesktopPowerSync } from "../../lib/powersync-context";
-import { WORKSPACE_FINANCE_UPDATED_EVENT } from "../../lib/workspace-events";
+import {
+  addDebouncedWindowListener,
+  WORKSPACE_FINANCE_UPDATED_EVENT,
+} from "../../lib/workspace-events";
 import {
   createCashflowPlannerEntryViaPowerSyncOrApi,
   deleteCashflowPlannerEntryViaPowerSyncOrApi,
@@ -120,15 +123,9 @@ export function useFinanceCashflow({
 
   useEffect(() => {
     if (navId !== "cashflow") return;
-    const onFinanceUpdated = () => {
+    return addDebouncedWindowListener(WORKSPACE_FINANCE_UPDATED_EVENT, () => {
       void refreshPlannerEntries();
-    };
-    window.addEventListener(WORKSPACE_FINANCE_UPDATED_EVENT, onFinanceUpdated);
-    return () =>
-      window.removeEventListener(
-        WORKSPACE_FINANCE_UPDATED_EVENT,
-        onFinanceUpdated,
-      );
+    });
   }, [navId, refreshPlannerEntries]);
 
   const createPlannerEntry = useCallback(
