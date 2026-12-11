@@ -20,6 +20,7 @@ import { startRecurringTaskRunner } from "./services/recurring-tasks.js";
 import { startAutoReviewWebhookWorker } from "./services/auto-review-webhook.js";
 import { startBunqPaymentSweeper } from "./services/bunq-payment-proposals.js";
 import { startBunqTransactionSyncScheduler } from "./services/finance/bunq-transaction-sync-scheduler.js";
+import { startMoneybirdTransactionSyncScheduler } from "./services/finance/moneybird-transaction-sync-scheduler.js";
 import { startGoogleCalendarSyncScheduler } from "./services/google-calendar-sync-scheduler.js";
 import { startSyncEventsRetentionPruner } from "./services/sync/sync-events-retention.js";
 
@@ -107,6 +108,7 @@ serve(
     startSyncEventsRetentionPruner();
     startBunqPaymentSweeper();
     startBunqTransactionSyncScheduler();
+    startMoneybirdTransactionSyncScheduler();
     startGoogleCalendarSyncScheduler();
   },
 );

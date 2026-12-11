@@ -268,12 +268,20 @@ export function mapMoneybirdAttachmentMeta(
 export class MoneybirdApiError extends Error {
   readonly status: number;
   readonly body: string;
+  /** Stable machine code for scheduler / API consumers (e.g. sync_in_progress). */
+  readonly code: string | null;
 
-  constructor(status: number, body: string, message?: string) {
+  constructor(
+    status: number,
+    body: string,
+    message?: string,
+    code: string | null = null,
+  ) {
     super(message ?? `Moneybird API error (${status})`);
     this.name = "MoneybirdApiError";
     this.status = status;
     this.body = body;
+    this.code = code;
   }
 }
 

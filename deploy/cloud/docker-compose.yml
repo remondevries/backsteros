@@ -90,6 +90,9 @@ services:
       # Cloud-only read-only bunq transaction fetch schedule (minutes). Default 30
       # in code when unset on CORE_REPLICATION_ROLE=cloud; 0 = off. Never set on Mac.
       BUNQ_TRANSACTION_SYNC_INTERVAL_MINUTES: ${BUNQ_TRANSACTION_SYNC_INTERVAL_MINUTES:-}
+      # Cloud-only Moneybird financial-mutation fetch schedule (minutes). Default 30
+      # in code when unset on CORE_REPLICATION_ROLE=cloud; 0 = off. Never set on Mac.
+      MONEYBIRD_TRANSACTION_SYNC_INTERVAL_MINUTES: ${MONEYBIRD_TRANSACTION_SYNC_INTERVAL_MINUTES:-}
       # Google Calendar push + backup sync (cloud-only). Prefer agents door.
       # WEBHOOK_BASE_URL falls back to https://agent.backsteros.com when unset on cloud.
       # SYNC_INTERVAL_MINUTES defaults to 15 on cloud; 0 = off. Never set on Mac.

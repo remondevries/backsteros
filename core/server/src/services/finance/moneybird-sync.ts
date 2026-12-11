@@ -21,6 +21,10 @@ import {
 } from "./finance.js";
 import type { FinancialTransactionSyncCreateInput } from "./finance.js";
 import { mapMoneybirdMutationToLedgerRow, parseMoneybirdPeriodBounds } from "./moneybird-sync-map.js";
+import {
+  releaseMoneybirdTransactionSyncLock,
+  tryAcquireMoneybirdTransactionSyncLock,
+} from "./moneybird-transaction-sync-lock.js";
 
 export {
   mapMoneybirdMutationToLedgerRow,
@@ -175,6 +179,32 @@ export async function syncBankAccountFromMoneybird(
   const account = await getBankAccountById(workspaceId, bankAccountId);
   if (!account) return null;
 
+  if (!tryAcquireMoneybirdTransactionSyncLock(bankAccountId)) {
+    throw new MoneybirdApiError(
+      409,
+      "",
+      "Moneybird sync already in progress for this account",
+      "sync_in_progress",
+    );
+  }
+  try {
+    return await syncBankAccountFromMoneybirdUnlocked(
+      workspaceId,
+      bankAccountId,
+      account,
+      options,
+    );
+  } finally {
+    releaseMoneybirdTransactionSyncLock(bankAccountId);
+  }
+}
+
+async function syncBankAccountFromMoneybirdUnlocked(
+  workspaceId: string,
+  bankAccountId: string,
+  account: NonNullable<Awaited<ReturnType<typeof getBankAccountById>>>,
+  options?: { period?: string },
+): Promise<MoneybirdBankAccountSyncResult> {
   const moneybirdFinancialAccountId =
     account.moneybirdFinancialAccountId?.trim() || null;
   if (!moneybirdFinancialAccountId) {
