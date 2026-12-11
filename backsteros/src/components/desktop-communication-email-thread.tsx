@@ -22,6 +22,7 @@ import {
   COMPOSE_NO_PROJECT_VALUE,
   DefaultProjectIcon,
   EmailAgentActionCards,
+  EMAIL_AGENT_ACTION_CARDS,
   EmailComposeChrome,
   EmailDraftActions,
   EmailThreadCommentBubble,
@@ -423,10 +424,19 @@ function DesktopCommunicationEmailThreadView({
   const messagesScrollRef = useRef<HTMLDivElement | null>(null);
   const timelineItemCountRef = useRef(0);
 
-  const activateComposerMode = useCallback((mode: EmailAgentActionCardId) => {
-    setAgentActionMode(mode);
-    setComposerFocusNonce((nonce) => nonce + 1);
-  }, []);
+  const hasOpenDraft = Boolean(
+    message?.conceptDraft || message?.conceptDraftId || replyComposeOpen,
+  );
+
+  const activateComposerMode = useCallback(
+    (mode: EmailAgentActionCardId) => {
+      // One reply draft per thread: only notes while a draft is open.
+      if (hasOpenDraft && mode !== "note") return;
+      setAgentActionMode(mode);
+      setComposerFocusNonce((nonce) => nonce + 1);
+    },
+    [hasOpenDraft],
+  );
 
   // r / Shift+C / Shift+A / n — switch composer mode and focus the prompt.
   // Digits 1–4 stay free for the contact-details rail tabs.
@@ -450,6 +460,7 @@ function DesktopCommunicationEmailThreadView({
         next = "note";
       }
       if (!next) return;
+      if (hasOpenDraft && next !== "note") return;
 
       event.preventDefault();
       event.stopImmediatePropagation();
@@ -458,7 +469,7 @@ function DesktopCommunicationEmailThreadView({
 
     window.addEventListener("keydown", handleKeyDown, true);
     return () => window.removeEventListener("keydown", handleKeyDown, true);
-  }, [activateComposerMode, message]);
+  }, [activateComposerMode, hasOpenDraft, message]);
 
   useEffect(() => {
     // Keep the Communication right rail closed until the thread has content
@@ -773,9 +784,21 @@ function DesktopCommunicationEmailThreadView({
     Boolean(
       message?.conceptDraft || message?.conceptDraftId || replyComposeOpen,
     );
-  const composerActionMode: EmailAgentActionCardId = editingConceptDraft
-    ? "reply_draft"
+  const dockActionCards = useMemo(
+    () =>
+      hasOpenDraft
+        ? EMAIL_AGENT_ACTION_CARDS.filter((card) => card.id === "note")
+        : EMAIL_AGENT_ACTION_CARDS,
+    [hasOpenDraft],
+  );
+  const composerActionMode: EmailAgentActionCardId = hasOpenDraft
+    ? "note"
     : agentActionMode;
+
+  useEffect(() => {
+    if (!hasOpenDraft || agentActionMode === "note") return;
+    setAgentActionMode("note");
+  }, [agentActionMode, hasOpenDraft]);
 
   const contactOptions = useMemo(
     () =>
@@ -1698,24 +1721,24 @@ function DesktopCommunicationEmailThreadView({
           <div className="email-thread-composer-dock communication-chat__email-composer-dock">
             <div className="email-thread-composer-dock__main">
               <div className="email-thread-composer-dock__inner">
-                {editingConceptDraft ? null : (
-                  <EmailAgentActionCards
-                    selectedId={agentActionMode}
-                    // Digits 1–4 belong to the contact-details rail on Messages;
-                    // composer modes use r / Shift+C / Shift+A / n instead.
-                    hotkeysEnabled={false}
-                    disabled={
-                      conceptSaving ||
-                      conceptBodySaving ||
-                      commentSending ||
-                      entityCreateSending
-                    }
-                    onSelect={(card) => {
-                      if (card.id === agentActionMode) return;
-                      setAgentActionMode(card.id);
-                    }}
-                  />
-                )}
+                <EmailAgentActionCards
+                  cards={dockActionCards}
+                  selectedId={composerActionMode}
+                  // Digits 1–4 belong to the contact-details rail on Messages;
+                  // composer modes use r / Shift+C / Shift+A / n instead.
+                  hotkeysEnabled={false}
+                  disabled={
+                    conceptSaving ||
+                    conceptBodySaving ||
+                    commentSending ||
+                    entityCreateSending
+                  }
+                  onSelect={(card) => {
+                    if (card.id === agentActionMode) return;
+                    if (hasOpenDraft && card.id !== "note") return;
+                    setAgentActionMode(card.id);
+                  }}
+                />
                 <EmailThreadCommentComposer
                   mode={composerActionMode}
                   focusNonce={composerFocusNonce}
@@ -1748,9 +1771,7 @@ function DesktopCommunicationEmailThreadView({
                         ? "Add a description…"
                         : composerActionMode === "calendar"
                           ? "Add notes…"
-                          : editingConceptDraft
-                            ? "Ask AI to update this draft…"
-                            : "Ask AI to draft a reply…"
+                          : "Ask AI to draft a reply…"
                   }
                 />
               </div>

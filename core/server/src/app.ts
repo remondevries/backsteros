@@ -79,6 +79,7 @@ export function createApp() {
         "Authorization",
         "Content-Type",
         "X-Filename",
+        "X-Space-Site-Key",
         "Depth",
         "Prefer",
         "If-Match",

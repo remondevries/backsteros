@@ -79,7 +79,7 @@ export function useEmailThreadComments({
   ) => Promise<void>;
   saveConceptReply: (body: string) => Promise<void>;
   promoteEmailThreadStatus: (
-    next: "in_progress" | "in_review" | "on_hold",
+    next: "in_progress" | "in_review" | "waiting",
   ) => void;
   reloadMessageDetail?: (
     messageInboxId?: string,

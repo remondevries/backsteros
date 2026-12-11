@@ -113,6 +113,10 @@ services:
       BUNQ_PAYMENT_ALLOWED_IBANS: ${BUNQ_PAYMENT_ALLOWED_IBANS:-}
       INVOICE_REMINDER_STEP_2_DELAY_DAYS: ${INVOICE_REMINDER_STEP_2_DELAY_DAYS:-10}
       INVOICE_REMINDER_STEP_3_DELAY_DAYS: ${INVOICE_REMINDER_STEP_3_DELAY_DAYS:-5}
+      # Per-API-key fixed-window RPM (portal BFF + agents share keys). Default in
+      # code is 300; raise for multi-tab portal + concurrent clients.
+      API_KEY_RATE_LIMIT_ENABLED: ${API_KEY_RATE_LIMIT_ENABLED:-1}
+      API_KEY_RATE_LIMIT_RPM: ${API_KEY_RATE_LIMIT_RPM:-1500}
     ports:
       - "8788:8788"
     volumes:

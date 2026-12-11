@@ -64,7 +64,7 @@ export function DesktopCommunicationEmailCompose({
     [],
   );
   const promoteEmailThreadStatus = useCallback(
-    (_next: "in_progress" | "in_review" | "on_hold") => undefined,
+    (_next: "in_progress" | "in_review" | "waiting") => undefined,
     [],
   );
   const toEmailDetailHref = useCallback(

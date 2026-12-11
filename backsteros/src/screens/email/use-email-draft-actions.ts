@@ -83,7 +83,7 @@ export function useEmailDraftActions({
     reloadMessageId: string,
   ) => Promise<AgentMailMessageDetail>;
   promoteEmailThreadStatus: (
-    next: "in_progress" | "in_review" | "on_hold",
+    next: "in_progress" | "in_review" | "waiting",
   ) => void;
   toEmailDetailHref: (
     targetInboxId: string,
@@ -1029,12 +1029,12 @@ export function useEmailDraftActions({
           null;
         if (!isCompose && parentMessageId && (inboxId || result.inboxId)) {
           const targetInbox = inboxId || result.inboxId;
-          promoteEmailThreadStatus("on_hold");
+          promoteEmailThreadStatus("waiting");
           dispatchEmailListPatch({
             inboxId: targetInbox,
             messageId: parentMessageId,
             threadId: result.threadId ?? null,
-            status: "on_hold",
+            status: "waiting",
             conceptDraftId: null,
           });
           // Close reply chrome immediately — send deletes the draft; a lingering
@@ -1083,7 +1083,7 @@ export function useEmailDraftActions({
             inboxId: result.inboxId,
             messageId: result.messageId,
             threadId: result.threadId ?? null,
-            status: "on_hold",
+            status: "waiting",
             conceptDraftId: null,
           });
         }

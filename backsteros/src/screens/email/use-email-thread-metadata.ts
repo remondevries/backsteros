@@ -285,7 +285,7 @@ export function useEmailThreadMetadata({
 
   /** Auto-promote thread status while working with the agent / finishing a draft. */
   const promoteEmailThreadStatus = useCallback(
-    (next: "in_progress" | "in_review" | "on_hold") => {
+    (next: "in_progress" | "in_review" | "waiting") => {
       if (!inboxId || !message) return;
       const current = migrateLegacyTaskStatus(
         statusOverride ?? message.threadMetadata?.status ?? "triage",
@@ -303,10 +303,10 @@ export function useEmailThreadMetadata({
           current === "ready_to_start" ||
           current === "backlog" ||
           current === "in_progress");
-      const canPromoteToOnHold = next === "on_hold";
+      const canPromoteToWaiting = next === "waiting";
       if (next === "in_progress" && !canPromoteToInProgress) return;
       if (next === "in_review" && !canPromoteToInReview) return;
-      if (next === "on_hold" && !canPromoteToOnHold) return;
+      if (next === "waiting" && !canPromoteToWaiting) return;
 
       setStatusOverride(next);
       dispatchEmailListPatch({

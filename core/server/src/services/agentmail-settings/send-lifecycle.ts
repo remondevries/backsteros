@@ -339,11 +339,12 @@ export async function sendAgentMailDraft(
     threadId: sent.threadId,
     messageId: sent.messageId,
   });
+  // Sit in Waiting until an inbound reply retriages back to Triage.
   await agentMailDraftLifecycleDeps.patchThread(
     workspaceId,
     sent.inboxId,
     threadKey,
-    { status: "on_hold" },
+    { status: "waiting" },
   );
 
   invalidateAgentMailMessageDetailCache(

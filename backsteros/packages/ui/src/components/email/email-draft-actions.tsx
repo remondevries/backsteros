@@ -79,7 +79,9 @@ export function EmailDraftActions({
 }: EmailDraftActionsProps) {
   const isEditMode = bodyMode === "edit";
   const showSave = isEditMode && onSaveDraft != null;
-  const showSend = !isEditMode && onSend != null;
+  // Send stays available in edit + preview so drafts can be sent from the
+  // bottom of the card without switching modes first.
+  const showSend = onSend != null;
   const showDelete = onDelete != null;
   const showAttach = onAttachFiles != null;
   const showPrimaryActions =

@@ -22,6 +22,7 @@ import {
   EmailThreadCommentComposer,
   EmailThreadDetailsSpacer,
   EmailAgentActionCards,
+  EMAIL_AGENT_ACTION_CARDS,
   EmailThreadMinimap,
   TaskMentionBlockChip,
   MeetingMentionBlockChip,
@@ -240,20 +241,36 @@ export function EmailThreadDetail({
         message?.conceptDraftId ||
         replyComposeOpen,
     );
-  // While editing the reply body, lock the dock to reply-draft (no task/agenda/note).
-  const composerActionMode: EmailAgentActionCardId = editingConceptDraft
-    ? "reply_draft"
+  // One reply draft per thread: while a draft is open, hide Reply and keep Note.
+  const hasOpenDraft = Boolean(
+    message?.conceptDraft || message?.conceptDraftId || replyComposeOpen,
+  );
+  const dockActionCards = useMemo(
+    () =>
+      hasOpenDraft
+        ? EMAIL_AGENT_ACTION_CARDS.filter((card) => card.id === "note")
+        : EMAIL_AGENT_ACTION_CARDS,
+    [hasOpenDraft],
+  );
+  const composerActionMode: EmailAgentActionCardId = hasOpenDraft
+    ? "note"
     : agentActionMode;
 
   const handleAgentActionSelect = useCallback(
     (card: { id: EmailAgentActionCardId }) => {
       if (card.id === agentActionMode) return;
+      if (hasOpenDraft && card.id !== "note") return;
       pinnedThreadScrollTopRef.current =
         threadScrollportRef.current?.scrollTop ?? null;
       setAgentActionMode(card.id);
     },
-    [agentActionMode, threadScrollportRef],
+    [agentActionMode, hasOpenDraft, threadScrollportRef],
   );
+
+  useLayoutEffect(() => {
+    if (!hasOpenDraft || agentActionMode === "note") return;
+    setAgentActionMode("note");
+  }, [agentActionMode, hasOpenDraft]);
 
   useLayoutEffect(() => {
     const top = pinnedThreadScrollTopRef.current;
@@ -1548,18 +1565,17 @@ export function EmailThreadDetail({
         <div className="email-thread-composer-dock">
           <div className="email-thread-composer-dock__main">
             <div className="email-thread-composer-dock__inner">
-              {editingConceptDraft ? null : (
-                <EmailAgentActionCards
-                  selectedId={agentActionMode}
-                  disabled={
-                    conceptSaving ||
-                    conceptBodySaving ||
-                    commentSending ||
-                    entityCreateSending
-                  }
-                  onSelect={handleAgentActionSelect}
-                />
-              )}
+              <EmailAgentActionCards
+                cards={dockActionCards}
+                selectedId={composerActionMode}
+                disabled={
+                  conceptSaving ||
+                  conceptBodySaving ||
+                  commentSending ||
+                  entityCreateSending
+                }
+                onSelect={handleAgentActionSelect}
+              />
               <EmailThreadCommentComposer
                 mode={composerActionMode}
                 onSubmit={handleComposerSubmit}
@@ -1591,9 +1607,7 @@ export function EmailThreadDetail({
                       ? "Add a description…"
                       : composerActionMode === "calendar"
                         ? "Add notes…"
-                        : editingConceptDraft
-                          ? "Ask AI to update this draft…"
-                          : "Ask AI to draft a reply…"
+                        : "Ask AI to draft a reply…"
                 }
               />
             </div>
