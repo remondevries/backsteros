@@ -60,6 +60,7 @@ import type {
   Hono,
 } from "./route-deps.js";
 import { recordDocumentActivity } from "../services/document-activities.js";
+import { inlineContentDisposition } from "../lib/content-disposition-filename.js";
 
 function recordLetterPdfCreationActivity(
   workspaceId: string,
@@ -340,7 +341,13 @@ export function registerLetterRoutes(app: Hono) {
       const result = await circleService.getLetterPdf(auth.workspaceId, c.req.param("id"));
       if (!result) return c.json(notFound("PDF"), 404);
       c.header("Content-Type", result.row.contentType);
-      c.header("Content-Disposition", `inline; filename="${(result.row.originalFilename || "letter.pdf").replaceAll('"', "")}"`);
+      c.header(
+        "Content-Disposition",
+        inlineContentDisposition(
+          result.row.originalFilename || "letter.pdf",
+          "letter.pdf",
+        ),
+      );
       return c.body(Uint8Array.from(result.bytes).buffer);
     } catch (error) {
       if (
@@ -442,7 +449,10 @@ export function registerLetterRoutes(app: Hono) {
       c.header("Content-Type", result.row.contentType);
       c.header(
         "Content-Disposition",
-        `inline; filename="${(result.row.originalFilename || "letter.pdf").replaceAll('"', "")}"`,
+        inlineContentDisposition(
+          result.row.originalFilename || "letter.pdf",
+          "letter.pdf",
+        ),
       );
       return c.body(Uint8Array.from(result.bytes).buffer);
     } catch (error) {
