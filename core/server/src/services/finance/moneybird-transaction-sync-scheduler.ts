@@ -22,13 +22,18 @@ export const MONEYBIRD_TRANSACTION_SYNC_DEFAULT_MINUTES = 30;
 
 /**
  * Known business ledgers that must stay linked for scheduled sync.
- * Business Moneybird / Adyen + ING Business.
+ * Business Moneybird / Adyen, BTW-spaarrekening, + ING Business.
  */
 export const KNOWN_MONEYBIRD_FINANCIAL_ACCOUNT_LINKS = [
   {
     bankAccountId: "Tebe0FmpVjcn8MAXQXDPf",
     ibanOrMask: "NL97ADYB1000071116",
     moneybirdFinancialAccountId: "497155704542463902",
+  },
+  {
+    bankAccountId: "SiEVxUJa-Nl13LwNWYELo",
+    ibanOrMask: "NL85ADYB1000070653",
+    moneybirdFinancialAccountId: "497155928550802773",
   },
   {
     bankAccountId: "dgflA0At7owxrb6ENu_LF",
@@ -251,7 +256,7 @@ export async function listMoneybirdTransactionSyncTargets(): Promise<
       ),
     );
 
-  // Prefer the two known business ledgers first, then any other linked accounts.
+  // Prefer the known business ledgers first, then any other linked accounts.
   const seen = new Set<string>();
   const ordered: MoneybirdTransactionSyncTarget[] = [];
   for (const id of knownIds) {

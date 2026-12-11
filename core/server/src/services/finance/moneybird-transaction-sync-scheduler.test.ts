@@ -124,14 +124,19 @@ describe("moneybird transaction sync scheduler gating", () => {
 });
 
 describe("moneybird known business account coverage", () => {
-  it("covers Business Moneybird / Adyen and ING Business with exact ids", () => {
-    assert.equal(KNOWN_MONEYBIRD_FINANCIAL_ACCOUNT_LINKS.length, 2);
+  it("covers Business Moneybird / Adyen, BTW-spaarrekening, and ING Business with exact ids", () => {
+    assert.equal(KNOWN_MONEYBIRD_FINANCIAL_ACCOUNT_LINKS.length, 3);
     assert.deepEqual(KNOWN_MONEYBIRD_FINANCIAL_ACCOUNT_LINKS[0], {
       bankAccountId: "Tebe0FmpVjcn8MAXQXDPf",
       ibanOrMask: "NL97ADYB1000071116",
       moneybirdFinancialAccountId: "497155704542463902",
     });
     assert.deepEqual(KNOWN_MONEYBIRD_FINANCIAL_ACCOUNT_LINKS[1], {
+      bankAccountId: "SiEVxUJa-Nl13LwNWYELo",
+      ibanOrMask: "NL85ADYB1000070653",
+      moneybirdFinancialAccountId: "497155928550802773",
+    });
+    assert.deepEqual(KNOWN_MONEYBIRD_FINANCIAL_ACCOUNT_LINKS[2], {
       bankAccountId: "dgflA0At7owxrb6ENu_LF",
       ibanOrMask: "NL80INGB0008304884",
       moneybirdFinancialAccountId: "246474404306880387",
