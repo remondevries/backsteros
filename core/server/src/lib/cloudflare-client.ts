@@ -23,6 +23,42 @@ export type CloudflareDnsRecord = {
   priority: number | null;
 };
 
+function humanizeCloudflareMessage(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return "Cloudflare API request failed";
+
+  const jsonStart = trimmed.indexOf("{");
+  if (jsonStart >= 0) {
+    try {
+      const parsed = JSON.parse(trimmed.slice(jsonStart)) as {
+        errors?: Array<{ message?: unknown }>;
+        error?: unknown;
+      };
+      const fromErrors = parsed.errors
+        ?.map((entry) =>
+          typeof entry?.message === "string" ? entry.message.trim() : "",
+        )
+        .find(Boolean);
+      if (fromErrors) {
+        if (/authentication/i.test(fromErrors)) {
+          return "Cloudflare authentication failed";
+        }
+        return fromErrors;
+      }
+      if (typeof parsed.error === "string" && parsed.error.trim()) {
+        return parsed.error.trim();
+      }
+    } catch {
+      /* keep original */
+    }
+  }
+
+  if (/authentication/i.test(trimmed)) {
+    return "Cloudflare authentication failed";
+  }
+  return trimmed.length > 180 ? "Cloudflare API request failed" : trimmed;
+}
+
 function mapCloudflareError(error: unknown): CloudflareApiError {
   const status =
     error &&
@@ -31,8 +67,9 @@ function mapCloudflareError(error: unknown): CloudflareApiError {
     typeof (error as { status: unknown }).status === "number"
       ? (error as { status: number }).status
       : 502;
-  const message =
-    error instanceof Error ? error.message : "Cloudflare API request failed";
+  const message = humanizeCloudflareMessage(
+    error instanceof Error ? error.message : "Cloudflare API request failed",
+  );
   return new CloudflareApiError(
     status === 401 || status === 403 ? status : 502,
     status === 401 || status === 403
