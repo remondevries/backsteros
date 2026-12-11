@@ -20,6 +20,7 @@ import {
   type RecentTaskTimerRow,
 } from "./task-recent-timers.js";
 import * as timeEntryService from "./time-entries/index.js";
+import { resolveTimerActivityStatus } from "./task-timer-activity-status.js";
 
 export {
   nextTrackedDurationAfterAutoStop,
@@ -30,6 +31,7 @@ export {
   RECENT_TASK_TIMER_MAX_AGE_MS,
   toRecentTaskTimer,
 };
+export { resolveTimerActivityStatus } from "./task-timer-activity-status.js";
 export type { RecentTaskTimer, RecentTaskTimerRow };
 
 type DbExecutor = Pick<typeof db, "select" | "insert" | "update">;
@@ -219,7 +221,7 @@ export async function createClientTaskActivity(
   id?: string,
 ) {
   const [task] = await executor
-    .select({ id: tasks.id })
+    .select({ id: tasks.id, status: tasks.status })
     .from(tasks)
     .where(
       and(
@@ -231,11 +233,27 @@ export async function createClientTaskActivity(
     .limit(1);
   if (!task) return null;
 
+  let activityData: Record<string, unknown> = { ...data };
+  if (type === "timer_started" || type === "timer_stopped") {
+    const openStart =
+      type === "timer_stopped"
+        ? await findOpenTaskTimerStart(workspaceId, taskId, executor)
+        : null;
+    const status = resolveTimerActivityStatus({
+      type,
+      taskStatus: task.status,
+      openStartData: openStart?.data,
+    });
+    if (status) {
+      activityData = { ...activityData, status };
+    }
+  }
+
   const row = await recordTaskActivity(
     workspaceId,
     taskId,
     type,
-    { ...data },
+    activityData,
     actor,
     executor,
     id,

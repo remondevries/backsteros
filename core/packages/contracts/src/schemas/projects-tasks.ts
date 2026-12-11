@@ -1169,11 +1169,20 @@ export const agentWorkedActivityDataSchema = z.object({
   status: z.string().nullable().optional(),
 });
 
-export const timerStartedActivityDataSchema = z.object({}).passthrough();
+/** Optional `status` is stamped by core from the task at timer start. */
+export const timerStartedActivityDataSchema = z
+  .object({
+    status: z.string().min(1).optional(),
+  })
+  .passthrough();
 
-export const timerStoppedActivityDataSchema = z.object({
-  durationSeconds: z.number().int().nonnegative(),
-});
+export const timerStoppedActivityDataSchema = z
+  .object({
+    durationSeconds: z.number().int().nonnegative(),
+    /** Copied from the paired `timer_started` (status when the timer activated). */
+    status: z.string().min(1).optional(),
+  })
+  .passthrough();
 
 export const createTaskActivitySchema = z.discriminatedUnion("type", [
   z.object({
