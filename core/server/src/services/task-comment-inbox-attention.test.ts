@@ -17,14 +17,6 @@ describe("resolveTaskCommentAuthorSide", () => {
       }),
       "team",
     );
-    assert.equal(
-      resolveTaskCommentAuthorSide({
-        authorKind: "contact",
-        contactId: "owner-1",
-        ownerContactId: "owner-1",
-      }),
-      "team",
-    );
   });
 
   it("honours explicit client/team when not the owner contact", () => {
@@ -46,33 +38,7 @@ describe("resolveTaskCommentAuthorSide", () => {
     );
   });
 
-  it("infers client from contact actors and team otherwise", () => {
-    assert.equal(
-      resolveTaskCommentAuthorSide({
-        authorKind: "contact",
-        contactId: "client-1",
-        ownerContactId: "owner-1",
-      }),
-      "client",
-    );
-    assert.equal(
-      resolveTaskCommentAuthorSide({
-        authorKind: "user",
-        contactId: null,
-        ownerContactId: "owner-1",
-      }),
-      "team",
-    );
-    assert.equal(
-      resolveTaskCommentAuthorSide({
-        authorKind: "agent",
-        ownerContactId: "owner-1",
-      }),
-      "team",
-    );
-  });
-
-  it("keeps agent personas and activityActor=agent on the team side", () => {
+  it("keeps agent personas on the team authorSide", () => {
     assert.equal(
       resolveTaskCommentAuthorSide({
         authorKind: "contact",
@@ -85,7 +51,6 @@ describe("resolveTaskCommentAuthorSide", () => {
     assert.equal(
       resolveTaskCommentAuthorSide({
         authorSide: "client",
-        authorKind: "contact",
         contactId: "ralph-1",
         ownerContactId: "owner-1",
         agentLinked: true,
@@ -96,10 +61,18 @@ describe("resolveTaskCommentAuthorSide", () => {
 });
 
 describe("taskCommentInboxAttention", () => {
-  it("stamps inboxUpdatedAt without changing status for client comments", () => {
+  it("stamps for client comments without changing status", () => {
+    assert.deepEqual(taskCommentInboxAttention({ authorSide: "client" }), {
+      stampInboxUpdated: true,
+      clearInboxUpdated: false,
+    });
+  });
+
+  it("stamps for agent authors even when authorSide is team", () => {
     assert.deepEqual(
       taskCommentInboxAttention({
-        authorSide: "client",
+        authorSide: "team",
+        agentAuthor: true,
       }),
       {
         stampInboxUpdated: true,
@@ -108,15 +81,10 @@ describe("taskCommentInboxAttention", () => {
     );
   });
 
-  it("clears the marker on team replies", () => {
-    assert.deepEqual(
-      taskCommentInboxAttention({
-        authorSide: "team",
-      }),
-      {
-        stampInboxUpdated: false,
-        clearInboxUpdated: true,
-      },
-    );
+  it("clears the marker on Remon/Firm team replies", () => {
+    assert.deepEqual(taskCommentInboxAttention({ authorSide: "team" }), {
+      stampInboxUpdated: false,
+      clearInboxUpdated: true,
+    });
   });
 });

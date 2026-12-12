@@ -482,7 +482,18 @@ export async function createTaskComment(
     executor,
   );
 
-  const attention = taskCommentInboxAttention({ authorSide });
+  const isOwnerContact =
+    Boolean(ownerContactId) &&
+    Boolean(profile.contactId) &&
+    ownerContactId === profile.contactId;
+  // Agents stamp Inbox attention; Remon/owner team replies clear it.
+  const agentAuthor =
+    !isOwnerContact &&
+    (input.activityActor === "agent" || agentLinked);
+  const attention = taskCommentInboxAttention({
+    authorSide,
+    agentAuthor,
+  });
   if (attention.stampInboxUpdated) {
     await markTaskInboxUpdated(workspaceId, taskId, executor);
   } else if (attention.clearInboxUpdated) {

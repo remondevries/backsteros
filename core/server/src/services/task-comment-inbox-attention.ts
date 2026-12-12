@@ -36,15 +36,18 @@ export function resolveTaskCommentAuthorSide(input: {
 
 /**
  * What to do to the parent task after a comment lands.
- * Client comments only stamp inboxUpdatedAt — status stays as-is.
+ * Client + agent comments stamp inboxUpdatedAt (status unchanged) so Firm
+ * Inbox can surface the task. Remon/Firm team replies clear the marker.
  */
 export function taskCommentInboxAttention(input: {
   authorSide: "client" | "team";
+  /** Agent persona / activityActor=agent — stamp even though authorSide is team. */
+  agentAuthor?: boolean;
 }): {
   stampInboxUpdated: boolean;
   clearInboxUpdated: boolean;
 } {
-  if (input.authorSide === "client") {
+  if (input.authorSide === "client" || input.agentAuthor) {
     return {
       stampInboxUpdated: true,
       clearInboxUpdated: false,
