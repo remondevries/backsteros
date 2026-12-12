@@ -335,13 +335,24 @@ test("OS-195: backfill/link triage rules + portal hides system activity", async 
   );
   assert.ok(!portalRows.some((row) => row.type === "status_changed"));
 
+  // Legacy per-task activities = system events only (portal timeline needs them).
   const portalLegacy = await json(
     app,
     `/api/v1/tasks/${clientNewestTicket}/activities`,
     portalSecret,
   );
   assert.equal(portalLegacy.response.status, 200);
-  assert.deepEqual(portalLegacy.body?.activities, []);
+  const portalLegacyRows = (portalLegacy.body?.activities ?? []) as Array<{
+    type: string;
+  }>;
+  assert.ok(
+    portalLegacyRows.some((row) => row.type === "status_changed"),
+    "portal legacy /tasks/:id/activities must include system events",
+  );
+  assert.ok(
+    portalLegacyRows.every((row) => row.type !== "comment"),
+    "portal legacy /tasks/:id/activities stays system-events only",
+  );
 
   const ownerFeed = await json(
     app,

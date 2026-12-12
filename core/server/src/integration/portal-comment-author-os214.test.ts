@@ -16,6 +16,7 @@ import {
   apiKeys,
   contacts,
   organizations,
+  projects,
   taskComments,
   tasks,
   users,
@@ -342,4 +343,100 @@ test("OS-214 portal authorContactId: own org OK + edit/delete; others denied", a
     { method: "DELETE" },
   );
   assert.equal(deleted.status, 204);
+});
+
+test("OS-214 portal authorContactId: project organisation counts without relatedOrganisationIds", async (context) => {
+  const app = createApp();
+  const userId = id("user");
+  const workspaceId = id("workspace");
+  const clientOrgId = id("org");
+  const clientContactId = id("contact");
+  const projectId = id("project");
+  const taskId = id("task");
+  const portalKeyId = id("portal-key");
+  const portalSecret = `sk_live_${randomUUID().replaceAll("-", "")}`;
+  const ownerEmail = `remon-portal-project-${randomUUID()}@example.test`;
+
+  context.after(async () => {
+    await db
+      .delete(taskComments)
+      .where(eq(taskComments.workspaceId, workspaceId));
+    await db.delete(tasks).where(eq(tasks.workspaceId, workspaceId));
+    await db.delete(projects).where(eq(projects.workspaceId, workspaceId));
+    await db.delete(apiKeys).where(eq(apiKeys.workspaceId, workspaceId));
+    await db.delete(contacts).where(eq(contacts.workspaceId, workspaceId));
+    await db
+      .delete(organizations)
+      .where(eq(organizations.workspaceId, workspaceId));
+    await db.delete(workspaces).where(eq(workspaces.id, workspaceId));
+    await db.delete(users).where(eq(users.id, userId));
+  });
+
+  await db.insert(users).values({
+    id: userId,
+    clerkId: id("clerk"),
+    email: ownerEmail,
+  });
+  await db.insert(workspaces).values({
+    id: workspaceId,
+    name: "Portal project author",
+    slug: id("portal-project-author"),
+    ownerUserId: userId,
+  });
+  await db.insert(organizations).values({
+    id: clientOrgId,
+    workspaceId,
+    key: id("client-org"),
+    name: "Project Client Org",
+  });
+  await db.insert(contacts).values({
+    id: clientContactId,
+    workspaceId,
+    organizationId: clientOrgId,
+    key: id("client"),
+    name: "Client Person",
+    firstName: "Client",
+    lastName: "Person",
+    email: "client-project@ldp.test",
+  });
+  await db.insert(apiKeys).values({
+    id: portalKeyId,
+    workspaceId,
+    userId,
+    name: "Client Portal",
+    prefix: apiKeyLookupPrefix(portalSecret),
+    keyHash: hashApiKey(portalSecret),
+    scopes: ["tasks:read", "tasks:write", "portal"],
+  });
+  await db.insert(projects).values({
+    id: projectId,
+    workspaceId,
+    key: "NOB",
+    name: "Client codebase",
+    type: "codebase",
+    organizationId: clientOrgId,
+  });
+  await db.insert(tasks).values({
+    id: taskId,
+    workspaceId,
+    projectId,
+    number: 21403,
+    title: "Project-org only task",
+    status: "todo",
+    relatedOrganizationIds: [],
+    relatedContactIds: [],
+  });
+
+  const okCreate = await json(app, `/api/v1/tasks/${taskId}/comments`, portalSecret, {
+    method: "POST",
+    body: JSON.stringify({
+      body: "Client note via project org",
+      authorContactId: clientContactId,
+      visibility: "client_visible",
+      authorSide: "client",
+    }),
+  });
+  assert.equal(okCreate.status, 201);
+  assert.equal(okCreate.body?.authorContactId, clientContactId);
+  assert.equal(okCreate.body?.authorName, "Client Person");
 });

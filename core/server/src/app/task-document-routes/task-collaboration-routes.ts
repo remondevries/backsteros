@@ -192,11 +192,8 @@ export function registerTaskCollaborationRoutes(app: Hono) {
     const taskIdRaw = c.req.param("id");
     const taskId = await routeTaskId(auth.workspaceId, taskIdRaw);
     if (!taskId) return c.json(notFound("Task"), 404);
-    // Legacy endpoint is system-events only — portal keys get an empty list
-    // (OS-195); they use GET /activities for client-visible comments.
-    if (isPortalCommentVisibilityKey(auth)) {
-      return c.json({ activities: [] });
-    }
+    // System-events only (comments stay on GET /comments). Portal keys need
+    // these rows for the client activity timeline (LDP / FIR parity).
     const rows = await taskActivityService.listTaskActivities(
       auth.workspaceId,
       taskId,

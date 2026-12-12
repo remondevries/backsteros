@@ -8,7 +8,23 @@ import type {
 import { db } from "../db/index.js";
 import { contacts, taskActivities, taskComments, tasks, users } from "../db/schema.js";
 import { newId } from "../lib/crypto.js";
+import { workspaceOwnerContactId } from "../lib/remon-owner-session.js";
 import type { TaskWriteActor } from "../lib/write-actor.js";
+import {
+  clearTaskInboxUpdated,
+  markTaskInboxUpdated,
+} from "./inbox-updated.js";
+import {
+  resolveTaskCommentAuthorSide,
+  taskCommentInboxAttention,
+} from "./task-comment-inbox-attention.js";
+import { updateTask } from "./tasks-projects.js";
+
+export {
+  CLIENT_COMMENT_INBOX_STATUS,
+  resolveTaskCommentAuthorSide,
+  taskCommentInboxAttention,
+} from "./task-comment-inbox-attention.js";
 
 type DbExecutor = Pick<typeof db, "select" | "insert" | "update">;
 
@@ -370,7 +386,7 @@ export async function createTaskComment(
   executor: DbExecutor = db,
 ) {
   const [task] = await executor
-    .select({ id: tasks.id })
+    .select({ id: tasks.id, status: tasks.status })
     .from(tasks)
     .where(
       and(
@@ -407,12 +423,16 @@ export async function createTaskComment(
   const id = newId();
   const visibility =
     input.visibility === "internal" ? "internal" : "client_visible";
-  const authorSide =
-    input.authorSide === "client" || input.authorSide === "team"
-      ? input.authorSide
-      : author.kind === "contact" || profile.contactId
-        ? "client"
-        : "team";
+  const ownerContactId = await workspaceOwnerContactId(workspaceId);
+  const authorSide = resolveTaskCommentAuthorSide({
+    authorSide:
+      input.authorSide === "client" || input.authorSide === "team"
+        ? input.authorSide
+        : null,
+    authorKind: author.kind,
+    contactId: profile.contactId,
+    ownerContactId,
+  });
   const now = new Date();
 
   const [row] = await executor
@@ -454,6 +474,28 @@ export async function createTaskComment(
     },
     executor,
   );
+
+  const attention = taskCommentInboxAttention({
+    authorSide,
+    currentStatus: task.status,
+  });
+  if (attention.stampInboxUpdated) {
+    if (attention.status) {
+      await updateTask(
+        workspaceId,
+        taskId,
+        {
+          status: attention.status,
+          inboxUpdatedAt: now.toISOString(),
+        },
+        executor,
+      );
+    } else {
+      await markTaskInboxUpdated(workspaceId, taskId, executor);
+    }
+  } else if (attention.clearInboxUpdated) {
+    await clearTaskInboxUpdated(workspaceId, taskId, executor);
+  }
 
   return {
     ...row,
