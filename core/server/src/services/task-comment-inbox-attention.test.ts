@@ -72,6 +72,28 @@ describe("resolveTaskCommentAuthorSide", () => {
       "team",
     );
   });
+
+  it("keeps agent personas and activityActor=agent on the team side", () => {
+    assert.equal(
+      resolveTaskCommentAuthorSide({
+        authorKind: "contact",
+        contactId: "ralph-1",
+        ownerContactId: "owner-1",
+        activityActor: "agent",
+      }),
+      "team",
+    );
+    assert.equal(
+      resolveTaskCommentAuthorSide({
+        authorSide: "client",
+        authorKind: "contact",
+        contactId: "ralph-1",
+        ownerContactId: "owner-1",
+        agentLinked: true,
+      }),
+      "team",
+    );
+  });
 });
 
 describe("taskCommentInboxAttention", () => {

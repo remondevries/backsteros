@@ -8,6 +8,7 @@ import type {
 import { db } from "../db/index.js";
 import { contacts, taskActivities, taskComments, tasks, users } from "../db/schema.js";
 import { newId } from "../lib/crypto.js";
+import { contactIsAgentLinked } from "../lib/portal-comment-author.js";
 import { workspaceOwnerContactId } from "../lib/remon-owner-session.js";
 import type { TaskWriteActor } from "../lib/write-actor.js";
 import {
@@ -424,6 +425,9 @@ export async function createTaskComment(
   const visibility =
     input.visibility === "internal" ? "internal" : "client_visible";
   const ownerContactId = await workspaceOwnerContactId(workspaceId);
+  const agentLinked = profile.contactId
+    ? await contactIsAgentLinked(workspaceId, profile.contactId)
+    : false;
   const authorSide = resolveTaskCommentAuthorSide({
     authorSide:
       input.authorSide === "client" || input.authorSide === "team"
@@ -432,6 +436,11 @@ export async function createTaskComment(
     authorKind: author.kind,
     contactId: profile.contactId,
     ownerContactId,
+    activityActor:
+      input.activityActor === "agent" || input.activityActor === "user"
+        ? input.activityActor
+        : null,
+    agentLinked,
   });
   const now = new Date();
 
