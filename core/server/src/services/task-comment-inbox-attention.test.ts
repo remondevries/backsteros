@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import {
-  CLIENT_COMMENT_INBOX_STATUS,
   resolveTaskCommentAuthorSide,
   taskCommentInboxAttention,
 } from "./task-comment-inbox-attention.js";
@@ -97,25 +96,10 @@ describe("resolveTaskCommentAuthorSide", () => {
 });
 
 describe("taskCommentInboxAttention", () => {
-  it("stamps inboxUpdatedAt and moves to triage for client comments", () => {
+  it("stamps inboxUpdatedAt without changing status for client comments", () => {
     assert.deepEqual(
       taskCommentInboxAttention({
         authorSide: "client",
-        currentStatus: "in_progress",
-      }),
-      {
-        stampInboxUpdated: true,
-        clearInboxUpdated: false,
-        status: CLIENT_COMMENT_INBOX_STATUS,
-      },
-    );
-  });
-
-  it("stamps without status change when already triage", () => {
-    assert.deepEqual(
-      taskCommentInboxAttention({
-        authorSide: "client",
-        currentStatus: "triage",
       }),
       {
         stampInboxUpdated: true,
@@ -128,7 +112,6 @@ describe("taskCommentInboxAttention", () => {
     assert.deepEqual(
       taskCommentInboxAttention({
         authorSide: "team",
-        currentStatus: "triage",
       }),
       {
         stampInboxUpdated: false,

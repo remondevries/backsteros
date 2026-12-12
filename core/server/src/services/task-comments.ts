@@ -19,10 +19,8 @@ import {
   resolveTaskCommentAuthorSide,
   taskCommentInboxAttention,
 } from "./task-comment-inbox-attention.js";
-import { updateTask } from "./tasks-projects.js";
 
 export {
-  CLIENT_COMMENT_INBOX_STATUS,
   resolveTaskCommentAuthorSide,
   taskCommentInboxAttention,
 } from "./task-comment-inbox-attention.js";
@@ -387,7 +385,7 @@ export async function createTaskComment(
   executor: DbExecutor = db,
 ) {
   const [task] = await executor
-    .select({ id: tasks.id, status: tasks.status })
+    .select({ id: tasks.id })
     .from(tasks)
     .where(
       and(
@@ -484,24 +482,9 @@ export async function createTaskComment(
     executor,
   );
 
-  const attention = taskCommentInboxAttention({
-    authorSide,
-    currentStatus: task.status,
-  });
+  const attention = taskCommentInboxAttention({ authorSide });
   if (attention.stampInboxUpdated) {
-    if (attention.status) {
-      await updateTask(
-        workspaceId,
-        taskId,
-        {
-          status: attention.status,
-          inboxUpdatedAt: now.toISOString(),
-        },
-        executor,
-      );
-    } else {
-      await markTaskInboxUpdated(workspaceId, taskId, executor);
-    }
+    await markTaskInboxUpdated(workspaceId, taskId, executor);
   } else if (attention.clearInboxUpdated) {
     await clearTaskInboxUpdated(workspaceId, taskId, executor);
   }
