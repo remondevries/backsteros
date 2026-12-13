@@ -290,6 +290,24 @@ export function useTaskLabels() {
                 label_ids: JSON.stringify(next),
               });
             }
+            const meetingRows = await powerSync.database.getAll<{
+              id: string;
+              label_ids: string | null;
+            }>(
+              `SELECT id, label_ids FROM meetings WHERE deleted_at IS NULL AND instr(label_ids, ?) > 0`,
+              [id],
+            );
+            for (const row of meetingRows) {
+              const next = parseStringIdArray(row.label_ids).filter(
+                (entry) => entry !== id,
+              );
+              if (next.length === parseStringIdArray(row.label_ids).length) {
+                continue;
+              }
+              await powerSync.patchMetadata("meetings", row.id, {
+                label_ids: JSON.stringify(next),
+              });
+            }
             await powerSync.patchMetadata("task_labels", id, {
               deleted_at: new Date().toISOString(),
             });

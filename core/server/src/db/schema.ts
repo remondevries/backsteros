@@ -517,7 +517,7 @@ export const crmGroups = pgTable(
   ],
 );
 
-/** Workspace-wide tags. Tasks and projects store ids in `label_ids`. */
+/** Workspace-wide tags. Tasks, projects, and meetings store ids in `label_ids`. */
 export const taskLabels = pgTable(
   "task_labels",
   {
@@ -1366,6 +1366,8 @@ export const meetings = pgTable(
     summary: text("summary"),
     notes: text("notes"),
     transcription: text("transcription"),
+    /** Linked recording (YouTube URL, etc.). */
+    recordingUrl: text("recording_url"),
     status: text("status").notNull().default("ready_to_start"),
     projectId: text("project_id").references(() => projects.id, {
       onDelete: "set null",
@@ -1380,6 +1382,11 @@ export const meetings = pgTable(
     attendeePortalEmails: jsonb("attendee_portal_emails")
       .notNull()
       .default(sql`'{}'::jsonb`),
+    /** Workspace task label ids (`task_labels.id`). */
+    labelIds: jsonb("label_ids")
+      .$type<string[]>()
+      .notNull()
+      .default(sql`'[]'::jsonb`),
     startAt: timestamp("start_at", { withTimezone: true }),
     endAt: timestamp("end_at", { withTimezone: true }),
     /** video_call | in_person | phone_call */

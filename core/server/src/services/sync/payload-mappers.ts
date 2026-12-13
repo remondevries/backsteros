@@ -374,6 +374,7 @@ export const meetingKeys = {
   summary: "summary",
   notes: "notes",
   transcription: "transcription",
+  recording_url: "recordingUrl",
   status: "status",
   format: "format",
   location: "location",
@@ -382,6 +383,7 @@ export const meetingKeys = {
   organization_id: "organizationId",
   attendee_contact_ids: "attendeeContactIds",
   attendee_portal_emails: "attendeePortalEmails",
+  label_ids: "labelIds",
   start_at: "startAt",
   end_at: "endAt",
   tracked_minutes: "trackedMinutes",
@@ -564,6 +566,23 @@ export function normalizeMeetingPayload(
       next.attendeeContactIds = [];
     } else {
       next.attendeeContactIds = raw.filter(
+        (id): id is string => typeof id === "string" && id.trim().length > 0,
+      );
+    }
+  }
+  if (next.labelIds !== undefined) {
+    let raw = next.labelIds;
+    if (typeof raw === "string") {
+      try {
+        raw = JSON.parse(raw);
+      } catch {
+        raw = [];
+      }
+    }
+    if (!Array.isArray(raw)) {
+      next.labelIds = [];
+    } else {
+      next.labelIds = raw.filter(
         (id): id is string => typeof id === "string" && id.trim().length > 0,
       );
     }

@@ -133,6 +133,7 @@ export function buildMeetingRestPayload(
 ): Record<string, unknown> {
   const payload = restFieldsToSyncPayload(meetingId, body, {
     skipKeys: ["activityActor", "agentInboxApproved", "attendeeContactIds"],
+    jsonStringify: ["label_ids"],
   });
   if (Object.prototype.hasOwnProperty.call(body, "attendeeContactIds")) {
     payload.attendee_contact_ids = JSON.stringify(body.attendeeContactIds ?? []);

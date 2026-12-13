@@ -49,6 +49,11 @@ import {
   GOOGLE_CALENDAR_PROVIDER,
   syncMeetingAttendeesToGoogleCalendar,
 } from "./google-calendar-settings.js";
+import {
+  assertTaskLabelIds,
+  normalizeTaskLabelIds,
+  touchTaskLabelsUsed,
+} from "./task-labels.js";
 
 function contactIdList(value: unknown): string[] {
   if (!Array.isArray(value)) return [];
@@ -211,6 +216,7 @@ export function toMeeting(row: DbMeeting): Meeting {
     summary: row.summary ?? null,
     notes: row.notes ?? null,
     transcription: row.transcription ?? null,
+    recordingUrl: row.recordingUrl ?? null,
     status: (row.status ?? "ready_to_start") as Meeting["status"],
     projectId: row.projectId ?? null,
     organizationId: row.organizationId ?? null,
@@ -218,6 +224,7 @@ export function toMeeting(row: DbMeeting): Meeting {
     attendeePortalEmails: normalizeMeetingAttendeePortalEmails(
       row.attendeePortalEmails,
     ),
+    labelIds: normalizeTaskLabelIds(row.labelIds),
     startAt: row.startAt ? row.startAt.toISOString() : null,
     endAt: row.endAt ? row.endAt.toISOString() : null,
     format: (row.format ?? "video_call") as Meeting["format"],
@@ -471,6 +478,9 @@ export async function createMeetingRow(
     throw new Error("INVALID_MEETING_DATES");
   }
 
+  const labelIds = normalizeTaskLabelIds(input.labelIds);
+  await assertTaskLabelIds(workspaceId, labelIds, executor);
+
   const assignedNumber = number ?? (await nextMeetingNumber(workspaceId, executor));
   const [row] = await executor
     .insert(meetings)
@@ -482,10 +492,12 @@ export async function createMeetingRow(
       summary: input.summary ?? null,
       notes: input.notes ?? null,
       transcription: input.transcription ?? null,
+      recordingUrl: input.recordingUrl ?? null,
       status: input.status ?? "ready_to_start",
       projectId: input.projectId ?? null,
       organizationId: input.organizationId ?? null,
       attendeeContactIds: input.attendeeContactIds ?? [],
+      labelIds,
       format: input.format ?? "video_call",
       location,
       locationOrganizationId: input.locationOrganizationId ?? null,
@@ -499,6 +511,9 @@ export async function createMeetingRow(
     })
     .returning();
   const created = row!;
+  if (labelIds.length > 0) {
+    await touchTaskLabelsUsed(workspaceId, labelIds, executor);
+  }
   await syncMeetingCrmActivities(
     workspaceId,
     {
@@ -766,6 +781,14 @@ export async function updateMeeting(
     }
   }
 
+  const nextLabelIds =
+    input.labelIds === undefined
+      ? undefined
+      : normalizeTaskLabelIds(input.labelIds);
+  if (nextLabelIds !== undefined) {
+    await assertTaskLabelIds(workspaceId, nextLabelIds, executor);
+  }
+
   const [updated] = await executor
     .update(meetings)
     .set({
@@ -775,6 +798,9 @@ export async function updateMeeting(
       ...(input.transcription !== undefined
         ? { transcription: input.transcription }
         : {}),
+      ...(input.recordingUrl !== undefined
+        ? { recordingUrl: input.recordingUrl }
+        : {}),
       ...(input.status !== undefined ? { status: input.status } : {}),
       ...(input.projectId !== undefined ? { projectId: input.projectId } : {}),
       ...(input.organizationId !== undefined
@@ -783,6 +809,7 @@ export async function updateMeeting(
       ...(input.attendeeContactIds !== undefined
         ? { attendeeContactIds: input.attendeeContactIds }
         : {}),
+      ...(nextLabelIds !== undefined ? { labelIds: nextLabelIds } : {}),
       ...(input.format !== undefined ? { format: input.format } : {}),
       location,
       ...(input.locationOrganizationId !== undefined
@@ -803,6 +830,13 @@ export async function updateMeeting(
     .returning();
   let row = updated;
   if (!row) return null;
+  if (nextLabelIds !== undefined) {
+    const previous = new Set(normalizeTaskLabelIds(existing.labelIds));
+    const added = nextLabelIds.filter((labelId) => !previous.has(labelId));
+    if (added.length > 0) {
+      await touchTaskLabelsUsed(workspaceId, added, executor);
+    }
+  }
   await syncMeetingCrmActivities(workspaceId, {
     meetingId: row.id,
     startAt: row.startAt,
@@ -882,10 +916,12 @@ export async function ensureMeetingForExternalCalendarEvent(
     input.summary !== undefined ||
     input.notes !== undefined ||
     input.transcription !== undefined ||
+    input.recordingUrl !== undefined ||
     input.status !== undefined ||
     input.projectId !== undefined ||
     input.organizationId !== undefined ||
     input.attendeeContactIds !== undefined ||
+    input.labelIds !== undefined ||
     input.format !== undefined ||
     input.locationOrganizationId !== undefined ||
     input.trackedMinutes !== undefined ||
@@ -903,10 +939,12 @@ export async function ensureMeetingForExternalCalendarEvent(
         summary: input.summary,
         notes: input.notes,
         transcription: input.transcription,
+        recordingUrl: input.recordingUrl,
         status: input.status,
         projectId: input.projectId,
         organizationId: input.organizationId,
         attendeeContactIds: input.attendeeContactIds,
+        labelIds: input.labelIds,
         format: input.format,
         locationOrganizationId: input.locationOrganizationId,
         trackedMinutes: input.trackedMinutes,
@@ -938,10 +976,12 @@ export async function ensureMeetingForExternalCalendarEvent(
       summary: input.summary,
       notes: input.notes,
       transcription: input.transcription,
+      recordingUrl: input.recordingUrl,
       status: input.status,
       projectId: input.projectId,
       organizationId: input.organizationId,
       attendeeContactIds: input.attendeeContactIds,
+      labelIds: input.labelIds,
       format: input.format,
       locationOrganizationId: input.locationOrganizationId,
       trackedMinutes: input.trackedMinutes,

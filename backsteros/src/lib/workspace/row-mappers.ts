@@ -594,6 +594,9 @@ export function mapMeeting(
     meeting.attendeePortalEmails !== undefined
       ? normalizeMeetingAttendeePortalEmails(meeting.attendeePortalEmails)
       : parseMeetingAttendeePortalEmailsFromRow(meetingRow);
+  const labelIds = Array.isArray(meeting.labelIds)
+    ? meeting.labelIds
+    : parseStringIdArray(meetingRow.label_ids ?? meetingRow.labelIds);
   const project = meeting.projectId
     ? projectsById.get(meeting.projectId) ?? null
     : null;
@@ -604,6 +607,12 @@ export function mapMeeting(
     summary: meeting.summary ?? null,
     notes: meeting.notes ?? null,
     transcription: meeting.transcription ?? null,
+    recordingUrl:
+      typeof meeting.recordingUrl === "string"
+        ? meeting.recordingUrl
+        : typeof meetingRow.recording_url === "string"
+          ? meetingRow.recording_url
+          : null,
     status: meeting.status,
     format: meeting.format ?? "video_call",
     location: meeting.location ?? null,
@@ -613,6 +622,7 @@ export function mapMeeting(
     organizationId: meeting.organizationId ?? null,
     attendeeContactIds,
     attendeePortalEmails,
+    labelIds,
     startAt: meeting.startAt,
     endAt: meeting.endAt,
     trackedMinutes: meeting.trackedMinutes ?? null,

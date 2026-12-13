@@ -524,6 +524,7 @@ export function meetingSnapshot(row: typeof meetings.$inferSelect) {
     summary: row.summary,
     notes: row.notes,
     transcription: row.transcription,
+    recording_url: row.recordingUrl ?? null,
     status: row.status,
     format: row.format ?? "video_call",
     location: row.location ?? null,
@@ -533,6 +534,13 @@ export function meetingSnapshot(row: typeof meetings.$inferSelect) {
     attendee_contact_ids: JSON.stringify(attendeeIds),
     attendee_portal_emails: JSON.stringify(
       normalizeMeetingAttendeePortalEmails(row.attendeePortalEmails),
+    ),
+    label_ids: JSON.stringify(
+      Array.isArray(row.labelIds)
+        ? row.labelIds.filter(
+            (id): id is string => typeof id === "string" && id.trim().length > 0,
+          )
+        : [],
     ),
     start_at: row.startAt?.toISOString() ?? null,
     end_at: row.endAt?.toISOString() ?? null,

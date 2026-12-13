@@ -1,7 +1,7 @@
 import { and, asc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 
 import { db } from "../db/index.js";
-import { projects, taskLabels, tasks } from "../db/schema.js";
+import { meetings, projects, taskLabels, tasks } from "../db/schema.js";
 import { newId } from "../lib/crypto.js";
 import { wouldTaskLabelParentCycle } from "./task-label-nesting.js";
 
@@ -414,6 +414,30 @@ async function stripLabelFromProjects(
   }
 }
 
+async function stripLabelFromMeetings(
+  workspaceId: string,
+  labelId: string,
+  executor: DbExecutor,
+) {
+  const rows = await executor
+    .select({ id: meetings.id, labelIds: meetings.labelIds })
+    .from(meetings)
+    .where(
+      and(
+        eq(meetings.workspaceId, workspaceId),
+        sql`jsonb_exists(${meetings.labelIds}, ${labelId})`,
+      ),
+    );
+  const now = new Date();
+  for (const row of rows) {
+    const next = normalizeTaskLabelIds(row.labelIds).filter((id) => id !== labelId);
+    await executor
+      .update(meetings)
+      .set({ labelIds: next, updatedAt: now })
+      .where(eq(meetings.id, row.id));
+  }
+}
+
 export async function deleteTaskLabel(
   workspaceId: string,
   id: string,
@@ -435,6 +459,7 @@ export async function deleteTaskLabel(
     );
   await stripLabelFromTasks(workspaceId, id, executor);
   await stripLabelFromProjects(workspaceId, id, executor);
+  await stripLabelFromMeetings(workspaceId, id, executor);
   const [row] = await executor
     .update(taskLabels)
     .set({ deletedAt: now, updatedAt: now })

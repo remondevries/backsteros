@@ -1562,6 +1562,20 @@
       "when": 1796570000000,
       "tag": "0221_project_label_ids",
       "breakpoints": true
+    },
+    {
+      "idx": 223,
+      "version": "7",
+      "when": 1796580000000,
+      "tag": "0222_meeting_label_ids",
+      "breakpoints": true
+    },
+    {
+      "idx": 224,
+      "version": "7",
+      "when": 1796590000000,
+      "tag": "0223_meeting_recording_url",
+      "breakpoints": true
     }
   ]
 }

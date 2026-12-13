@@ -162,7 +162,7 @@ Labels (shared task/project taxonomy):
   backsteros label create --name "…" [--color #RRGGBB] [--parent id|name] [--description …]
   backsteros label update <id|name> [--name …] [--color …] [--parent id|name|null] [--sort-order N] [--body '{…}']
   backsteros label delete <id|name>
-  Assign on entities: task/project update --body '{"labelIds":["…"]}'
+  Assign on entities: task/project/meeting update --body '{"labelIds":["…"]}'
 
 Comments:
   backsteros comment list <task id|KEY-number>

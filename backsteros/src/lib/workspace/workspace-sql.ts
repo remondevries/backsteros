@@ -271,6 +271,7 @@ export const MEETING_LIST_COLUMNS = [
   "title",
   "summary",
   // notes / transcription: detail-only via useDesktopMeetingNotes
+  "recording_url",
   "status",
   "format",
   "location",
@@ -279,6 +280,7 @@ export const MEETING_LIST_COLUMNS = [
   "organization_id",
   "attendee_contact_ids",
   "attendee_portal_emails",
+  "label_ids",
   "start_at",
   "end_at",
   "tracked_minutes",

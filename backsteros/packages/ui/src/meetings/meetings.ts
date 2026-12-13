@@ -134,6 +134,7 @@ export type MeetingListItem = {
   summary?: string | null;
   notes?: string | null;
   transcription?: string | null;
+  recordingUrl?: string | null;
   status?: string;
   /** video_call | in_person | phone_call */
   format?: string;
@@ -154,6 +155,7 @@ export type MeetingListItem = {
     string,
     { inviteSentAt?: string; reminderSentAt?: string }
   >;
+  labelIds?: string[];
   startAt: number | Date | string | null;
   endAt: number | Date | string | null;
   trackedMinutes?: number | null;
