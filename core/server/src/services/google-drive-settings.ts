@@ -461,20 +461,41 @@ export async function testGoogleDriveConnection(
   }
 }
 
+const LIST_CACHE_TTL_MS = 45_000;
+const listCache = new Map<
+  string,
+  { expiresAt: number; value: GoogleDriveFilesResponse }
+>();
+
+function listCacheKey(
+  workspaceId: string,
+  input?: { q?: string; pageToken?: string },
+): string {
+  return `${workspaceId}\0${input?.q?.trim() ?? ""}\0${input?.pageToken?.trim() ?? ""}`;
+}
+
 export async function listGoogleDriveFiles(
   workspaceId: string,
   input?: { q?: string; pageToken?: string },
 ): Promise<GoogleDriveFilesResponse> {
+  const key = listCacheKey(workspaceId, input);
+  const cached = listCache.get(key);
+  if (cached && cached.expiresAt > Date.now()) {
+    return cached.value;
+  }
+
   const accessToken = await getGoogleDriveAccessToken(workspaceId);
   const client = new GoogleDriveClient(accessToken);
   const listed = await client.listFiles({
     q: input?.q,
     pageToken: input?.pageToken,
   });
-  return {
+  const value: GoogleDriveFilesResponse = {
     files: listed.files.map(toFileSummary),
     nextPageToken: listed.nextPageToken,
   };
+  listCache.set(key, { expiresAt: Date.now() + LIST_CACHE_TTL_MS, value });
+  return value;
 }
 
 export async function getGoogleDriveFile(

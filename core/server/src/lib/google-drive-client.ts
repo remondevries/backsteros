@@ -26,6 +26,27 @@ export const GOOGLE_DRIVE_OAUTH_SCOPES = GOOGLE_DRIVE_READONLY_SCOPE;
 
 export const GOOGLE_DRIVE_API_BASE = "https://www.googleapis.com/drive/v3";
 
+/** Exact mime types so Drive can use an index. `mimeType contains 'video/'` scans the whole Drive and takes many seconds. */
+export const GOOGLE_DRIVE_VIDEO_MIME_TYPES = [
+  "video/mp4",
+  "video/quicktime",
+  "video/webm",
+  "video/x-matroska",
+  "video/x-msvideo",
+  "video/mpeg",
+  "application/vnd.google-apps.video",
+] as const;
+
+export function googleDriveVideoListQuery(nameQuery?: string): string {
+  const videoFilter = `(${GOOGLE_DRIVE_VIDEO_MIME_TYPES.map(
+    (type) => `mimeType = '${type}'`,
+  ).join(" or ")})`;
+  const userQuery = nameQuery?.trim() ?? "";
+  if (!userQuery) return `${videoFilter} and trashed = false`;
+  const escaped = userQuery.replace(/'/g, "\\'");
+  return `${videoFilter} and trashed = false and (name contains '${escaped}')`;
+}
+
 export type GoogleDriveFile = {
   id: string;
   name: string;
@@ -127,21 +148,14 @@ export class GoogleDriveClient {
     pageToken?: string;
     pageSize?: number;
   }): Promise<{ files: GoogleDriveFile[]; nextPageToken: string | null }> {
-    const userQuery = input?.q?.trim() || "";
-    const videoFilter =
-      "(mimeType contains 'video/' or mimeType = 'application/vnd.google-apps.video')";
-    const q = userQuery
-      ? `${videoFilter} and trashed = false and (name contains '${userQuery.replace(/'/g, "\\'")}')`
-      : `${videoFilter} and trashed = false`;
-
     const page = await this.requestJson<{
       files?: GoogleDriveFile[];
       nextPageToken?: string;
     }>("/files", {
-      q,
-      pageSize: String(Math.min(Math.max(input?.pageSize ?? 40, 1), 100)),
+      q: googleDriveVideoListQuery(input?.q),
+      pageSize: String(Math.min(Math.max(input?.pageSize ?? 20, 1), 100)),
       pageToken: input?.pageToken,
-      spaces: "drive",
+      corpora: "user",
       orderBy: "modifiedTime desc",
       fields:
         "nextPageToken,files(id,name,mimeType,modifiedTime,size,webViewLink,iconLink,thumbnailLink)",
