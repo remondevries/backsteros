@@ -37,6 +37,13 @@ import {
   mintMeetingLiveKitToken,
   resolveMeetingRoomParticipantKey,
 } from "../../services/livekit-room-token.js";
+import {
+  MeetingTranscriptionError,
+  assertMeetingExists,
+  deleteMeetingTranscriptionObject,
+  loadMeetingTranscriptionJson,
+  storeMeetingTranscriptionJson,
+} from "../../services/meeting-transcription.js";
 
 /** Meetings and meeting scheduling settings. */
 export function registerMeetingsRoutes(app: Hono) {
@@ -283,6 +290,152 @@ export function registerMeetingsRoutes(app: Hono) {
       }
     },
   );
+
+  app.get("/api/v1/meetings/:id/transcription", async (c) => {
+    const auth = getAuth(c);
+    if (!can(auth, "tasks:read")) return c.json(forbidden(), 403);
+    const meetingId = c.req.param("id");
+    const meeting = await assertMeetingExists(auth.workspaceId, meetingId);
+    if (!meeting) return c.json(notFound("Meeting"), 404);
+    try {
+      const loaded = await loadMeetingTranscriptionJson(
+        auth.workspaceId,
+        meeting.transcription,
+      );
+      return c.json({
+        meeting,
+        transcript: loaded?.transcript ?? null,
+        storageKey: loaded?.storageKey ?? null,
+      });
+    } catch (error) {
+      if (error instanceof MeetingTranscriptionError) {
+        return c.json(
+          { error: { code: error.code, message: error.message } },
+          400,
+        );
+      }
+      throw error;
+    }
+  });
+
+  app.put("/api/v1/meetings/:id/transcription", async (c) => {
+    const auth = getAuth(c);
+    if (!can(auth, "tasks:write")) return c.json(forbidden(), 403);
+    const meetingId = c.req.param("id");
+    const existing = await meetingService.getMeetingRow(
+      auth.workspaceId,
+      meetingId,
+    );
+    if (!existing) return c.json(notFound("Meeting"), 404);
+    const raw = await c.req.text();
+    try {
+      const stored = await storeMeetingTranscriptionJson(
+        auth.workspaceId,
+        meetingId,
+        raw,
+      );
+      let meeting;
+      if (isRestLeaderFirstWrite()) {
+        await commitRestEntityWrite({
+          workspaceId: auth.workspaceId,
+          entity: "meeting",
+          entityId: meetingId,
+          operation: "upsert",
+          payload: buildMeetingRestPayload(meetingId, {
+            transcription: stored.storageKey,
+          }),
+        });
+        meeting = await meetingService.getMeetingById(
+          auth.workspaceId,
+          meetingId,
+        );
+      } else {
+        meeting = await meetingService.updateMeeting(
+          auth.workspaceId,
+          meetingId,
+          { transcription: stored.storageKey },
+        );
+        const dbRow = meeting
+          ? await meetingService.getMeetingRow(auth.workspaceId, meeting.id)
+          : null;
+        if (dbRow) {
+          await recordMeetingRestSyncEvent(auth.workspaceId, dbRow, "upsert");
+          await recordMeetingDerivedCrmActivityRestSyncEvents(
+            auth.workspaceId,
+            dbRow.id,
+          );
+        }
+      }
+      if (!meeting) return c.json(notFound("Meeting"), 404);
+      publishMeetingLive(auth, meeting.id, {
+        projectId: meeting.projectId ?? null,
+        operation: "upsert",
+      });
+      return c.json({
+        meeting,
+        transcript: stored.transcript,
+        storageKey: stored.storageKey,
+      });
+    } catch (error) {
+      if (error instanceof MeetingTranscriptionError) {
+        const status = error.code === "TRANSCRIPT_TOO_LARGE" ? 413 : 400;
+        return c.json(
+          { error: { code: error.code, message: error.message } },
+          status,
+        );
+      }
+      throw error;
+    }
+  });
+
+  app.delete("/api/v1/meetings/:id/transcription", async (c) => {
+    const auth = getAuth(c);
+    if (!can(auth, "tasks:write")) return c.json(forbidden(), 403);
+    const meetingId = c.req.param("id");
+    const existing = await meetingService.getMeetingRow(
+      auth.workspaceId,
+      meetingId,
+    );
+    if (!existing) return c.json(notFound("Meeting"), 404);
+    await deleteMeetingTranscriptionObject(
+      auth.workspaceId,
+      existing.transcription,
+    );
+    let meeting;
+    if (isRestLeaderFirstWrite()) {
+      await commitRestEntityWrite({
+        workspaceId: auth.workspaceId,
+        entity: "meeting",
+        entityId: meetingId,
+        operation: "upsert",
+        payload: buildMeetingRestPayload(meetingId, { transcription: null }),
+      });
+      meeting = await meetingService.getMeetingById(
+        auth.workspaceId,
+        meetingId,
+      );
+    } else {
+      meeting = await meetingService.updateMeeting(auth.workspaceId, meetingId, {
+        transcription: null,
+      });
+      const dbRow = meeting
+        ? await meetingService.getMeetingRow(auth.workspaceId, meeting.id)
+        : null;
+      if (dbRow) {
+        await recordMeetingRestSyncEvent(auth.workspaceId, dbRow, "upsert");
+        await recordMeetingDerivedCrmActivityRestSyncEvents(
+          auth.workspaceId,
+          dbRow.id,
+        );
+      }
+    }
+    if (!meeting) return c.json(notFound("Meeting"), 404);
+    publishMeetingLive(auth, meeting.id, {
+      projectId: meeting.projectId ?? null,
+      operation: "upsert",
+    });
+    return c.json({ meeting, transcript: null, storageKey: null });
+  });
 
   app.post("/api/v1/meetings/:id/sync-google-calendar", async (c) => {
     const auth = getAuth(c);

@@ -2,6 +2,7 @@ import type {
   GoogleDriveFileSummary,
   GoogleDriveFilesResponse,
   GoogleDriveOAuthStartResult,
+  GoogleDrivePickerSession,
   GoogleDriveSettings,
   GoogleDriveTestConnectionResult,
   UpdateGoogleDriveSettingsInput,
@@ -394,6 +395,34 @@ export async function getGoogleDriveAccessToken(
   return tokens.access_token;
 }
 
+export function googleCloudAppIdFromClientId(
+  clientId: string,
+): string | null {
+  const prefix = clientId.split("-")[0]?.trim() ?? "";
+  return /^\d+$/.test(prefix) ? prefix : null;
+}
+
+export async function getGoogleDrivePickerSession(
+  workspaceId: string,
+): Promise<GoogleDrivePickerSession> {
+  const row = await getSecretRow(workspaceId);
+  const clientId = resolveClientId(row);
+  if (!clientId) {
+    throw new Error("Google Drive is not connected.");
+  }
+  const appId = googleCloudAppIdFromClientId(clientId);
+  if (!appId) {
+    throw new Error("Google Drive client id is missing a Cloud project number.");
+  }
+  const accessToken = await getGoogleDriveAccessToken(workspaceId);
+  return {
+    clientId,
+    appId,
+    accessToken,
+    accountEmail: row?.googleDriveAccountEmail?.trim() || null,
+  };
+}
+
 export async function testGoogleDriveConnection(
   workspaceId: string,
 ): Promise<GoogleDriveTestConnectionResult> {
@@ -465,6 +494,38 @@ export async function streamGoogleDriveFileContent(
   const accessToken = await getGoogleDriveAccessToken(workspaceId);
   const client = new GoogleDriveClient(accessToken);
   return client.getFileContent(fileId, { range: input?.range });
+}
+
+/** Fetch Drive's generated thumbnail via the signed thumbnailLink. */
+export async function streamGoogleDriveThumbnail(
+  workspaceId: string,
+  fileId: string,
+): Promise<Response> {
+  const accessToken = await getGoogleDriveAccessToken(workspaceId);
+  const client = new GoogleDriveClient(accessToken);
+  const file = await client.getFile(fileId);
+  const raw = file.thumbnailLink?.trim();
+  if (!raw) {
+    throw new GoogleDriveApiError("No thumbnail for this Drive file", 404, "");
+  }
+  // Prefer a larger still when Drive hands back a tiny preview size.
+  const thumbnailUrl = raw.replace(/=s\d+([^\d]|$)/, "=s1280$1");
+  const response = await fetch(thumbnailUrl, {
+    headers: { authorization: `Bearer ${accessToken}` },
+  });
+  if (!response.ok) {
+    // Signed googleusercontent URLs often work without the Bearer header.
+    const retry = await fetch(thumbnailUrl);
+    if (!retry.ok) {
+      throw new GoogleDriveApiError(
+        `Could not load Drive thumbnail (${retry.status})`,
+        retry.status,
+        "",
+      );
+    }
+    return retry;
+  }
+  return response;
 }
 
 export { GoogleDriveApiError };

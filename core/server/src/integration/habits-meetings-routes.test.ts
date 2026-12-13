@@ -69,6 +69,68 @@ test("habits and meetings routes: create, read, update, delete", async (context)
   assert.equal(patchedMeeting.status, 200, JSON.stringify(patchedMeeting.body));
   assert.equal(patchedMeeting.body?.title, "Kickoff call");
 
+  const transcriptBody = {
+    version: "1.0",
+    speakers: [
+      {
+        speakerId: "SPEAKER_00",
+        displayName: "SPEAKER_00",
+        suggestedName: "Coby",
+      },
+    ],
+    segments: [
+      {
+        id: "seg_0001",
+        start: 0,
+        end: 1.2,
+        speakerId: "SPEAKER_00",
+        text: "Hallo",
+      },
+    ],
+  };
+  const putTranscript = await ws.call(
+    "PUT",
+    `/api/v1/meetings/${meetingId}/transcription`,
+    transcriptBody,
+  );
+  assert.equal(putTranscript.status, 200, JSON.stringify(putTranscript.body));
+  assert.equal(
+    typeof putTranscript.body?.storageKey,
+    "string",
+  );
+  assert.match(
+    String(putTranscript.body?.storageKey),
+    /^\.backsteros\/meeting-transcripts\//,
+  );
+  const meetingAfterPut = await ws.call("GET", `/api/v1/meetings/${meetingId}`);
+  assert.equal(meetingAfterPut.status, 200);
+  assert.equal(
+    meetingAfterPut.body?.transcription,
+    putTranscript.body?.storageKey,
+  );
+  const gotTranscript = await ws.call(
+    "GET",
+    `/api/v1/meetings/${meetingId}/transcription`,
+  );
+  assert.equal(gotTranscript.status, 200, JSON.stringify(gotTranscript.body));
+  const loaded = gotTranscript.body?.transcript as {
+    version?: string;
+    segments?: Array<{ text?: string }>;
+  } | null;
+  assert.equal(loaded?.version, "1.0");
+  assert.equal(loaded?.segments?.[0]?.text, "Hallo");
+  const deletedTranscript = await ws.call(
+    "DELETE",
+    `/api/v1/meetings/${meetingId}/transcription`,
+  );
+  assert.equal(deletedTranscript.status, 200);
+  assert.equal(deletedTranscript.body?.transcript, null);
+  const meetingAfterDelete = await ws.call(
+    "GET",
+    `/api/v1/meetings/${meetingId}`,
+  );
+  assert.equal(meetingAfterDelete.body?.transcription, null);
+
   const meetingList = await ws.call(
     "GET",
     `/api/v1/meetings?projectId=${projectId}`,

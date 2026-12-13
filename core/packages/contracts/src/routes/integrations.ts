@@ -584,6 +584,18 @@ export const integrationsRoutes: AppRouter = c.router({
     },
     summary: "Start Google Drive OAuth (returns authorize URL)",
   },
+  getGoogleDrivePickerSession: {
+    method: "GET",
+    path: "/api/v1/settings/google-drive/picker",
+    responses: {
+      200: s.googleDrivePickerSessionSchema,
+      400: badRequestSchema,
+      401: errorSchema,
+      403: errorSchema,
+    },
+    summary:
+      "Short-lived Drive access token for the official Google Picker UI",
+  },
   listGoogleDriveFiles: {
     method: "GET",
     path: "/api/v1/settings/google-drive/files",

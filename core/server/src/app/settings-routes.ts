@@ -784,6 +784,23 @@ export function registerSettingsRoutes(app: Hono) {
       result.ok ? 200 : 400,
     );
   });
+  app.get("/api/v1/settings/google-drive/picker", async (c) => {
+    const auth = getAuth(c);
+    if (!can(auth, "settings:read")) return c.json(forbidden(), 403);
+    try {
+      return c.json(
+        await googleDriveSettingsService.getGoogleDrivePickerSession(
+          auth.workspaceId,
+        ),
+      );
+    } catch (error) {
+      const message =
+        error instanceof Error
+          ? error.message
+          : "Could not start Google Drive picker";
+      return c.json({ error: message, code: "bad_request" }, 400);
+    }
+  });
   app.get("/api/v1/settings/google-drive/files", async (c) => {
     const auth = getAuth(c);
     if (!can(auth, "settings:read")) return c.json(forbidden(), 403);
@@ -862,6 +879,40 @@ export function registerSettingsRoutes(app: Hono) {
         error instanceof GoogleDriveApiError || error instanceof Error
           ? error.message
           : "Could not stream Google Drive file";
+      const status =
+        error instanceof GoogleDriveApiError && error.status === 404
+          ? 404
+          : 400;
+      return c.json(
+        { error: message, code: status === 404 ? "not_found" : "bad_request" },
+        status,
+      );
+    }
+  });
+  app.get("/api/v1/settings/google-drive/files/:id/thumbnail", async (c) => {
+    const auth = getAuth(c);
+    if (!can(auth, "settings:read")) return c.json(forbidden(), 403);
+    try {
+      const upstream =
+        await googleDriveSettingsService.streamGoogleDriveThumbnail(
+          auth.workspaceId,
+          c.req.param("id"),
+        );
+      const headers = new Headers();
+      const contentType = upstream.headers.get("content-type");
+      if (contentType) headers.set("content-type", contentType);
+      const contentLength = upstream.headers.get("content-length");
+      if (contentLength) headers.set("content-length", contentLength);
+      headers.set("cache-control", "private, max-age=300");
+      return new Response(upstream.body, {
+        status: upstream.status,
+        headers,
+      });
+    } catch (error) {
+      const message =
+        error instanceof GoogleDriveApiError || error instanceof Error
+          ? error.message
+          : "Could not load Drive thumbnail";
       const status =
         error instanceof GoogleDriveApiError && error.status === 404
           ? 404

@@ -350,6 +350,23 @@ export function buildTaskImageStorageKey(
   );
 }
 
+/** Meeting transcript JSON under `.backsteros/meeting-transcripts/{meetingId}/…`. */
+export function buildMeetingTranscriptStorageKey(meetingId: string): string {
+  return path.posix.join(
+    ".backsteros",
+    "meeting-transcripts",
+    safeSegment(meetingId),
+    "transcript.json",
+  );
+}
+
+export function isMeetingTranscriptStorageKey(value: string): boolean {
+  const normalized = value.replace(/\\/g, "/");
+  return /^\.backsteros\/meeting-transcripts\/[^/]+\/transcript\.json$/.test(
+    normalized,
+  );
+}
+
 /** Planned social media under `.backsteros/attachments/social-{postId}/…`. */
 export function buildSocialPostMediaStorageKey(
   postId: string,

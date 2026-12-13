@@ -8,9 +8,11 @@ import { PROJECT_VAULT_WORKFLOW_SKILL_ID } from "./project-vault-skill.js";
 import {
   assertPrivateStorageKey,
   buildLetterPdfStorageKey,
+  buildMeetingTranscriptStorageKey,
   buildPrivateStorageKey,
   buildProjectVaultAbsolutePath,
   buildSpaceCoverStorageKey,
+  isMeetingTranscriptStorageKey,
   buildStorageKey,
   buildTaskImageStorageKey,
   buildTaskAttachmentStorageKey,
@@ -384,6 +386,20 @@ test("storage keys follow Obsidian vault layout", () => {
   assert.equal(
     buildTaskImageStorageKey("task_1", "img_abc", "png"),
     ".backsteros/attachments/tasks/task_1/img_abc.png",
+  );
+  assert.equal(
+    buildMeetingTranscriptStorageKey("meet_1"),
+    ".backsteros/meeting-transcripts/meet_1/transcript.json",
+  );
+  assert.equal(
+    isMeetingTranscriptStorageKey(
+      ".backsteros/meeting-transcripts/meet_1/transcript.json",
+    ),
+    true,
+  );
+  assert.equal(
+    isMeetingTranscriptStorageKey("{ \"version\": \"1.0\" }"),
+    false,
   );
   assert.equal(
     buildTaskAttachmentStorageKey("task_1", "att_abcdefgh", "brief.pdf"),

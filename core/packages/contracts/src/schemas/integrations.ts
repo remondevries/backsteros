@@ -842,6 +842,14 @@ export const googleDriveFilesResponseSchema = z.object({
   nextPageToken: z.string().nullable(),
 });
 
+/** Short-lived Drive access for the official Google Picker UI. */
+export const googleDrivePickerSessionSchema = z.object({
+  clientId: z.string(),
+  appId: z.string(),
+  accessToken: z.string(),
+  accountEmail: z.string().nullable(),
+});
+
 export const externalCalendarEventSchema = z.object({
   id: z.string(),
   provider: z.string(),
@@ -1574,6 +1582,10 @@ export type GoogleDriveFileSummary = z.infer<
 
 export type GoogleDriveFilesResponse = z.infer<
   typeof googleDriveFilesResponseSchema
+>;
+
+export type GoogleDrivePickerSession = z.infer<
+  typeof googleDrivePickerSessionSchema
 >;
 
 export type ExternalCalendarEvent = z.infer<typeof externalCalendarEventSchema>;
