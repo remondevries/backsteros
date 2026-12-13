@@ -2,6 +2,7 @@ import { createCliClient, formatCliError, loadConfig } from "./config.js";
 import { runCloudflareCommand } from "./commands/cloudflare.js";
 import { runCommentCommand } from "./commands/comment.js";
 import { runDynamicIslandCommand } from "./commands/dynamic-island.js";
+import { runLabelCommand } from "./commands/label.js";
 import { runProjectCommand } from "./commands/project.js";
 import { runSpacesCommand } from "./commands/spaces.js";
 import { runTaskCommand } from "./commands/task.js";
@@ -58,6 +59,16 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       );
       return 0;
     }
+    if (parsed.resource === "label") {
+      await runLabelCommand(
+        client,
+        config,
+        parsed.action,
+        parsed.positionals,
+        parsed.values,
+      );
+      return 0;
+    }
     if (parsed.resource === "spaces") {
       await runSpacesCommand(
         client,
@@ -92,7 +103,7 @@ export async function main(argv = process.argv.slice(2)): Promise<number> {
       return 0;
     }
     printErr(
-      `Unknown resource "${parsed.resource}". Use project|task|comment|spaces|transip|cloudflare|dynamic-island.`,
+      `Unknown resource "${parsed.resource}". Use project|task|comment|label|spaces|transip|cloudflare|dynamic-island.`,
     );
     printLine(usageText());
     return 1;

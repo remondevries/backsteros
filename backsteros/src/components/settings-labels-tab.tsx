@@ -213,7 +213,7 @@ export function SettingsLabelsTab() {
     useTaskLabels();
   const usage = usePowerSyncQuery<{ label_ids: string | null }>(TASK_LABEL_IDS_SQL);
   const [query, setQuery] = useState("");
-  const [composer, setComposer] = useState<null | "label" | "group">(null);
+  const [composer, setComposer] = useState(false);
   const [draftName, setDraftName] = useState("");
   const [draftDescription, setDraftDescription] = useState("");
   const [draftColor, setDraftColor] = useState(() => nextCrmGroupPresetColor(0));
@@ -257,84 +257,117 @@ export function SettingsLabelsTab() {
     };
   }, [open]);
 
-  const groups = useMemo(
-    () => labels.filter((label) => label.isGroup).sort(byName),
-    [labels],
-  );
+  const labelPathById = useMemo(() => {
+    const byId = new Map(labels.map((label) => [label.id, label]));
+    const paths = new Map<string, string>();
+    for (const label of labels) {
+      const parts: string[] = [];
+      let cursor: TaskLabel | undefined = label;
+      const seen = new Set<string>();
+      while (cursor) {
+        if (seen.has(cursor.id)) break;
+        seen.add(cursor.id);
+        parts.unshift(cursor.name);
+        cursor = cursor.parentId ? byId.get(cursor.parentId) : undefined;
+      }
+      paths.set(label.id, parts.join(" / "));
+    }
+    return paths;
+  }, [labels]);
+
+  const childrenOf = useMemo(() => {
+    const map = new Map<string, TaskLabel[]>();
+    for (const label of labels) {
+      if (!label.parentId) continue;
+      const list = map.get(label.parentId) ?? [];
+      list.push(label);
+      map.set(label.parentId, list);
+    }
+    for (const list of map.values()) list.sort(byName);
+    return map;
+  }, [labels]);
+
+  const descendantIds = useMemo(() => {
+    const cache = new Map<string, Set<string>>();
+    function descendants(id: string): Set<string> {
+      const hit = cache.get(id);
+      if (hit) return hit;
+      const next = new Set<string>();
+      for (const child of childrenOf.get(id) ?? []) {
+        next.add(child.id);
+        for (const nested of descendants(child.id)) next.add(nested);
+      }
+      cache.set(id, next);
+      return next;
+    }
+    for (const label of labels) descendants(label.id);
+    return cache;
+  }, [childrenOf, labels]);
 
   const rows = useMemo(() => {
     const needle = query.trim().toLowerCase();
-    const childrenOf = new Map<string, TaskLabel[]>();
-    const top: TaskLabel[] = [];
-    const groupIds = new Set(labels.filter((label) => label.isGroup).map((label) => label.id));
-    for (const label of labels) {
-      if (label.parentId && groupIds.has(label.parentId) && !label.isGroup) {
-        const list = childrenOf.get(label.parentId) ?? [];
-        list.push(label);
-        childrenOf.set(label.parentId, list);
-      } else if (!label.parentId || label.isGroup || !groupIds.has(label.parentId)) {
-        top.push(label);
+    const byId = new Map(labels.map((label) => [label.id, label]));
+    const top = labels
+      .filter((label) => !label.parentId || !byId.has(label.parentId))
+      .sort(byName);
+
+    const subtreeTaskCount = (label: TaskLabel): number => {
+      let total = counts.get(label.id) ?? 0;
+      for (const child of childrenOf.get(label.id) ?? []) {
+        total += subtreeTaskCount(child);
       }
-    }
-    top.sort(byName);
-    for (const list of childrenOf.values()) list.sort(byName);
+      return total;
+    };
+
+    const subtreeLastUsed = (label: TaskLabel): string | null => {
+      return latestIso([
+        label.lastUsedAt,
+        ...(childrenOf.get(label.id) ?? []).map((child) =>
+          subtreeLastUsed(child),
+        ),
+      ]);
+    };
 
     const visible: Array<{
       label: TaskLabel;
-      depth: 0 | 1;
+      depth: number;
       taskCount: number;
       lastUsedAt: string | null;
+      hasChildren: boolean;
     }> = [];
 
-    for (const label of top) {
-      if (!label.isGroup) {
-        if (!matchesQuery(label, needle)) continue;
-        visible.push({
-          label,
-          depth: 0,
-          taskCount: counts.get(label.id) ?? 0,
-          lastUsedAt: label.lastUsedAt,
-        });
-        continue;
-      }
-      const children = childrenOf.get(label.id) ?? [];
-      const groupMatches = matchesQuery(label, needle);
-      const matchingChildren = children.filter((child) => matchesQuery(child, needle));
-      if (needle && !groupMatches && matchingChildren.length === 0) continue;
-      const taskCount =
-        (counts.get(label.id) ?? 0) +
-        children.reduce((sum, child) => sum + (counts.get(child.id) ?? 0), 0);
+    function subtreeMatches(label: TaskLabel): boolean {
+      if (matchesQuery(label, needle)) return true;
+      return (childrenOf.get(label.id) ?? []).some((child) =>
+        subtreeMatches(child),
+      );
+    }
+
+    function walk(label: TaskLabel, depth: number) {
+      const selfMatches = matchesQuery(label, needle);
+      if (needle && !selfMatches && !subtreeMatches(label)) return;
+      const kids = childrenOf.get(label.id) ?? [];
       visible.push({
         label,
-        depth: 0,
-        taskCount,
-        lastUsedAt: latestIso([
-          label.lastUsedAt,
-          ...children.map((child) => child.lastUsedAt),
-        ]),
+        depth,
+        taskCount: subtreeTaskCount(label),
+        lastUsedAt: subtreeLastUsed(label),
+        hasChildren: kids.length > 0,
       });
-      if (collapsed.has(label.id) && !needle) continue;
-      const shown = needle && !groupMatches ? matchingChildren : children;
-      for (const child of shown) {
-        visible.push({
-          label: child,
-          depth: 1,
-          taskCount: counts.get(child.id) ?? 0,
-          lastUsedAt: child.lastUsedAt,
-        });
-      }
+      if (collapsed.has(label.id) && !needle) return;
+      for (const child of kids) walk(child, depth + 1);
     }
-    return visible;
-  }, [collapsed, counts, labels, query]);
 
-  function openComposer(kind: "label" | "group", parentId = "") {
-    setComposer(kind);
+    for (const label of top) walk(label, 0);
+    return visible;
+  }, [childrenOf, collapsed, counts, labels, query]);
+
+  function openComposer(parentId = "") {
+    setComposer(true);
     setDraftName("");
     setDraftDescription("");
     setDraftParent(parentId);
-    setDraftColor(
-      nextCrmGroupPresetColor(labels.filter((label) => !label.isGroup).length),
-    );
+    setDraftColor(nextCrmGroupPresetColor(labels.length));
     setOpen(null);
   }
 
@@ -376,17 +409,9 @@ export function SettingsLabelsTab() {
         <div className="task-label-settings__actions">
           <button
             type="button"
-            className="task-label-settings__button"
-            disabled={busy}
-            onClick={() => openComposer("group")}
-          >
-            New group
-          </button>
-          <button
-            type="button"
             className="task-label-settings__button task-label-settings__button--primary"
             disabled={busy}
-            onClick={() => openComposer("label")}
+            onClick={() => openComposer()}
           >
             New label
           </button>
@@ -406,16 +431,14 @@ export function SettingsLabelsTab() {
           const description = draftDescription;
           const color = draftColor;
           const parentId = draftParent;
-          const kind = composer;
           void createLabel({
             name,
             description: description.trim() ? description : null,
-            ...(kind === "group"
-              ? { isGroup: true }
-              : { color, parentId: parentId || null }),
+            parentId: parentId || null,
+            color,
           })
             .then(() => {
-              setComposer(null);
+              setComposer(false);
               setDraftName("");
               setDraftDescription("");
             })
@@ -446,42 +469,32 @@ export function SettingsLabelsTab() {
               <td>
                 <div className="task-label-table__name">
                   <span className="task-label-table__chevron-spacer" />
-                  {composer === "label" ? (
-                    <span className="task-label-table__color" data-label-popover="">
-                      <button
-                        type="button"
-                        className="task-label-table__dot"
-                        style={{
-                          backgroundColor: resolveCrmGroupColor(draftColor),
-                        }}
-                        aria-label="New label color"
-                        onClick={(event) => {
-                          const box = boxOf(event.currentTarget);
-                          setOpen((current) =>
-                            current?.kind === "draft-color"
-                              ? null
-                              : { kind: "draft-color", box },
-                          );
-                        }}
-                      />
-                    </span>
-                  ) : (
-                    <span className="task-label-table__group-icon" aria-hidden="true">
-                      <GroupIcon />
-                    </span>
-                  )}
+                  <span className="task-label-table__color" data-label-popover="">
+                    <button
+                      type="button"
+                      className="task-label-table__dot"
+                      style={{
+                        backgroundColor: resolveCrmGroupColor(draftColor),
+                      }}
+                      aria-label="New label color"
+                      onClick={(event) => {
+                        const box = boxOf(event.currentTarget);
+                        setOpen((current) =>
+                          current?.kind === "draft-color"
+                            ? null
+                            : { kind: "draft-color", box },
+                        );
+                      }}
+                    />
+                  </span>
                   <input
                     form="task-label-composer"
                     className="task-label-table__edit"
                     autoFocus
                     value={draftName}
                     disabled={busy}
-                    placeholder={
-                      composer === "group" ? "Group name" : "Label name"
-                    }
-                    aria-label={
-                      composer === "group" ? "Group name" : "Label name"
-                    }
+                    placeholder="Label name"
+                    aria-label="Label name"
                     onChange={(event) => setDraftName(event.target.value)}
                   />
                 </div>
@@ -497,21 +510,24 @@ export function SettingsLabelsTab() {
                     aria-label="Description"
                     onChange={(event) => setDraftDescription(event.target.value)}
                   />
-                  {composer === "label" && groups.length > 0 ? (
+                  {labels.length > 0 ? (
                     <select
                       form="task-label-composer"
                       className="task-label-table__edit"
                       value={draftParent}
                       disabled={busy}
-                      aria-label="Group"
+                      aria-label="Parent label"
                       onChange={(event) => setDraftParent(event.target.value)}
                     >
-                      <option value="">No group</option>
-                      {groups.map((group) => (
-                        <option key={group.id} value={group.id}>
-                          {group.name}
-                        </option>
-                      ))}
+                      <option value="">No parent</option>
+                      {labels
+                        .slice()
+                        .sort(byName)
+                        .map((label) => (
+                          <option key={label.id} value={label.id}>
+                            {labelPathById.get(label.id) ?? label.name}
+                          </option>
+                        ))}
                     </select>
                   ) : null}
                 </div>
@@ -533,7 +549,7 @@ export function SettingsLabelsTab() {
                     type="button"
                     className="task-label-settings__button"
                     disabled={busy}
-                    onClick={() => setComposer(null)}
+                    onClick={() => setComposer(false)}
                   >
                     Cancel
                   </button>
@@ -551,17 +567,17 @@ export function SettingsLabelsTab() {
             </tr>
           ) : null}
           {rows.map((row) => {
-            const { label } = row;
+            const { label, hasChildren } = row;
             const renaming = renamingId === label.id;
             const editingDescription = descriptionId === label.id;
             return (
-              <tr key={label.id} className={label.isGroup ? "is-group" : undefined}>
+              <tr key={label.id}>
                 <td>
                   <div
                     className="task-label-table__name"
                     style={{ paddingLeft: row.depth * 22 }}
                   >
-                    {label.isGroup ? (
+                    {hasChildren ? (
                       <button
                         type="button"
                         className="task-label-table__chevron"
@@ -585,31 +601,25 @@ export function SettingsLabelsTab() {
                     ) : (
                       <span className="task-label-table__chevron-spacer" />
                     )}
-                    {label.isGroup ? (
-                      <span className="task-label-table__group-icon" aria-hidden="true">
-                        <GroupIcon />
-                      </span>
-                    ) : (
-                      <span className="task-label-table__color" data-label-popover="">
-                        <button
-                          type="button"
-                          className="task-label-table__dot"
-                          style={{
-                            backgroundColor: resolveCrmGroupColor(label.color),
-                          }}
-                          aria-label={`${label.name} color`}
-                          disabled={busy}
-                          onClick={(event) => {
-                            const box = boxOf(event.currentTarget);
-                            setOpen((current) =>
-                              current?.kind === "color" && current.id === label.id
-                                ? null
-                                : { kind: "color", id: label.id, box },
-                            );
-                          }}
-                        />
-                      </span>
-                    )}
+                    <span className="task-label-table__color" data-label-popover="">
+                      <button
+                        type="button"
+                        className="task-label-table__dot"
+                        style={{
+                          backgroundColor: resolveCrmGroupColor(label.color),
+                        }}
+                        aria-label={`${label.name} color`}
+                        disabled={busy}
+                        onClick={(event) => {
+                          const box = boxOf(event.currentTarget);
+                          setOpen((current) =>
+                            current?.kind === "color" && current.id === label.id
+                              ? null
+                              : { kind: "color", id: label.id, box },
+                          );
+                        }}
+                      />
+                    </span>
                     {renaming ? (
                       <input
                         className="task-label-table__edit"
@@ -774,19 +784,17 @@ export function SettingsLabelsTab() {
                 >
                   Edit description
                 </button>
-                {label.isGroup ? (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      openComposer("label", label.id);
-                    }}
-                  >
-                    Add label
-                  </button>
-                ) : null}
-                {!label.isGroup && groups.length > 0 ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    openComposer(label.id);
+                  }}
+                >
+                  Add sublabel
+                </button>
+                {labels.length > 1 ? (
                   <>
-                    <div className="task-label-table__menu-label">Move to group</div>
+                    <div className="task-label-table__menu-label">Move under</div>
                     <button
                       type="button"
                       disabled={!label.parentId || busy}
@@ -797,23 +805,31 @@ export function SettingsLabelsTab() {
                         );
                       }}
                     >
-                      No group
+                      No parent
                     </button>
-                    {groups.map((group) => (
-                      <button
-                        key={group.id}
-                        type="button"
-                        disabled={busy || label.parentId === group.id}
-                        onClick={() => {
-                          setOpen(null);
-                          void updateLabel(label.id, { parentId: group.id }).catch(
-                            () => undefined,
-                          );
-                        }}
-                      >
-                        {group.name}
-                      </button>
-                    ))}
+                    {labels.map((candidate) => {
+                      const blocked =
+                        busy ||
+                        label.parentId === candidate.id ||
+                        candidate.id === label.id ||
+                        (descendantIds.get(label.id)?.has(candidate.id) ??
+                          false);
+                      return (
+                        <button
+                          key={candidate.id}
+                          type="button"
+                          disabled={blocked}
+                          onClick={() => {
+                            setOpen(null);
+                            void updateLabel(label.id, {
+                              parentId: candidate.id,
+                            }).catch(() => undefined);
+                          }}
+                        >
+                          {labelPathById.get(candidate.id) ?? candidate.name}
+                        </button>
+                      );
+                    })}
                   </>
                 ) : null}
                 <button
@@ -822,11 +838,10 @@ export function SettingsLabelsTab() {
                   onClick={() => {
                     setOpen(null);
                     const noun = count === 1 ? "1 task" : `${count} tasks`;
-                    const message = label.isGroup
-                      ? `Delete “${label.name}”? Labels in this group stay on their tasks and move out of the group.`
-                      : count === 0
-                        ? `Delete “${label.name}”?`
-                        : `Delete “${label.name}”? It will be removed from ${noun}.`;
+                    const message =
+                      count === 0
+                        ? `Delete “${label.name}”? Nested labels move up to the parent.`
+                        : `Delete “${label.name}”? It will be removed from ${noun}. Nested labels move up to the parent.`;
                     if (!window.confirm(message)) return;
                     void deleteLabel(label.id);
                   }}
@@ -862,17 +877,6 @@ function ChevronIcon({ open }: { open: boolean }) {
       ) : (
         <path d="M4.25 2.5 7.75 6 4.25 9.5" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
       )}
-    </svg>
-  );
-}
-
-function GroupIcon() {
-  return (
-    <svg width="14" height="14" viewBox="0 0 14 14" fill="currentColor" aria-hidden="true">
-      <circle cx="7" cy="2.15" r="1.25" />
-      <circle cx="11.85" cy="7" r="1.25" />
-      <circle cx="7" cy="11.85" r="1.25" />
-      <circle cx="2.15" cy="7" r="1.25" />
     </svg>
   );
 }

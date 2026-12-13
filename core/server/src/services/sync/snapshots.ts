@@ -68,6 +68,13 @@ export function projectSnapshot(row: typeof projects.$inferSelect) {
     health_check_domain: row.healthCheckDomain,
     hourly_rate_cents: row.hourlyRateCents,
     budgets: JSON.stringify(row.budgets ?? []),
+    label_ids: JSON.stringify(
+      Array.isArray(row.labelIds)
+        ? row.labelIds.filter(
+            (id): id is string => typeof id === "string" && id.trim().length > 0,
+          )
+        : [],
+    ),
     status: row.status,
     priority: row.priority,
     sort_order: row.sortOrder,

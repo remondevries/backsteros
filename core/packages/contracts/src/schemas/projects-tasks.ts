@@ -187,6 +187,8 @@ export const projectSchema = z.object({
       }),
     )
     .max(20),
+  /** Workspace label ids (`task_labels`). Same catalog as tasks. */
+  labelIds: z.array(z.string()).default([]),
   status: projectStatusSchema,
   priority: z.number().int().min(0).max(4),
   sortOrder: z.number().int(),
@@ -260,6 +262,8 @@ export const createProjectSchema = z.object({
     )
     .max(20)
     .optional(),
+  /** Workspace label ids (`task_labels`). Groups are rejected server-side. */
+  labelIds: z.array(z.string().min(1).max(64)).max(32).optional(),
   status: projectStatusSchema.optional(),
   priority: z.number().int().min(0).max(4).optional(),
   sortOrder: z.number().int().optional(),

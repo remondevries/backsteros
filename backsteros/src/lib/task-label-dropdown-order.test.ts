@@ -4,7 +4,7 @@ import { describe, it } from "node:test";
 import { orderTaskLabelsForDropdown } from "./task-label-dropdown-order.js";
 
 describe("orderTaskLabelsForDropdown", () => {
-  it("clusters children under their group and leaves ungrouped labels flat", () => {
+  it("includes every label and clusters children under ancestor paths", () => {
     const ordered = orderTaskLabelsForDropdown([
       {
         id: "iphone",
@@ -17,7 +17,7 @@ describe("orderTaskLabelsForDropdown", () => {
         id: "device",
         name: "Device",
         color: null,
-        isGroup: true,
+        isGroup: false,
         parentId: null,
       },
       {
@@ -34,13 +34,6 @@ describe("orderTaskLabelsForDropdown", () => {
         isGroup: false,
         parentId: "device",
       },
-      {
-        id: "empty",
-        name: "Empty",
-        color: null,
-        isGroup: true,
-        parentId: null,
-      },
     ]);
 
     assert.deepEqual(
@@ -50,13 +43,60 @@ describe("orderTaskLabelsForDropdown", () => {
       })),
       [
         { name: "Bug", group: null },
+        { name: "Device", group: null },
         { name: "iPad", group: "Device" },
         { name: "iPhone", group: "Device" },
       ],
     );
   });
 
-  it("ignores a parent that is not a group", () => {
+  it("uses nested ancestor paths for separators", () => {
+    const ordered = orderTaskLabelsForDropdown([
+      {
+        id: "client",
+        name: "Client",
+        color: null,
+        isGroup: false,
+        parentId: null,
+      },
+      {
+        id: "retainer",
+        name: "Retainer",
+        color: null,
+        isGroup: false,
+        parentId: "client",
+      },
+      {
+        id: "workshop",
+        name: "Workshop",
+        color: "#22c55e",
+        isGroup: false,
+        parentId: "retainer",
+      },
+      {
+        id: "kickoff",
+        name: "Kickoff",
+        color: "#3b82f6",
+        isGroup: false,
+        parentId: "client",
+      },
+    ]);
+
+    assert.deepEqual(
+      ordered.map((label) => ({
+        name: label.name,
+        group: label.group,
+      })),
+      [
+        { name: "Client", group: null },
+        { name: "Kickoff", group: "Client" },
+        { name: "Retainer", group: "Client" },
+        { name: "Workshop", group: "Client / Retainer" },
+      ],
+    );
+  });
+
+  it("treats a missing parent as root", () => {
     const ordered = orderTaskLabelsForDropdown([
       {
         id: "child",

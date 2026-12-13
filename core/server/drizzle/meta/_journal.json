@@ -1555,6 +1555,13 @@
       "when": 1796560000000,
       "tag": "0220_fix_mislabelled_contact_author_roles",
       "breakpoints": true
+    },
+    {
+      "idx": 222,
+      "version": "7",
+      "when": 1796570000000,
+      "tag": "0221_project_label_ids",
+      "breakpoints": true
     }
   ]
 }

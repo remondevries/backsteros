@@ -10,83 +10,56 @@ export type OrderedTaskLabel = {
   id: string;
   name: string;
   color: string | null;
-  /** Parent group name. Null for labels that are not in a group. */
+  /** Ancestor path (`Work / Client`). Null for root labels. */
   group: string | null;
 };
 
-function byName(
-  a: { name: string },
-  b: { name: string },
-): number {
+function byName(a: { name: string }, b: { name: string }): number {
   return a.name.localeCompare(b.name);
+}
+
+function ancestorPathFor(
+  parentId: string | null,
+  byId: Map<string, TaskLabelDropdownSource>,
+): string | null {
+  if (!parentId) return null;
+  const parts: string[] = [];
+  let cursor: TaskLabelDropdownSource | undefined = byId.get(parentId);
+  const seen = new Set<string>();
+  while (cursor) {
+    if (seen.has(cursor.id)) break;
+    seen.add(cursor.id);
+    parts.unshift(cursor.name);
+    if (!cursor.parentId) break;
+    cursor = byId.get(cursor.parentId);
+  }
+  return parts.length > 0 ? parts.join(" / ") : null;
 }
 
 /**
  * Selectable labels for the property dropdown.
- * Groups are not options; their children cluster under the group name so the
- * menu can draw a separator. Ungrouped labels stay flat. Empty groups are
- * omitted. Top-level labels and groups are ordered by name, matching Settings.
+ * Every label is an option (parents and children). Nested labels cluster under
+ * their ancestor path so the menu can draw a separator.
  */
 export function orderTaskLabelsForDropdown(
   labels: readonly TaskLabelDropdownSource[],
 ): OrderedTaskLabel[] {
-  const groups = labels.filter((label) => label.isGroup);
-  const groupIds = new Set(groups.map((group) => group.id));
-  const childrenOf = new Map<string, TaskLabelDropdownSource[]>();
-  const ungrouped: TaskLabelDropdownSource[] = [];
+  const byId = new Map(labels.map((label) => [label.id, label]));
 
-  for (const label of labels) {
-    if (label.isGroup) continue;
-    if (label.parentId && groupIds.has(label.parentId)) {
-      const list = childrenOf.get(label.parentId) ?? [];
-      list.push(label);
-      childrenOf.set(label.parentId, list);
-    } else {
-      ungrouped.push(label);
-    }
-  }
+  const ordered = labels.map((label) => ({
+    id: label.id,
+    name: label.name,
+    color: label.color,
+    group: ancestorPathFor(label.parentId, byId),
+  }));
 
-  for (const list of childrenOf.values()) {
-    list.sort(byName);
-  }
-
-  const top: Array<
-    | { kind: "label"; label: TaskLabelDropdownSource }
-    | { kind: "group"; group: TaskLabelDropdownSource }
-  > = [
-    ...ungrouped.map((label) => ({ kind: "label" as const, label })),
-    ...groups
-      .filter((group) => (childrenOf.get(group.id)?.length ?? 0) > 0)
-      .map((group) => ({ kind: "group" as const, group })),
-  ];
-  top.sort((a, b) =>
-    byName(
-      a.kind === "label" ? a.label : a.group,
-      b.kind === "label" ? b.label : b.group,
-    ),
-  );
-
-  const ordered: OrderedTaskLabel[] = [];
-  for (const entry of top) {
-    if (entry.kind === "label") {
-      ordered.push({
-        id: entry.label.id,
-        name: entry.label.name,
-        color: entry.label.color,
-        group: null,
-      });
-      continue;
-    }
-
-    for (const child of childrenOf.get(entry.group.id) ?? []) {
-      ordered.push({
-        id: child.id,
-        name: child.name,
-        color: child.color,
-        group: entry.group.name,
-      });
-    }
-  }
+  ordered.sort((a, b) => {
+    if (a.group === b.group) return byName(a, b);
+    if (a.group == null) return -1;
+    if (b.group == null) return 1;
+    const byGroup = a.group.localeCompare(b.group);
+    return byGroup !== 0 ? byGroup : byName(a, b);
+  });
 
   return ordered;
 }

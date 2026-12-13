@@ -238,13 +238,20 @@ export function useTaskLabels() {
         );
         if (powerSync.ready && powerSync.patchMetadata && powerSync.database) {
           try {
+            const [deleted] = await powerSync.database.getAll<{
+              parent_id: string | null;
+            }>(
+              `SELECT parent_id FROM task_labels WHERE id = ? AND deleted_at IS NULL`,
+              [id],
+            );
+            const nextParentId = deleted?.parent_id ?? null;
             const children = await powerSync.database.getAll<{ id: string }>(
               `SELECT id FROM task_labels WHERE parent_id = ? AND deleted_at IS NULL`,
               [id],
             );
             for (const child of children) {
               await powerSync.patchMetadata("task_labels", child.id, {
-                parent_id: null,
+                parent_id: nextParentId,
               });
             }
             const rows = await powerSync.database.getAll<{
@@ -262,6 +269,24 @@ export function useTaskLabels() {
                 continue;
               }
               await powerSync.patchMetadata("tasks", row.id, {
+                label_ids: JSON.stringify(next),
+              });
+            }
+            const projectRows = await powerSync.database.getAll<{
+              id: string;
+              label_ids: string | null;
+            }>(
+              `SELECT id, label_ids FROM projects WHERE deleted_at IS NULL AND instr(label_ids, ?) > 0`,
+              [id],
+            );
+            for (const row of projectRows) {
+              const next = parseStringIdArray(row.label_ids).filter(
+                (entry) => entry !== id,
+              );
+              if (next.length === parseStringIdArray(row.label_ids).length) {
+                continue;
+              }
+              await powerSync.patchMetadata("projects", row.id, {
                 label_ids: JSON.stringify(next),
               });
             }

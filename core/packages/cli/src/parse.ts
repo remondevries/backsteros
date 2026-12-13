@@ -73,10 +73,21 @@ const SPACES_OPTS = {
   parent: { type: "string" as const },
 };
 
+const LABEL_OPTS = {
+  ...GLOBAL_OPTS,
+  name: { type: "string" as const, short: "n" as const },
+  color: { type: "string" as const },
+  description: { type: "string" as const, short: "d" as const },
+  parent: { type: "string" as const },
+  "sort-order": { type: "string" as const },
+  body: { type: "string" as const, short: "b" as const },
+};
+
 function resourceOptions(resource: string | undefined) {
   if (resource === "project") return PROJECT_OPTS;
   if (resource === "task") return TASK_OPTS;
   if (resource === "comment") return COMMENT_OPTS;
+  if (resource === "label") return LABEL_OPTS;
   if (resource === "spaces") return SPACES_OPTS;
   return GLOBAL_OPTS;
 }
@@ -119,7 +130,7 @@ export function parseCliArgv(argv: string[]): ParsedCli {
 }
 
 export function usageText(): string {
-  return `backsteros — BacksterOS CLI (tasks, projects, comments, spaces, transip, cloudflare)
+  return `backsteros — BacksterOS CLI (tasks, projects, comments, labels, spaces, transip, cloudflare)
 
 Usage:
   backsteros [--json] [--url URL] [--token TOKEN] [--actor user|agent] <resource> <action> [args]
@@ -144,6 +155,14 @@ Tasks:
   backsteros task create --title "..." [--project KEY|id] [--status ...] [--description ...]
   backsteros task update <id|KEY-number> [--title ...] [--status completed] [--body '{...}']
   backsteros task delete <id|KEY-number>
+
+Labels (shared task/project taxonomy):
+  backsteros label list
+  backsteros label get <id|name>
+  backsteros label create --name "…" [--color #RRGGBB] [--parent id|name] [--description …]
+  backsteros label update <id|name> [--name …] [--color …] [--parent id|name|null] [--sort-order N] [--body '{…}']
+  backsteros label delete <id|name>
+  Assign on entities: task/project update --body '{"labelIds":["…"]}'
 
 Comments:
   backsteros comment list <task id|KEY-number>

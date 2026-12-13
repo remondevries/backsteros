@@ -1,8 +1,11 @@
 import { and, asc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 
 import { db } from "../db/index.js";
-import { taskLabels, tasks } from "../db/schema.js";
+import { projects, taskLabels, tasks } from "../db/schema.js";
 import { newId } from "../lib/crypto.js";
+import { wouldTaskLabelParentCycle } from "./task-label-nesting.js";
+
+export { wouldTaskLabelParentCycle } from "./task-label-nesting.js";
 
 type DbExecutor = Pick<typeof db, "select" | "insert" | "update">;
 
@@ -135,7 +138,10 @@ function normalizeTaskLabelDescription(value: unknown): string | null {
   return text;
 }
 
-/** Parent must be a live top-level group, never the row itself. */
+/**
+ * Parent must be a live label. Walks ancestors to reject cycles when
+ * `selfId` is set (moving a node under its own descendant).
+ */
 async function assertLabelParent(
   workspaceId: string,
   parentId: string,
@@ -144,7 +150,20 @@ async function assertLabelParent(
 ) {
   if (selfId && parentId === selfId) throw new Error("INVALID_TASK_LABEL");
   const parent = await getTaskLabelById(workspaceId, parentId, executor);
-  if (!parent || parent.deletedAt || !parent.isGroup || parent.parentId) {
+  if (!parent || parent.deletedAt) {
+    throw new Error("INVALID_TASK_LABEL");
+  }
+  if (!selfId) return;
+
+  const parentById = new Map<string, string | null>();
+  let cursor: typeof parent | null = parent;
+  while (cursor) {
+    parentById.set(cursor.id, cursor.parentId ?? null);
+    if (!cursor.parentId) break;
+    cursor = await getTaskLabelById(workspaceId, cursor.parentId, executor);
+    if (!cursor || cursor.deletedAt) break;
+  }
+  if (wouldTaskLabelParentCycle(selfId, parentId, parentById)) {
     throw new Error("INVALID_TASK_LABEL");
   }
 }
@@ -156,7 +175,7 @@ export async function assertTaskLabelIds(
 ) {
   if (ids.length === 0) return;
   const rows = await executor
-    .select({ id: taskLabels.id, isGroup: taskLabels.isGroup })
+    .select({ id: taskLabels.id })
     .from(taskLabels)
     .where(
       and(
@@ -165,7 +184,7 @@ export async function assertTaskLabelIds(
         inArray(taskLabels.id, [...ids]),
       ),
     );
-  if (rows.length !== ids.length || rows.some((row) => row.isGroup)) {
+  if (rows.length !== ids.length) {
     throw new Error("TASK_LABEL_NOT_FOUND");
   }
 }
@@ -209,20 +228,19 @@ export async function createTaskLabel(
   const name = normalizeTaskLabelName(input.name);
   if (!name || name.length > 80) throw new Error("INVALID_TASK_LABEL");
   const id = input.id?.trim() || newId();
-  const isGroup = input.isGroup === true;
+  // Nesting is parent_id only — never create legacy group containers.
+  const isGroup = false;
   const description =
     input.description === undefined
       ? null
       : normalizeTaskLabelDescription(input.description);
   const parentId = input.parentId?.trim() || null;
-  if (isGroup && parentId) throw new Error("INVALID_TASK_LABEL");
   if (parentId) await assertLabelParent(workspaceId, parentId, id, executor);
-  const color = isGroup
-    ? null
-    : input.color === undefined
+  const color =
+    input.color === undefined
       ? undefined
       : normalizeTaskLabelColor(input.color);
-  if (!isGroup && input.color != null && input.color !== "" && !color) {
+  if (input.color != null && input.color !== "" && !color) {
     throw new Error("INVALID_TASK_LABEL");
   }
   const existing = await getTaskLabelById(workspaceId, id, executor);
@@ -260,7 +278,7 @@ export async function createTaskLabel(
       workspaceId,
       name,
       description,
-      color: isGroup ? null : (color ?? nextTaskLabelColor(existingRows.length)),
+      color: color ?? nextTaskLabelColor(existingRows.length),
       isGroup,
       parentId,
       sortOrder: (maxRow?.sortOrder ?? 0) + 1,
@@ -285,6 +303,7 @@ export async function updateTaskLabel(
     color?: string | null;
     description?: string | null;
     parentId?: string | null;
+    sortOrder?: number;
   },
   executor: DbExecutor = db,
 ) {
@@ -295,6 +314,7 @@ export async function updateTaskLabel(
     color?: string | null;
     description?: string | null;
     parentId?: string | null;
+    sortOrder?: number;
     updatedAt: Date;
   } = { updatedAt: new Date() };
   if (input.name !== undefined) {
@@ -317,15 +337,24 @@ export async function updateTaskLabel(
   }
   if (input.parentId !== undefined) {
     const parentId = input.parentId?.trim() || null;
-    if (existing.isGroup && parentId) throw new Error("INVALID_TASK_LABEL");
     if (parentId) await assertLabelParent(workspaceId, parentId, id, executor);
     patch.parentId = parentId;
+  }
+  if (input.sortOrder !== undefined) {
+    if (
+      !Number.isFinite(input.sortOrder) ||
+      !Number.isInteger(input.sortOrder)
+    ) {
+      throw new Error("INVALID_TASK_LABEL");
+    }
+    patch.sortOrder = input.sortOrder;
   }
   if (
     patch.name === undefined &&
     input.color === undefined &&
     input.description === undefined &&
-    input.parentId === undefined
+    input.parentId === undefined &&
+    input.sortOrder === undefined
   ) {
     throw new Error("INVALID_TASK_LABEL");
   }
@@ -361,6 +390,30 @@ async function stripLabelFromTasks(
   }
 }
 
+async function stripLabelFromProjects(
+  workspaceId: string,
+  labelId: string,
+  executor: DbExecutor,
+) {
+  const rows = await executor
+    .select({ id: projects.id, labelIds: projects.labelIds })
+    .from(projects)
+    .where(
+      and(
+        eq(projects.workspaceId, workspaceId),
+        sql`jsonb_exists(${projects.labelIds}, ${labelId})`,
+      ),
+    );
+  const now = new Date();
+  for (const row of rows) {
+    const next = normalizeTaskLabelIds(row.labelIds).filter((id) => id !== labelId);
+    await executor
+      .update(projects)
+      .set({ labelIds: next, updatedAt: now })
+      .where(eq(projects.id, row.id));
+  }
+}
+
 export async function deleteTaskLabel(
   workspaceId: string,
   id: string,
@@ -369,19 +422,19 @@ export async function deleteTaskLabel(
   const existing = await getTaskLabelById(workspaceId, id, executor);
   if (!existing || existing.deletedAt) return null;
   const now = new Date();
-  if (existing.isGroup) {
-    await executor
-      .update(taskLabels)
-      .set({ parentId: null, updatedAt: now })
-      .where(
-        and(
-          eq(taskLabels.workspaceId, workspaceId),
-          eq(taskLabels.parentId, id),
-          isNull(taskLabels.deletedAt),
-        ),
-      );
-  }
+  // Move direct children up to this node's parent so nested structure survives.
+  await executor
+    .update(taskLabels)
+    .set({ parentId: existing.parentId ?? null, updatedAt: now })
+    .where(
+      and(
+        eq(taskLabels.workspaceId, workspaceId),
+        eq(taskLabels.parentId, id),
+        isNull(taskLabels.deletedAt),
+      ),
+    );
   await stripLabelFromTasks(workspaceId, id, executor);
+  await stripLabelFromProjects(workspaceId, id, executor);
   const [row] = await executor
     .update(taskLabels)
     .set({ deletedAt: now, updatedAt: now })

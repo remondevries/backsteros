@@ -87,7 +87,9 @@ export function buildProjectRestPayload(
   projectId: string,
   body: Record<string, unknown>,
 ): Record<string, unknown> {
-  return restFieldsToSyncPayload(projectId, body);
+  return restFieldsToSyncPayload(projectId, body, {
+    jsonStringify: ["label_ids"],
+  });
 }
 
 export function buildOrganizationRestPayload(

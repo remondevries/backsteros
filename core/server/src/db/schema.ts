@@ -517,7 +517,7 @@ export const crmGroups = pgTable(
   ],
 );
 
-/** Workspace-wide task tags. Tasks store ids in `tasks.label_ids`. */
+/** Workspace-wide tags. Tasks and projects store ids in `label_ids`. */
 export const taskLabels = pgTable(
   "task_labels",
   {
@@ -529,9 +529,12 @@ export const taskLabels = pgTable(
     description: text("description"),
     /** Preset or custom hex shown as the label’s color dot. Groups ignore this. */
     color: text("color"),
-    /** Set when this row is a container. Groups are not attached to tasks. */
+    /**
+     * Legacy container flag. New labels are always `false`; nesting uses
+     * `parent_id` only (labels and sublabels). Kept for sync compatibility.
+     */
     isGroup: boolean("is_group").notNull().default(false),
-    /** Parent group. One level only — groups themselves have no parent. */
+    /** Parent label. Nesting has no depth limit. */
     parentId: text("parent_id"),
     /** Last time this label was newly attached to a task. */
     lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
@@ -1028,6 +1031,11 @@ export const projects = pgTable(
      */
     budgets: jsonb("budgets")
       .$type<{ period: "monthly" | "weekly" | "quarterly"; amountCents: number }[]>()
+      .notNull()
+      .default(sql`'[]'::jsonb`),
+    /** Workspace task label ids (`task_labels.id`). Same catalog as tasks. */
+    labelIds: jsonb("label_ids")
+      .$type<string[]>()
       .notNull()
       .default(sql`'[]'::jsonb`),
     status: text("status").notNull().default("backlog"),

@@ -771,6 +771,9 @@ export function mapProjectUpsert(
     hourlyRateCents: asNullableNumber(
       payloadValue(payload, "hourly_rate_cents", "hourlyRateCents"),
     ),
+    labelIds: parseStringIdArray(
+      payloadValue(payload, "label_ids", "labelIds"),
+    ),
   };
 }
 

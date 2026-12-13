@@ -26,13 +26,15 @@ const updateSchema = z
     color: colorSchema,
     description: z.string().max(500).nullable().optional(),
     parentId: z.string().min(1).max(64).nullable().optional(),
+    sortOrder: z.number().int().optional(),
   })
   .refine(
     (value) =>
       value.name !== undefined ||
       value.color !== undefined ||
       value.description !== undefined ||
-      value.parentId !== undefined,
+      value.parentId !== undefined ||
+      value.sortOrder !== undefined,
     { message: "At least one field is required" },
   );
 

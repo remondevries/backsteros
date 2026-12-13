@@ -50,6 +50,7 @@ const projects = new Table(
     health_check_domain: column.text,
     hourly_rate_cents: column.integer,
     budgets: column.text,
+    label_ids: column.text,
     status: column.text,
     priority: column.integer,
     sort_order: column.integer,

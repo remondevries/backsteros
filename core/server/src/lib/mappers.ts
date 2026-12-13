@@ -129,6 +129,7 @@ export function toProject(row: DbProject): Project {
         ? null
         : Math.max(0, Math.round(row.hourlyRateCents)),
     budgets,
+    labelIds: normalizeTaskLabelIds(row.labelIds),
     status: row.status as Project["status"],
     priority: row.priority,
     sortOrder: row.sortOrder,

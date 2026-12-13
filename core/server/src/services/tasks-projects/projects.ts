@@ -50,6 +50,11 @@ import {
   projects,
 } from "../../db/schema.js";
 import {
+  assertTaskLabelIds,
+  normalizeTaskLabelIds,
+  touchTaskLabelsUsed,
+} from "../task-labels.js";
+import {
   clampLegacyListLimit,
   decodeUpdatedAtCursor,
   encodeUpdatedAtCursor,
@@ -658,6 +663,9 @@ export async function createProject(
     productionLocation: input.productionLocation,
   });
 
+  const labelIds = normalizeTaskLabelIds(input.labelIds);
+  await assertTaskLabelIds(workspaceId, labelIds, executor);
+
   const writeAt = options?.updatedAt ?? new Date();
   const [row] = await executor
     .insert(projects)
@@ -714,6 +722,7 @@ export async function createProject(
       healthCheckDomain: input.healthCheckDomain ?? null,
       hourlyRateCents: input.hourlyRateCents ?? null,
       budgets: input.budgets ?? [],
+      labelIds,
       status: input.status ?? "backlog",
       priority: input.priority ?? 0,
       sortOrder: input.sortOrder ?? 0,
@@ -721,6 +730,10 @@ export async function createProject(
       updatedAt: writeAt,
     })
     .returning();
+
+  if (labelIds.length > 0) {
+    await touchTaskLabelsUsed(workspaceId, labelIds, executor);
+  }
 
   if (options?.skipVaultSideEffects) {
     return row;
@@ -909,6 +922,14 @@ export async function updateProject(
       ? null
       : input.category;
 
+  const nextLabelIds =
+    input.labelIds === undefined
+      ? undefined
+      : normalizeTaskLabelIds(input.labelIds);
+  if (nextLabelIds !== undefined) {
+    await assertTaskLabelIds(workspaceId, nextLabelIds, executor);
+  }
+
   const keyChanging = Boolean(key && key !== existing.key);
   const skipVault = Boolean(options?.skipVaultSideEffects);
   const writeAt = options?.updatedAt ?? new Date();
@@ -994,6 +1015,7 @@ export async function updateProject(
         healthCheckDomain,
         hourlyRateCents: input.hourlyRateCents,
         budgets: input.budgets,
+        ...(nextLabelIds !== undefined ? { labelIds: nextLabelIds } : {}),
         status: input.status,
         priority: input.priority,
         sortOrder: input.sortOrder,
@@ -1005,6 +1027,14 @@ export async function updateProject(
     let row = updatedRow;
     if (!row) {
       return null;
+    }
+
+    if (nextLabelIds !== undefined && nextLabelIds.length > 0) {
+      const previous = new Set(normalizeTaskLabelIds(existing.labelIds));
+      const added = nextLabelIds.filter((id) => !previous.has(id));
+      if (added.length > 0) {
+        await touchTaskLabelsUsed(workspaceId, added, tx);
+      }
     }
 
     const keyChanged = Boolean(key && key !== existing.key);
