@@ -6,6 +6,7 @@ import {
   BunqApiError,
   BunqLiveApiRefusedError,
   GoogleCalendarApiError,
+  GoogleDriveApiError,
   MapboxApiError,
   MoneybirdApiError,
   SpellcheckError,
@@ -26,6 +27,7 @@ import {
   getCursorUsageForWorkspace,
   githubSettingsService,
   googleCalendarSettingsService,
+  googleDriveSettingsService,
   isRestLeaderFirstWrite,
   listCursorModels,
   ensureMeetingForExternalCalendarEventSchema,
@@ -61,6 +63,7 @@ import {
   updateGithubSettingsSchema,
   updateStripeSettingsSchema,
   updateGoogleCalendarSettingsSchema,
+  updateGoogleDriveSettingsSchema,
   updateMapboxSettingsSchema,
   updateMoneybirdSettingsSchema,
   updateTransipSettingsSchema,
@@ -704,6 +707,170 @@ export function registerSettingsRoutes(app: Hono) {
         resourceState: c.req.header("X-Goog-Resource-State") ?? null,
       });
     return c.body(null, result.status);
+  });
+  app.get("/api/v1/settings/google-drive", async (c) => {
+    const auth = getAuth(c);
+    if (!can(auth, "settings:read")) return c.json(forbidden(), 403);
+    const origin = new URL(c.req.url).origin;
+    return c.json(
+      await googleDriveSettingsService.getGoogleDriveSettings(
+        auth.workspaceId,
+        origin,
+      ),
+    );
+  });
+  app.patch("/api/v1/settings/google-drive", async (c) => {
+    const auth = getAuth(c);
+    if (!can(auth, "settings:write")) return c.json(forbidden(), 403);
+    const parsed = updateGoogleDriveSettingsSchema.safeParse(await c.req.json());
+    if (!parsed.success) {
+      return c.json(
+        { error: "Invalid Google Drive settings", code: "bad_request" },
+        400,
+      );
+    }
+    const origin = new URL(c.req.url).origin;
+    return c.json(
+      await googleDriveSettingsService.updateGoogleDriveSettings(
+        auth.workspaceId,
+        parsed.data,
+        origin,
+      ),
+    );
+  });
+  app.get("/api/v1/settings/google-drive/test", async (c) => {
+    const auth = getAuth(c);
+    if (!can(auth, "settings:read")) return c.json(forbidden(), 403);
+    return c.json(
+      await googleDriveSettingsService.testGoogleDriveConnection(
+        auth.workspaceId,
+      ),
+    );
+  });
+  app.post("/api/v1/settings/google-drive/oauth/start", async (c) => {
+    const auth = getAuth(c);
+    if (!can(auth, "settings:write")) return c.json(forbidden(), 403);
+    try {
+      const origin = new URL(c.req.url).origin;
+      return c.json(
+        await googleDriveSettingsService.startGoogleDriveOAuth(
+          auth.workspaceId,
+          origin,
+        ),
+      );
+    } catch (error) {
+      return c.json(
+        {
+          error:
+            error instanceof Error
+              ? error.message
+              : "Could not start Google Drive OAuth",
+          code: "bad_request",
+        },
+        400,
+      );
+    }
+  });
+  app.get("/api/v1/settings/google-drive/oauth/callback", async (c) => {
+    const result = await googleDriveSettingsService.completeGoogleDriveOAuth({
+      code: c.req.query("code") ?? null,
+      state: c.req.query("state") ?? null,
+      error: c.req.query("error") ?? null,
+    });
+    const title = result.ok ? "Google Drive connected" : "Connection failed";
+    const color = result.ok ? "#166534" : "#991b1b";
+    return c.html(
+      `<!doctype html><html><head><meta charset="utf-8"/><title>${title}</title></head><body style="font-family:system-ui,sans-serif;padding:2rem;max-width:36rem;line-height:1.5"><h1 style="color:${color}">${title}</h1><p>${result.message.replace(/</g, "&lt;")}</p><p>You can close this tab and return to BacksterOS Settings → Integrations → Google Drive.</p></body></html>`,
+      result.ok ? 200 : 400,
+    );
+  });
+  app.get("/api/v1/settings/google-drive/files", async (c) => {
+    const auth = getAuth(c);
+    if (!can(auth, "settings:read")) return c.json(forbidden(), 403);
+    try {
+      return c.json(
+        await googleDriveSettingsService.listGoogleDriveFiles(auth.workspaceId, {
+          q: c.req.query("q") ?? undefined,
+          pageToken: c.req.query("pageToken") ?? undefined,
+        }),
+      );
+    } catch (error) {
+      const message =
+        error instanceof GoogleDriveApiError || error instanceof Error
+          ? error.message
+          : "Could not list Google Drive files";
+      return c.json({ error: message, code: "bad_request" }, 400);
+    }
+  });
+  app.get("/api/v1/settings/google-drive/files/:id", async (c) => {
+    const auth = getAuth(c);
+    if (!can(auth, "settings:read")) return c.json(forbidden(), 403);
+    try {
+      return c.json(
+        await googleDriveSettingsService.getGoogleDriveFile(
+          auth.workspaceId,
+          c.req.param("id"),
+        ),
+      );
+    } catch (error) {
+      const message =
+        error instanceof GoogleDriveApiError || error instanceof Error
+          ? error.message
+          : "Could not load Google Drive file";
+      const status =
+        error instanceof GoogleDriveApiError && error.status === 404
+          ? 404
+          : 400;
+      return c.json(
+        { error: message, code: status === 404 ? "not_found" : "bad_request" },
+        status,
+      );
+    }
+  });
+  app.get("/api/v1/settings/google-drive/files/:id/content", async (c) => {
+    const auth = getAuth(c);
+    if (!can(auth, "settings:read")) return c.json(forbidden(), 403);
+    try {
+      const upstream =
+        await googleDriveSettingsService.streamGoogleDriveFileContent(
+          auth.workspaceId,
+          c.req.param("id"),
+          { range: c.req.header("Range") },
+        );
+      const headers = new Headers();
+      const passThrough = [
+        "content-type",
+        "content-length",
+        "content-range",
+        "accept-ranges",
+        "cache-control",
+      ] as const;
+      for (const key of passThrough) {
+        const value = upstream.headers.get(key);
+        if (value) headers.set(key, value);
+      }
+      if (!headers.has("accept-ranges")) {
+        headers.set("accept-ranges", "bytes");
+      }
+      headers.set("cache-control", "private, no-store");
+      return new Response(upstream.body, {
+        status: upstream.status,
+        headers,
+      });
+    } catch (error) {
+      const message =
+        error instanceof GoogleDriveApiError || error instanceof Error
+          ? error.message
+          : "Could not stream Google Drive file";
+      const status =
+        error instanceof GoogleDriveApiError && error.status === 404
+          ? 404
+          : 400;
+      return c.json(
+        { error: message, code: status === 404 ? "not_found" : "bad_request" },
+        status,
+      );
+    }
   });
   app.get("/api/v1/external-calendar-events", async (c) => {
     const auth = getAuth(c);

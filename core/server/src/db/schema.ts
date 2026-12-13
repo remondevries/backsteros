@@ -234,6 +234,16 @@ export const workspaceIntegrationSecrets = pgTable(
       >()
       .notNull()
       .default(sql`'[]'::jsonb`),
+    /** Google Drive OAuth — never returned in full. */
+    googleDriveClientId: text("google_drive_client_id"),
+    googleDriveClientSecret: text("google_drive_client_secret"),
+    googleDriveRefreshToken: text("google_drive_refresh_token"),
+    googleDriveAccessToken: text("google_drive_access_token"),
+    googleDriveAccessTokenExpiresAt: timestamp(
+      "google_drive_access_token_expires_at",
+      { withTimezone: true },
+    ),
+    googleDriveAccountEmail: text("google_drive_account_email"),
     updatedAt: timestamp("updated_at", { withTimezone: true })
       .notNull()
       .defaultNow()

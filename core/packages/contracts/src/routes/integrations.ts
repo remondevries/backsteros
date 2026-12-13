@@ -540,6 +540,73 @@ export const integrationsRoutes: AppRouter = c.router({
     },
     summary: "Pull Google Calendar events into external_calendar_events",
   },
+  getGoogleDriveSettings: {
+    method: "GET",
+    path: "/api/v1/settings/google-drive",
+    responses: {
+      200: s.googleDriveSettingsSchema,
+      401: errorSchema,
+      403: errorSchema,
+    },
+    summary: "Get Google Drive integration settings (tokens redacted)",
+  },
+  updateGoogleDriveSettings: {
+    method: "PATCH",
+    path: "/api/v1/settings/google-drive",
+    body: s.updateGoogleDriveSettingsSchema,
+    responses: {
+      200: s.googleDriveSettingsSchema,
+      400: badRequestSchema,
+      401: errorSchema,
+      403: errorSchema,
+    },
+    summary: "Update Google Drive OAuth client credentials",
+  },
+  testGoogleDriveConnection: {
+    method: "GET",
+    path: "/api/v1/settings/google-drive/test",
+    responses: {
+      200: s.googleDriveTestConnectionResultSchema,
+      401: errorSchema,
+      403: errorSchema,
+    },
+    summary: "Test Google Drive OAuth tokens with files.list",
+  },
+  startGoogleDriveOAuth: {
+    method: "POST",
+    path: "/api/v1/settings/google-drive/oauth/start",
+    body: z.object({}).optional(),
+    responses: {
+      200: s.googleDriveOAuthStartResultSchema,
+      400: badRequestSchema,
+      401: errorSchema,
+      403: errorSchema,
+    },
+    summary: "Start Google Drive OAuth (returns authorize URL)",
+  },
+  listGoogleDriveFiles: {
+    method: "GET",
+    path: "/api/v1/settings/google-drive/files",
+    responses: {
+      200: s.googleDriveFilesResponseSchema,
+      400: badRequestSchema,
+      401: errorSchema,
+      403: errorSchema,
+    },
+    summary: "List recent Google Drive video files for meeting recordings",
+  },
+  getGoogleDriveFile: {
+    method: "GET",
+    path: "/api/v1/settings/google-drive/files/:id",
+    responses: {
+      200: s.googleDriveFileSummarySchema,
+      400: badRequestSchema,
+      401: errorSchema,
+      403: errorSchema,
+      404: errorSchema,
+    },
+    summary: "Get Google Drive file metadata",
+  },
   listExternalCalendarEvents: {
     method: "GET",
     path: "/api/v1/external-calendar-events",

@@ -795,6 +795,53 @@ export const googleCalendarSyncResultSchema = z.object({
   lastSyncedAt: z.string().datetime().nullable(),
 });
 
+export const googleDriveSettingsSchema = z.object({
+  clientIdConfigured: z.boolean(),
+  clientSecretConfigured: z.boolean(),
+  refreshTokenConfigured: z.boolean(),
+  connected: z.boolean(),
+  accountEmail: z.string().nullable(),
+  /** Redirect URI to register on the Google Cloud OAuth client. */
+  oauthRedirectUri: z.string(),
+});
+
+export const updateGoogleDriveSettingsSchema = z.object({
+  /** OAuth client id; empty string clears. Omit to leave unchanged. */
+  clientId: z.string().optional(),
+  /** OAuth client secret; empty string clears. Omit to leave unchanged. */
+  clientSecret: z.string().optional(),
+  /** Refresh token (power-user paste); empty string clears. Omit to leave unchanged. */
+  refreshToken: z.string().optional(),
+});
+
+export const googleDriveTestConnectionResultSchema = z.object({
+  ok: z.boolean(),
+  error: z.string().nullable(),
+  accountEmail: z.string().nullable(),
+  fileCount: z.number().int().nullable(),
+});
+
+export const googleDriveOAuthStartResultSchema = z.object({
+  authorizeUrl: z.string().url(),
+  redirectUri: z.string(),
+});
+
+export const googleDriveFileSummarySchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  mimeType: z.string(),
+  modifiedTime: z.string().nullable(),
+  size: z.number().int().nullable(),
+  webViewLink: z.string(),
+  iconLink: z.string().nullable(),
+  thumbnailLink: z.string().nullable(),
+});
+
+export const googleDriveFilesResponseSchema = z.object({
+  files: z.array(googleDriveFileSummarySchema),
+  nextPageToken: z.string().nullable(),
+});
+
 export const externalCalendarEventSchema = z.object({
   id: z.string(),
   provider: z.string(),
@@ -1505,6 +1552,28 @@ export type GoogleCalendarCalendarSummary = z.infer<
 
 export type GoogleCalendarSyncResult = z.infer<
   typeof googleCalendarSyncResultSchema
+>;
+
+export type GoogleDriveSettings = z.infer<typeof googleDriveSettingsSchema>;
+
+export type UpdateGoogleDriveSettingsInput = z.infer<
+  typeof updateGoogleDriveSettingsSchema
+>;
+
+export type GoogleDriveTestConnectionResult = z.infer<
+  typeof googleDriveTestConnectionResultSchema
+>;
+
+export type GoogleDriveOAuthStartResult = z.infer<
+  typeof googleDriveOAuthStartResultSchema
+>;
+
+export type GoogleDriveFileSummary = z.infer<
+  typeof googleDriveFileSummarySchema
+>;
+
+export type GoogleDriveFilesResponse = z.infer<
+  typeof googleDriveFilesResponseSchema
 >;
 
 export type ExternalCalendarEvent = z.infer<typeof externalCalendarEventSchema>;

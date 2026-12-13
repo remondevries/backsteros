@@ -16,6 +16,8 @@ import type {
   GithubTestConnectionResult,
   GoogleCalendarSettings,
   GoogleCalendarTestConnectionResult,
+  GoogleDriveSettings,
+  GoogleDriveTestConnectionResult,
   MapboxSettings,
   MapboxTestConnectionResult,
   MoneybirdSettings,
@@ -48,6 +50,7 @@ import { SettingsCursorTab } from "./settings-cursor-tab";
 import { SettingsEmailTab } from "./settings-email-tab";
 import { SettingsGithubTab } from "./settings-github-tab";
 import { SettingsGoogleCalendarTab } from "./settings-google-calendar-tab";
+import { SettingsGoogleDriveTab } from "./settings-google-drive-tab";
 import { SettingsBrandfetchTab } from "./settings-brandfetch-tab";
 import { SettingsChatwootTab } from "./settings-chatwoot-tab";
 import { SettingsMapboxTab } from "./settings-mapbox-tab";
@@ -184,6 +187,7 @@ export function SettingsIntegrationsTab({
         brandfetch,
         chatwoot,
         googleCalendar,
+        googleDrive,
         email,
         social,
       ] = await Promise.all([
@@ -255,6 +259,15 @@ export function SettingsIntegrationsTab({
             ),
           (body) => body.clientIdConfigured && body.clientSecretConfigured,
           // OAuth refresh token required for a real Calendar probe.
+          (body) => body.connected,
+        ),
+        loadConfigured(
+          "google-drive",
+          () =>
+            client.requestJson<GoogleDriveSettings>(
+              "/api/v1/settings/google-drive",
+            ),
+          (body) => body.clientIdConfigured && body.clientSecretConfigured,
           (body) => body.connected,
         ),
         loadConfigured(
@@ -386,6 +399,13 @@ export function SettingsIntegrationsTab({
           ? probeLive("google-calendar", () =>
               client.requestJson<GoogleCalendarTestConnectionResult>(
                 "/api/v1/settings/google-calendar/test",
+              ),
+            )
+          : null,
+        googleDrive.probe
+          ? probeLive("google-drive", () =>
+              client.requestJson<GoogleDriveTestConnectionResult>(
+                "/api/v1/settings/google-drive/test",
               ),
             )
           : null,
@@ -577,6 +597,13 @@ export function SettingsIntegrationsTab({
         ) : null}
         {activeId === "google-calendar" && activeMeta ? (
           <SettingsGoogleCalendarTab
+            title={activeMeta.title}
+            description={activeMeta.description}
+            hideHeader
+          />
+        ) : null}
+        {activeId === "google-drive" && activeMeta ? (
+          <SettingsGoogleDriveTab
             title={activeMeta.title}
             description={activeMeta.description}
             hideHeader

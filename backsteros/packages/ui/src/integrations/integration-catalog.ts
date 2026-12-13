@@ -10,6 +10,7 @@ export type WorkspaceIntegrationId =
   | "brandfetch"
   | "chatwoot"
   | "google-calendar"
+  | "google-drive"
   | "email"
   | "social"
   | "whoop"
@@ -83,6 +84,12 @@ export const WORKSPACE_INTEGRATIONS: WorkspaceIntegrationMeta[] = [
     title: "Google Calendar",
     description: "Read-only sync of Google Calendar events into the agenda",
     faviconHost: "calendar.google.com",
+  },
+  {
+    id: "google-drive",
+    title: "Google Drive",
+    description: "Pick and stream meeting recordings from Drive",
+    faviconHost: "drive.google.com",
   },
   {
     id: "email",

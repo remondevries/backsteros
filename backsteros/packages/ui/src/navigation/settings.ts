@@ -20,6 +20,7 @@ export const LEGACY_INTEGRATION_SETTINGS_TABS = [
   "stripe",
   "mapbox",
   "google-calendar",
+  "google-drive",
   "email",
   "whoop",
 ] as const;
