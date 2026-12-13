@@ -156,6 +156,9 @@ function toApiProject(project: CodebaseWorkbenchProject): ApiProject {
     healthCheckDomain: project.healthCheckDomain ?? null,
     hourlyRateCents: project.hourlyRateCents ?? null,
     budgets: Array.isArray(project.budgets) ? project.budgets : [],
+    labelIds: Array.isArray((project as { labelIds?: string[] }).labelIds)
+      ? (project as { labelIds?: string[] }).labelIds!
+      : [],
     status: project.status as ApiProject["status"],
     priority: project.priority,
     sortOrder: project.sortOrder ?? 0,
