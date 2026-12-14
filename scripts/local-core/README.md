@@ -35,7 +35,21 @@ Do **not** `rm -rf` `~/.backsteros/local-core-runtime` (sentinel `DO_NOT_DELETE`
 Scripts refuse that delete unless `--force-replace-runtime` is passed and staging
 is complete. The build worktree may be removed and recreated; the runtime must stay.
 
-### After a cloud-core deploy
+### Ship both cores (preferred)
+
+After pushing to `origin/production`, publish **cloud and local together** so
+Firm production and Firm-on-local (`:8788`) stay on the same commit:
+
+```bash
+pnpm ship:cores
+# PowerSync sync-config / publication changes:
+pnpm ship:cores -- --powersync
+```
+
+`scripts/ship-cores.sh` runs cloud deploy → `update-build.sh` → local migrate →
+LaunchAgent reload → `pnpm deploy:check --fetch --only=local,cloud`.
+
+### After a cloud-core deploy (manual)
 
 ```bash
 # 1. Refresh the dedicated worktree, publish to runtime
@@ -48,21 +62,32 @@ bash scripts/local-core/install-launch-agent.sh
 pnpm deploy:check --only=local,cloud
 ```
 
+### Hot-patch local only (Firm iteration)
+
+For a quick Firm-on-local loop **before** the change is on production / cloud:
+
+```bash
+bash scripts/local-core/hot-patch.sh core/server/src/services/foo.ts
+# Contracts schema change also rebuilds @backsteros/contracts in runtime:
+bash scripts/local-core/hot-patch.sh --contracts core/packages/contracts/src/schemas.ts
+```
+
+Hot-patch copies into `local-core-runtime/current` and kickstarts the
+LaunchAgent. It does **not** update lemodesign — when ready, push and
+`pnpm ship:cores`.
+
 ## Release checklist
 
 After pushing to `production`:
 
-1. **Cloud-core:** `./deploy/cloud/deploy-cloud-core.sh` (add `--powersync` when
+1. **Both cores (preferred):** `pnpm ship:cores` (add `-- --powersync` when
    `deploy/powersync/sync-config.yaml` or the PowerSync publication tables changed).
-   It ends with `deploy:check --only=cloud`.
 2. **Agents door** (when `agents/` changed): `./deploy/agents/deploy-agents.sh`.
-3. **Local-core build:** `bash scripts/local-core/update-build.sh` — rebuilds the
-   `origin/production` worktree and swaps it into `local-core-runtime/current`.
-4. **LaunchAgent reload:** `bash scripts/local-core/install-launch-agent.sh`.
-5. **Local-core migrations** (when `core/server/drizzle/` changed): `pnpm db:migrate`
-   from the repo root. Neither script above migrates; deploy cloud-core first so
-   the peer has new tables before local-core replicates into them.
-6. **Verify:** `pnpm deploy:check --fetch` — every target must report the
+3. **Manual split** (if not using ship:cores): cloud
+   `./deploy/cloud/deploy-cloud-core.sh`, then
+   `bash scripts/local-core/update-build.sh`, local migrate, and
+   `bash scripts/local-core/install-launch-agent.sh`.
+4. **Verify:** `pnpm deploy:check --fetch` — every target must report the
    `origin/production` commit (`--json` for scripts). A dirty build fails unless
    `--allow-dirty`.
 
