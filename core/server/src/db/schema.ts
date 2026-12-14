@@ -218,6 +218,15 @@ export const workspaceIntegrationSecrets = pgTable(
       .$type<string[]>()
       .notNull()
       .default(sql`'[]'::jsonb`),
+    /** Firm agenda dock prefs (order / hidden / colors) — UI only. */
+    googleCalendarAgendaPrefs: jsonb("google_calendar_agenda_prefs")
+      .$type<{
+        dockOrder?: string[];
+        dockHidden?: string[];
+        dockColors?: Record<string, string>;
+      }>()
+      .notNull()
+      .default(sql`'{}'::jsonb`),
     googleCalendarLastSyncedAt: timestamp("google_calendar_last_synced_at", {
       withTimezone: true,
     }),

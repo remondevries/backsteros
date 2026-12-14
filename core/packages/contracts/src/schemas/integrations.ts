@@ -734,6 +734,18 @@ export const chatSyncResultSchema = z.object({
   updated: z.number().int().nonnegative(),
 });
 
+/** Firm agenda dock prefs stored with Google Calendar workspace settings. */
+export const googleCalendarAgendaPrefsSchema = z.object({
+  dockOrder: z.array(z.string().min(1).max(200)).max(50),
+  dockHidden: z.array(z.string().min(1).max(200)).max(50),
+  dockColors: z
+    .record(
+      z.string().min(1).max(200),
+      z.string().regex(/^#[0-9A-Fa-f]{6}$/),
+    )
+    .optional(),
+});
+
 /** Google Calendar integration (OAuth + read-only event sync — ADR-037). */
 export const googleCalendarSettingsSchema = z.object({
   clientIdConfigured: z.boolean(),
@@ -742,6 +754,8 @@ export const googleCalendarSettingsSchema = z.object({
   connected: z.boolean(),
   accountEmail: z.string().nullable(),
   selectedCalendarIds: z.array(z.string()),
+  /** Firm dock order / hidden / colors (always normalized on GET). */
+  agendaPrefs: googleCalendarAgendaPrefsSchema,
   lastSyncedAt: z.string().datetime().nullable(),
   /** Redirect URI to register on the Google Cloud OAuth client. */
   oauthRedirectUri: z.string(),
@@ -761,6 +775,8 @@ export const updateGoogleCalendarSettingsSchema = z.object({
   refreshToken: z.string().optional(),
   /** Calendar ids to sync; empty = primary only on next sync. */
   selectedCalendarIds: z.array(z.string().min(1).max(200)).max(50).optional(),
+  /** Replace-merge Firm agenda dock prefs when sent. */
+  agendaPrefs: googleCalendarAgendaPrefsSchema.optional(),
 });
 
 export const googleCalendarTestConnectionResultSchema = z.object({
@@ -1553,6 +1569,10 @@ export type ToggleChatTypingResult = z.infer<
 export type ChatConversationsList = z.infer<typeof chatConversationsListSchema>;
 
 export type ChatSyncResult = z.infer<typeof chatSyncResultSchema>;
+
+export type GoogleCalendarAgendaPrefs = z.infer<
+  typeof googleCalendarAgendaPrefsSchema
+>;
 
 export type GoogleCalendarSettings = z.infer<
   typeof googleCalendarSettingsSchema

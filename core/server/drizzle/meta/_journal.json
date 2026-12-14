@@ -1583,6 +1583,13 @@
       "when": 1796600000000,
       "tag": "0224_google_drive",
       "breakpoints": true
+    },
+    {
+      "idx": 226,
+      "version": "7",
+      "when": 1796610000000,
+      "tag": "0225_google_calendar_agenda_prefs",
+      "breakpoints": true
     }
   ]
 }
