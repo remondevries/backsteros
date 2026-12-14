@@ -319,6 +319,12 @@ export const ensureMeetingForExternalCalendarEventSchema = z.object({
   locationOrganizationId: z.string().nullable().optional(),
   trackedMinutes: z.number().int().nonnegative().nullable().optional(),
   trackedDurationSeconds: z.number().int().nonnegative().nullable().optional(),
+  /**
+   * When true, also apply project/labels/format/attendees to other synced
+   * occurrences that share this event's icalUid. Never fans out summary,
+   * notes, recording, or transcription.
+   */
+  applyToSeries: z.boolean().optional(),
 });
 
 export const ensureMeetingForExternalCalendarEventResultSchema = z.object({

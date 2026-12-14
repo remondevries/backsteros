@@ -340,3 +340,101 @@ test("ensure-meeting: creates shell from Google event and is idempotent", async 
     await cleanup(ctx.workspaceId, ctx.userId);
   }
 });
+
+test("external calendar event exposes icalUid and recurringEventId", async () => {
+  const app = createApp();
+  const ctx = await seed();
+  try {
+    await db
+      .update(externalCalendarEvents)
+      .set({
+        icalUid: "series-uid@google.com",
+        raw: { recurringEventId: "series-master-1" },
+      })
+      .where(eq(externalCalendarEvents.id, ctx.hashedId));
+
+    const listed = await json(
+      app,
+      `/api/v1/external-calendar-events?icalUid=${encodeURIComponent("series-uid@google.com")}`,
+      ctx.secret,
+    );
+    assert.equal(listed.status, 200, JSON.stringify(listed.body));
+    const events = listed.body?.events as
+      | Array<Record<string, unknown>>
+      | undefined;
+    assert.ok(Array.isArray(events));
+    assert.equal(events?.length, 1);
+    assert.equal(events?.[0]?.icalUid, "series-uid@google.com");
+    assert.equal(events?.[0]?.recurringEventId, "series-master-1");
+    assert.equal(events?.[0]?.id, ctx.hashedId);
+  } finally {
+    await cleanup(ctx.workspaceId, ctx.userId);
+  }
+});
+
+test("ensure-meeting applyToSeries fans out project/format only", async () => {
+  const app = createApp();
+  const ctx = await seed();
+  const seriesUid = "recurring-series@google.com";
+  try {
+    await db
+      .update(externalCalendarEvents)
+      .set({
+        icalUid: seriesUid,
+        raw: { recurringEventId: "series-master" },
+      })
+      .where(eq(externalCalendarEvents.id, ctx.hashedId));
+    await db
+      .update(externalCalendarEvents)
+      .set({
+        icalUid: seriesUid,
+        raw: { recurringEventId: "series-master" },
+      })
+      .where(eq(externalCalendarEvents.id, ctx.otherHashedId));
+
+    const primary = await json(
+      app,
+      `/api/v1/external-calendar-events/${ctx.hashedId}/ensure-meeting`,
+      ctx.secret,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          format: "video_call",
+          projectId: null,
+          notes: "Only this occurrence",
+          summary: "Primary summary",
+          applyToSeries: true,
+        }),
+      },
+    );
+    assert.equal(primary.status, 200, JSON.stringify(primary.body));
+    assert.equal(primary.body?.created, true);
+    const primaryMeeting = primary.body?.meeting as
+      | Record<string, unknown>
+      | undefined;
+    assert.equal(primaryMeeting?.format, "video_call");
+    assert.equal(primaryMeeting?.notes, "Only this occurrence");
+    assert.equal(primaryMeeting?.summary, "Primary summary");
+
+    const siblingGet = await json(
+      app,
+      `/api/v1/external-calendar-events/${ctx.otherHashedId}/ensure-meeting`,
+      ctx.secret,
+      {
+        method: "POST",
+        body: JSON.stringify({}),
+      },
+    );
+    assert.equal(siblingGet.status, 200, JSON.stringify(siblingGet.body));
+    const siblingMeeting = siblingGet.body?.meeting as
+      | Record<string, unknown>
+      | undefined;
+    assert.equal(siblingGet.body?.created, false);
+    assert.equal(siblingMeeting?.format, "video_call");
+    assert.notEqual(siblingMeeting?.notes, "Only this occurrence");
+    assert.notEqual(siblingMeeting?.summary, "Primary summary");
+    assert.notEqual(siblingMeeting?.id, primaryMeeting?.id);
+  } finally {
+    await cleanup(ctx.workspaceId, ctx.userId);
+  }
+});

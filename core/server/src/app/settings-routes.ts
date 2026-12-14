@@ -932,6 +932,7 @@ export function registerSettingsRoutes(app: Hono) {
       from: c.req.query("from") || undefined,
       to: c.req.query("to") || undefined,
       provider: c.req.query("provider") || undefined,
+      icalUid: c.req.query("icalUid") || undefined,
     });
     if (!parsed.success) {
       return c.json(
@@ -1184,8 +1185,19 @@ export function registerSettingsRoutes(app: Hono) {
       if (!can(auth, "settings:read") && !can(auth, "contacts:write")) {
         return c.json(forbidden(), 403);
       }
-      const { q, country } = c.req.valid("query");
+      const { q, country, limit } = c.req.valid("query");
       try {
+        if (limit != null && limit > 1) {
+          const results = await mapboxSettingsService.geocodeSuggest(
+            auth.workspaceId,
+            q,
+            { country, limit },
+          );
+          return c.json({
+            result: results[0] ?? null,
+            results,
+          });
+        }
         const result = await mapboxSettingsService.geocodeQuery(
           auth.workspaceId,
           q,

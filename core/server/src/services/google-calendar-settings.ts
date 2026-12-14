@@ -1017,6 +1017,12 @@ export async function handleGoogleCalendarWebhook(input: {
   return { ok: true, status: 200 };
 }
 
+function recurringEventIdFromRaw(raw: unknown): string | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const value = (raw as Record<string, unknown>).recurringEventId;
+  return typeof value === "string" && value.trim() ? value.trim() : null;
+}
+
 function toExternalEvent(
   row: typeof externalCalendarEvents.$inferSelect,
   linkedMeetingId: string | null = null,
@@ -1026,6 +1032,8 @@ function toExternalEvent(
     provider: row.provider,
     calendarId: row.calendarId,
     externalId: row.externalId,
+    icalUid: row.icalUid?.trim() || null,
+    recurringEventId: recurringEventIdFromRaw(row.raw),
     title: row.title,
     description: row.description,
     location: row.location,
@@ -1051,6 +1059,9 @@ export async function listExternalCalendarEvents(
   ];
   if (query.provider?.trim()) {
     filters.push(eq(externalCalendarEvents.provider, query.provider.trim()));
+  }
+  if (query.icalUid?.trim()) {
+    filters.push(eq(externalCalendarEvents.icalUid, query.icalUid.trim()));
   }
   if (query.from) {
     const from = new Date(query.from);

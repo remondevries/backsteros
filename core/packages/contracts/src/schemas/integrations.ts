@@ -855,6 +855,10 @@ export const externalCalendarEventSchema = z.object({
   provider: z.string(),
   calendarId: z.string(),
   externalId: z.string(),
+  /** Google iCalUID — shared across recurring series occurrences. */
+  icalUid: z.string().nullable().optional(),
+  /** Google recurringEventId when this row is an instance of a series. */
+  recurringEventId: z.string().nullable().optional(),
   title: z.string(),
   description: z.string().nullable(),
   location: z.string().nullable(),
@@ -874,6 +878,8 @@ export const listExternalCalendarEventsQuerySchema = z.object({
   from: isoDateSchema.optional(),
   to: isoDateSchema.optional(),
   provider: z.string().min(1).max(64).optional(),
+  /** Match synced rows that share this Google iCalUID (series siblings). */
+  icalUid: z.string().trim().min(1).max(1024).optional(),
 });
 
 export const listExternalCalendarEventsResponseSchema = z.object({
@@ -1233,6 +1239,11 @@ export const mapboxGeocodeQuerySchema = z.object({
   q: z.string().min(1).max(500),
   /** Optional ISO 3166-1 alpha-2 to bias Mapbox results. */
   country: z.string().min(2).max(2).optional(),
+  /**
+   * When > 1, returns autocomplete suggestions (`results`) with
+   * `autocomplete=true`. Default 1 keeps the single top hit (`result`).
+   */
+  limit: z.coerce.number().int().min(1).max(5).optional(),
 });
 
 export const mapboxStaticMapQuerySchema = z.object({

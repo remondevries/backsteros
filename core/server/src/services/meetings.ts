@@ -880,11 +880,21 @@ export async function updateMeeting(
   return toMeeting(row);
 }
 
-/**
- * Get or lazily create the Backster meeting shell for a synced Google event.
- * Idempotent on `external_calendar_events.id` — no convert button required.
- */
-export async function ensureMeetingForExternalCalendarEvent(
+/** Series-safe fields only — never summary/notes/recording/transcription. */
+function seriesEnrichmentInput(
+  input: EnsureMeetingForExternalCalendarEventInput,
+): EnsureMeetingForExternalCalendarEventInput | null {
+  const next: EnsureMeetingForExternalCalendarEventInput = {};
+  if (input.projectId !== undefined) next.projectId = input.projectId;
+  if (input.labelIds !== undefined) next.labelIds = input.labelIds;
+  if (input.format !== undefined) next.format = input.format;
+  if (input.attendeeContactIds !== undefined) {
+    next.attendeeContactIds = input.attendeeContactIds;
+  }
+  return Object.keys(next).length > 0 ? next : null;
+}
+
+async function ensureMeetingForExternalCalendarEventOnce(
   workspaceId: string,
   externalEventIdOrRaw: string,
   input: EnsureMeetingForExternalCalendarEventInput = {},
@@ -991,6 +1001,92 @@ export async function ensureMeetingForExternalCalendarEvent(
     executor,
   );
   return { meeting: toMeeting(created), created: true, row: created };
+}
+
+/**
+ * Get or lazily create the Backster meeting shell for a synced Google event.
+ * Idempotent on `external_calendar_events.id` — no convert button required.
+ * When `applyToSeries` is set, also ensures siblings that share `icalUid`
+ * with project/labels/format/attendees only.
+ */
+export async function ensureMeetingForExternalCalendarEvent(
+  workspaceId: string,
+  externalEventIdOrRaw: string,
+  input: EnsureMeetingForExternalCalendarEventInput = {},
+  executor: DbExecutor = db,
+): Promise<{ meeting: Meeting; created: boolean; row: DbMeeting }> {
+  const { applyToSeries: _applyToSeries, ...onceInput } = input;
+  const result = await ensureMeetingForExternalCalendarEventOnce(
+    workspaceId,
+    externalEventIdOrRaw,
+    onceInput,
+    executor,
+  );
+
+  if (!input.applyToSeries) {
+    return result;
+  }
+
+  const seriesPatch = seriesEnrichmentInput(onceInput);
+  if (!seriesPatch) {
+    return result;
+  }
+
+  const primaryEventId = result.meeting.externalCalendarEventId?.trim();
+  if (!primaryEventId) {
+    return result;
+  }
+
+  const [primaryEvent] = await executor
+    .select({
+      id: externalCalendarEvents.id,
+      icalUid: externalCalendarEvents.icalUid,
+    })
+    .from(externalCalendarEvents)
+    .where(
+      and(
+        eq(externalCalendarEvents.workspaceId, workspaceId),
+        eq(externalCalendarEvents.id, primaryEventId),
+        isNull(externalCalendarEvents.deletedAt),
+      ),
+    )
+    .limit(1);
+
+  const icalUid = primaryEvent?.icalUid?.trim();
+  if (!icalUid) {
+    return result;
+  }
+
+  const siblings = await executor
+    .select({ id: externalCalendarEvents.id })
+    .from(externalCalendarEvents)
+    .where(
+      and(
+        eq(externalCalendarEvents.workspaceId, workspaceId),
+        eq(externalCalendarEvents.icalUid, icalUid),
+        isNull(externalCalendarEvents.deletedAt),
+        ne(externalCalendarEvents.id, primaryEventId),
+      ),
+    );
+
+  for (const sibling of siblings) {
+    try {
+      await ensureMeetingForExternalCalendarEventOnce(
+        workspaceId,
+        sibling.id,
+        seriesPatch,
+        executor,
+      );
+    } catch (error) {
+      console.warn(
+        "[meetings] applyToSeries sibling ensure failed:",
+        sibling.id,
+        error instanceof Error ? error.message : error,
+      );
+    }
+  }
+
+  return result;
 }
 
 /**
