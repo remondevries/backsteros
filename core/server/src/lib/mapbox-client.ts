@@ -43,16 +43,47 @@ export class MapboxClient {
     query: string,
     options?: { limit?: number; country?: string },
   ): Promise<MapboxGeocodeResult | null> {
-    const trimmed = query.trim();
-    if (!trimmed) return null;
+    const results = await this.geocodePlaces(query, {
+      ...options,
+      limit: options?.limit ?? 1,
+      autocomplete: false,
+    });
+    return results[0] ?? null;
+  }
 
-    const limit = Math.min(Math.max(options?.limit ?? 1, 1), 5);
+  /**
+   * Place autocomplete suggestions while the user types (Mapbox Geocoding
+   * `autocomplete=true`). Up to five ranked hits.
+   */
+  async geocodeSuggest(
+    query: string,
+    options?: { limit?: number; country?: string },
+  ): Promise<MapboxGeocodeResult[]> {
+    return this.geocodePlaces(query, {
+      ...options,
+      limit: options?.limit ?? 5,
+      autocomplete: true,
+    });
+  }
+
+  private async geocodePlaces(
+    query: string,
+    options: {
+      limit?: number;
+      country?: string;
+      autocomplete: boolean;
+    },
+  ): Promise<MapboxGeocodeResult[]> {
+    const trimmed = query.trim();
+    if (!trimmed) return [];
+
+    const limit = Math.min(Math.max(options.limit ?? 1, 1), 5);
     const params = new URLSearchParams({
       access_token: this.accessToken,
       limit: String(limit),
-      autocomplete: "false",
+      autocomplete: options.autocomplete ? "true" : "false",
     });
-    if (options?.country?.trim()) {
+    if (options.country?.trim()) {
       // ISO 3166-1 alpha-2; Mapbox accepts comma-separated list.
       params.set("country", options.country.trim().toLowerCase());
     }
@@ -84,37 +115,43 @@ export class MapboxClient {
       Array.isArray((payload as { features?: unknown }).features)
         ? ((payload as { features: unknown[] }).features)
         : [];
-    const first = features[0];
-    if (first == null || typeof first !== "object") return null;
 
-    const feature = first as {
-      center?: unknown;
-      place_name?: unknown;
-      relevance?: unknown;
-      text?: unknown;
-    };
-    const center = Array.isArray(feature.center) ? feature.center : null;
-    const lng = typeof center?.[0] === "number" ? center[0] : Number(center?.[0]);
-    const lat = typeof center?.[1] === "number" ? center[1] : Number(center?.[1]);
-    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return null;
+    const out: MapboxGeocodeResult[] = [];
+    for (const entry of features) {
+      if (entry == null || typeof entry !== "object") continue;
+      const feature = entry as {
+        center?: unknown;
+        place_name?: unknown;
+        relevance?: unknown;
+        text?: unknown;
+      };
+      const center = Array.isArray(feature.center) ? feature.center : null;
+      const lng =
+        typeof center?.[0] === "number" ? center[0] : Number(center?.[0]);
+      const lat =
+        typeof center?.[1] === "number" ? center[1] : Number(center?.[1]);
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) continue;
 
-    const placeName =
-      typeof feature.place_name === "string" && feature.place_name.trim()
-        ? feature.place_name.trim()
-        : typeof feature.text === "string" && feature.text.trim()
-          ? feature.text.trim()
-          : null;
+      const placeName =
+        typeof feature.place_name === "string" && feature.place_name.trim()
+          ? feature.place_name.trim()
+          : typeof feature.text === "string" && feature.text.trim()
+            ? feature.text.trim()
+            : null;
 
-    return {
-      latitude: lat,
-      longitude: lng,
-      formatted: placeName ?? trimmed,
-      relevance:
-        typeof feature.relevance === "number" && Number.isFinite(feature.relevance)
-          ? feature.relevance
-          : null,
-      placeName,
-    };
+      out.push({
+        latitude: lat,
+        longitude: lng,
+        formatted: placeName ?? trimmed,
+        relevance:
+          typeof feature.relevance === "number" &&
+          Number.isFinite(feature.relevance)
+            ? feature.relevance
+            : null,
+        placeName,
+      });
+    }
+    return out;
   }
 
   /**

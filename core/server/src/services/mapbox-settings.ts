@@ -73,9 +73,17 @@ function requireMapboxClient(workspaceId: string): Promise<MapboxClient> {
 export async function geocodeQuery(
   workspaceId: string,
   query: string,
-  options?: { country?: string },
+  options?: { country?: string; limit?: number },
 ): Promise<MapboxGeocodeResult | null> {
   const client = await requireMapboxClient(workspaceId);
+  const limit = options?.limit ?? 1;
+  if (limit > 1) {
+    const results = await client.geocodeSuggest(query, {
+      country: options?.country,
+      limit,
+    });
+    return results[0] ?? null;
+  }
   const result = await client.geocodeForward(query, {
     country: options?.country,
   });
@@ -87,6 +95,19 @@ export async function geocodeQuery(
     relevance: result.relevance,
     placeName: result.placeName,
   };
+}
+
+/** Autocomplete suggestions for address pickers (Mapbox `autocomplete=true`). */
+export async function geocodeSuggest(
+  workspaceId: string,
+  query: string,
+  options?: { country?: string; limit?: number },
+): Promise<MapboxGeocodeResult[]> {
+  const client = await requireMapboxClient(workspaceId);
+  return client.geocodeSuggest(query, {
+    country: options?.country,
+    limit: options?.limit ?? 5,
+  });
 }
 
 export async function fetchStaticMapPng(
