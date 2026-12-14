@@ -1023,9 +1023,20 @@ function recurringEventIdFromRaw(raw: unknown): string | null {
   return typeof value === "string" && value.trim() ? value.trim() : null;
 }
 
+function recurrenceFromRaw(raw: unknown): string[] | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const value = (raw as Record<string, unknown>).recurrence;
+  if (!Array.isArray(value)) return null;
+  const lines = value.filter(
+    (line): line is string => typeof line === "string" && line.trim().length > 0,
+  );
+  return lines.length > 0 ? lines : null;
+}
+
 function toExternalEvent(
   row: typeof externalCalendarEvents.$inferSelect,
   linkedMeetingId: string | null = null,
+  recurrence: string[] | null = recurrenceFromRaw(row.raw),
 ): ExternalCalendarEvent {
   return {
     id: row.id,
@@ -1046,6 +1057,7 @@ function toExternalEvent(
     endDate: row.endDate,
     updatedAt: row.updatedAt.toISOString(),
     linkedMeetingId,
+    recurrence,
   };
 }
 
@@ -1158,7 +1170,52 @@ export async function getExternalCalendarEvent(
     )
     .limit(1);
 
-  return toExternalEvent(row, link?.meetingId ?? null);
+  let recurrence = recurrenceFromRaw(row.raw);
+  const masterId = recurringEventIdFromRaw(row.raw);
+  if (
+    !recurrence &&
+    masterId &&
+    row.provider === GOOGLE_CALENDAR_PROVIDER &&
+    row.calendarId?.trim()
+  ) {
+    // Prefer a locally synced master row (avoids a Google round-trip).
+    const [masterRow] = await db
+      .select()
+      .from(externalCalendarEvents)
+      .where(
+        and(
+          eq(externalCalendarEvents.workspaceId, workspaceId),
+          eq(externalCalendarEvents.provider, GOOGLE_CALENDAR_PROVIDER),
+          eq(externalCalendarEvents.calendarId, row.calendarId),
+          eq(externalCalendarEvents.externalId, masterId),
+          isNull(externalCalendarEvents.deletedAt),
+        ),
+      )
+      .limit(1);
+    recurrence = recurrenceFromRaw(masterRow?.raw ?? null);
+
+    if (!recurrence) {
+      try {
+        const accessToken = await getGoogleCalendarAccessToken(workspaceId);
+        const client = new GoogleCalendarClient(accessToken);
+        const master = await client.getEvent({
+          calendarId: row.calendarId,
+          eventId: masterId,
+        });
+        const lines = Array.isArray(master.recurrence)
+          ? master.recurrence.filter(
+              (line): line is string =>
+                typeof line === "string" && line.trim().length > 0,
+            )
+          : [];
+        recurrence = lines.length > 0 ? lines : null;
+      } catch {
+        recurrence = null;
+      }
+    }
+  }
+
+  return toExternalEvent(row, link?.meetingId ?? null, recurrence);
 }
 
 export type UpdateExternalCalendarEventPatch = {

@@ -872,6 +872,11 @@ export const externalCalendarEventSchema = z.object({
   updatedAt: isoDateSchema,
   /** Backster meeting notes shell linked to this Google (etc.) block, if any. */
   linkedMeetingId: z.string().nullable().optional(),
+  /**
+   * Google RRULE / EXDATE lines from the series master (resolved on GET when
+   * this row is an instance).
+   */
+  recurrence: z.array(z.string().min(1)).nullable().optional(),
 });
 
 export const listExternalCalendarEventsQuerySchema = z.object({
