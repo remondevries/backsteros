@@ -1099,11 +1099,34 @@ function recurrenceFromRaw(raw: unknown): string[] | null {
   return lines.length > 0 ? lines : null;
 }
 
+function organizerFromRaw(raw: unknown): {
+  email: string | null;
+  displayName: string | null;
+} {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) {
+    return { email: null, displayName: null };
+  }
+  const organizer = (raw as { organizer?: unknown }).organizer;
+  if (!organizer || typeof organizer !== "object" || Array.isArray(organizer)) {
+    return { email: null, displayName: null };
+  }
+  const emailRaw = (organizer as { email?: unknown }).email;
+  const nameRaw = (organizer as { displayName?: unknown }).displayName;
+  const email =
+    typeof emailRaw === "string" && emailRaw.trim()
+      ? emailRaw.trim()
+      : null;
+  const displayName =
+    typeof nameRaw === "string" && nameRaw.trim() ? nameRaw.trim() : null;
+  return { email, displayName };
+}
+
 function toExternalEvent(
   row: typeof externalCalendarEvents.$inferSelect,
   linkedMeetingId: string | null = null,
   recurrence: string[] | null = recurrenceFromRaw(row.raw),
 ): ExternalCalendarEvent {
+  const organizer = organizerFromRaw(row.raw);
   return {
     id: row.id,
     provider: row.provider,
@@ -1123,6 +1146,8 @@ function toExternalEvent(
     endDate: row.endDate,
     updatedAt: row.updatedAt.toISOString(),
     linkedMeetingId,
+    organizerEmail: organizer.email,
+    organizerDisplayName: organizer.displayName,
     recurrence,
   };
 }

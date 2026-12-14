@@ -1019,11 +1019,25 @@ async function ensureMeetingForExternalCalendarEventOnce(
   return { meeting: toMeeting(created), created: true, row: created };
 }
 
+/** Wall-clock start for series/following fan-out (timed or all-day). */
+function externalEventStartMs(row: {
+  startAt: Date | null;
+  startDate: string | null;
+}): number | null {
+  if (row.startAt instanceof Date && Number.isFinite(row.startAt.getTime())) {
+    return row.startAt.getTime();
+  }
+  const day = row.startDate?.trim();
+  if (!day) return null;
+  const ms = Date.parse(`${day}T00:00:00.000Z`);
+  return Number.isFinite(ms) ? ms : null;
+}
+
 /**
  * Get or lazily create the Backster meeting shell for a synced Google event.
  * Idempotent on `external_calendar_events.id` — no convert button required.
- * When `applyToSeries` is set, also ensures siblings that share `icalUid`
- * with project/labels/format/attendees only.
+ * When `seriesApplyScope` is following/series (or legacy `applyToSeries`),
+ * also ensures siblings that share `icalUid` with project/labels/format/attendees only.
  */
 export async function ensureMeetingForExternalCalendarEvent(
   workspaceId: string,
@@ -1031,7 +1045,11 @@ export async function ensureMeetingForExternalCalendarEvent(
   input: EnsureMeetingForExternalCalendarEventInput = {},
   executor: DbExecutor = db,
 ): Promise<{ meeting: Meeting; created: boolean; row: DbMeeting }> {
-  const { applyToSeries: _applyToSeries, ...onceInput } = input;
+  const {
+    applyToSeries: _applyToSeries,
+    seriesApplyScope: _seriesApplyScope,
+    ...onceInput
+  } = input;
   const result = await ensureMeetingForExternalCalendarEventOnce(
     workspaceId,
     externalEventIdOrRaw,
@@ -1039,7 +1057,10 @@ export async function ensureMeetingForExternalCalendarEvent(
     executor,
   );
 
-  if (!input.applyToSeries) {
+  const scope =
+    input.seriesApplyScope ??
+    (input.applyToSeries === true ? "series" : "this");
+  if (scope === "this") {
     return result;
   }
 
@@ -1056,7 +1077,10 @@ export async function ensureMeetingForExternalCalendarEvent(
   const [primaryEvent] = await executor
     .select({
       id: externalCalendarEvents.id,
+      calendarId: externalCalendarEvents.calendarId,
       icalUid: externalCalendarEvents.icalUid,
+      startAt: externalCalendarEvents.startAt,
+      startDate: externalCalendarEvents.startDate,
     })
     .from(externalCalendarEvents)
     .where(
@@ -1069,28 +1093,50 @@ export async function ensureMeetingForExternalCalendarEvent(
     .limit(1);
 
   const icalUid = primaryEvent?.icalUid?.trim();
-  if (!icalUid) {
+  const primaryCalendarId = primaryEvent?.calendarId?.trim() || "";
+  if (!icalUid || !primaryCalendarId) {
     return result;
   }
 
+  // Same calendar only — invitee sync copies (e.g. Work series mirrored onto
+  // Personal) share icalUid but must not receive series enrichment or steal the
+  // home calendar badge after a guest push.
   const siblings = await executor
-    .select({ id: externalCalendarEvents.id })
+    .select({
+      id: externalCalendarEvents.id,
+      startAt: externalCalendarEvents.startAt,
+      startDate: externalCalendarEvents.startDate,
+    })
     .from(externalCalendarEvents)
     .where(
       and(
         eq(externalCalendarEvents.workspaceId, workspaceId),
         eq(externalCalendarEvents.icalUid, icalUid),
+        eq(externalCalendarEvents.calendarId, primaryCalendarId),
         isNull(externalCalendarEvents.deletedAt),
         ne(externalCalendarEvents.id, primaryEventId),
       ),
     );
 
+  const primaryStartMs = primaryEvent
+    ? externalEventStartMs(primaryEvent)
+    : null;
+  const targets =
+    scope === "following" && primaryStartMs != null
+      ? siblings.filter((sibling) => {
+          const startMs = externalEventStartMs(sibling);
+          // Unknown start → include (same as Firm optimistic following paint).
+          if (startMs == null) return true;
+          return startMs >= primaryStartMs;
+        })
+      : siblings;
+
   // Series fan-out is Backster enrichment only — never sync Google guests per
   // sibling (that timed out at ~100+ occurrences and left partial attendee sets).
   const seriesWrite: MeetingWriteOptions = { skipGoogleAttendeeSync: true };
   const SERIES_FANOUT_CONCURRENCY = 12;
-  for (let i = 0; i < siblings.length; i += SERIES_FANOUT_CONCURRENCY) {
-    const batch = siblings.slice(i, i + SERIES_FANOUT_CONCURRENCY);
+  for (let i = 0; i < targets.length; i += SERIES_FANOUT_CONCURRENCY) {
+    const batch = targets.slice(i, i + SERIES_FANOUT_CONCURRENCY);
     await Promise.all(
       batch.map(async (sibling) => {
         try {

@@ -888,6 +888,9 @@ export const externalCalendarEventSchema = z.object({
   updatedAt: isoDateSchema,
   /** Backster meeting notes shell linked to this Google (etc.) block, if any. */
   linkedMeetingId: z.string().nullable().optional(),
+  /** Google organizer email from raw — used to pick the home calendar vs invitee copies. */
+  organizerEmail: z.string().nullable().optional(),
+  organizerDisplayName: z.string().nullable().optional(),
   /**
    * Google RRULE / EXDATE lines from the series master (resolved on GET when
    * this row is an instance).

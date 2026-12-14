@@ -321,10 +321,15 @@ export const ensureMeetingForExternalCalendarEventSchema = z.object({
   trackedDurationSeconds: z.number().int().nonnegative().nullable().optional(),
   /**
    * When true, also apply project/labels/format/attendees to other synced
-   * occurrences that share this event's icalUid. Never fans out summary,
-   * notes, recording, or transcription.
+   * occurrences that share this event's icalUid (same as seriesApplyScope
+   * "series"). Never fans out summary, notes, recording, or transcription.
    */
   applyToSeries: z.boolean().optional(),
+  /**
+   * Prefer over applyToSeries: this (no fan-out) / following (on/after this
+   * occurrence's start) / series (every synced icalUid sibling).
+   */
+  seriesApplyScope: z.enum(["this", "following", "series"]).optional(),
 });
 
 export const ensureMeetingForExternalCalendarEventResultSchema = z.object({

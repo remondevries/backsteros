@@ -341,7 +341,7 @@ test("ensure-meeting: creates shell from Google event and is idempotent", async 
   }
 });
 
-test("external calendar event exposes icalUid and recurringEventId", async () => {
+test("external calendar event exposes icalUid, recurringEventId, and organizer", async () => {
   const app = createApp();
   const ctx = await seed();
   try {
@@ -349,7 +349,13 @@ test("external calendar event exposes icalUid and recurringEventId", async () =>
       .update(externalCalendarEvents)
       .set({
         icalUid: "series-uid@google.com",
-        raw: { recurringEventId: "series-master-1" },
+        raw: {
+          recurringEventId: "series-master-1",
+          organizer: {
+            email: "remon@lemo-design.com",
+            displayName: "Remon Work",
+          },
+        },
       })
       .where(eq(externalCalendarEvents.id, ctx.hashedId));
 
@@ -366,6 +372,8 @@ test("external calendar event exposes icalUid and recurringEventId", async () =>
     assert.equal(events?.length, 1);
     assert.equal(events?.[0]?.icalUid, "series-uid@google.com");
     assert.equal(events?.[0]?.recurringEventId, "series-master-1");
+    assert.equal(events?.[0]?.organizerEmail, "remon@lemo-design.com");
+    assert.equal(events?.[0]?.organizerDisplayName, "Remon Work");
     assert.equal(events?.[0]?.id, ctx.hashedId);
   } finally {
     await cleanup(ctx.workspaceId, ctx.userId);
@@ -438,6 +446,100 @@ test("ensure-meeting applyToSeries fans out project/format only", async () => {
     assert.notEqual(siblingMeeting?.notes, "Only this occurrence");
     assert.notEqual(siblingMeeting?.summary, "Primary summary");
     assert.notEqual(siblingMeeting?.id, primaryMeeting?.id);
+  } finally {
+    await cleanup(ctx.workspaceId, ctx.userId);
+  }
+});
+
+test("ensure-meeting seriesApplyScope following skips past siblings", async () => {
+  const app = createApp();
+  const ctx = await seed();
+  const seriesUid = "recurring-following@google.com";
+  const pastRawId = "pastgcalrawid0000000000001";
+  const pastHashedId = externalCalendarEventId(
+    ctx.workspaceId,
+    GOOGLE_CALENDAR_PROVIDER,
+    ctx.calendarId,
+    pastRawId,
+  );
+  try {
+    await db.insert(externalCalendarEvents).values({
+      id: pastHashedId,
+      workspaceId: ctx.workspaceId,
+      provider: GOOGLE_CALENDAR_PROVIDER,
+      calendarId: ctx.calendarId,
+      externalId: pastRawId,
+      title: "Past occurrence",
+      icalUid: seriesUid,
+      raw: { recurringEventId: "series-master-following" },
+      startAt: new Date("2026-10-10T18:00:00.000Z"),
+      endAt: new Date("2026-10-10T19:00:00.000Z"),
+    });
+    await db
+      .update(externalCalendarEvents)
+      .set({
+        icalUid: seriesUid,
+        raw: { recurringEventId: "series-master-following" },
+      })
+      .where(eq(externalCalendarEvents.id, ctx.hashedId));
+    await db
+      .update(externalCalendarEvents)
+      .set({
+        icalUid: seriesUid,
+        raw: { recurringEventId: "series-master-following" },
+      })
+      .where(eq(externalCalendarEvents.id, ctx.otherHashedId));
+
+    const attendeeIds = ["contact-following-a"];
+    const primary = await json(
+      app,
+      `/api/v1/external-calendar-events/${ctx.hashedId}/ensure-meeting`,
+      ctx.secret,
+      {
+        method: "POST",
+        body: JSON.stringify({
+          attendeeContactIds: attendeeIds,
+          seriesApplyScope: "following",
+        }),
+      },
+    );
+    assert.equal(primary.status, 200, JSON.stringify(primary.body));
+    const primaryMeeting = primary.body?.meeting as
+      | Record<string, unknown>
+      | undefined;
+    assert.deepEqual(primaryMeeting?.attendeeContactIds, attendeeIds);
+
+    const futureGet = await json(
+      app,
+      `/api/v1/external-calendar-events/${ctx.otherHashedId}/ensure-meeting`,
+      ctx.secret,
+      { method: "POST", body: JSON.stringify({}) },
+    );
+    assert.equal(futureGet.status, 200, JSON.stringify(futureGet.body));
+    const futureMeeting = futureGet.body?.meeting as
+      | Record<string, unknown>
+      | undefined;
+    assert.equal(futureGet.body?.created, false);
+    assert.deepEqual(futureMeeting?.attendeeContactIds, attendeeIds);
+
+    const pastGet = await json(
+      app,
+      `/api/v1/external-calendar-events/${pastHashedId}/ensure-meeting`,
+      ctx.secret,
+      { method: "POST", body: JSON.stringify({}) },
+    );
+    // Past sibling was never ensured by following fan-out → enrichment required.
+    assert.notEqual(pastGet.status, 200, JSON.stringify(pastGet.body));
+    assert.notEqual(pastGet.body?.created, true);
+    const pastMeeting = pastGet.body?.meeting as
+      | Record<string, unknown>
+      | undefined;
+    assert.ok(
+      pastMeeting == null ||
+        !Array.isArray(pastMeeting.attendeeContactIds) ||
+        pastMeeting.attendeeContactIds.length === 0,
+      JSON.stringify(pastGet.body),
+    );
   } finally {
     await cleanup(ctx.workspaceId, ctx.userId);
   }
