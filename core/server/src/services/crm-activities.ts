@@ -257,6 +257,10 @@ export async function syncMeetingCrmActivities(
     });
   }
 
+  // Include soft-deleted rows: meeting CRM ids are deterministic, so a prior
+  // soft-delete must restore (deletedAt=null) instead of INSERT → pkey 23505.
+  // Series fan-out was aborting siblings on that conflict and leaving
+  // attendeeContactIds only on the opened occurrence.
   const existing = await executor
     .select()
     .from(crmActivities)
@@ -265,7 +269,6 @@ export async function syncMeetingCrmActivities(
         eq(crmActivities.workspaceId, workspaceId),
         eq(crmActivities.meetingId, input.meetingId),
         eq(crmActivities.kind, "meeting"),
-        isNull(crmActivities.deletedAt),
       ),
     );
 
@@ -275,6 +278,7 @@ export async function syncMeetingCrmActivities(
   const now = new Date();
 
   for (const row of existing) {
+    if (row.deletedAt != null) continue;
     const key = `${row.subjectType}:${row.subjectId}`;
     if (!desiredKeys.has(key)) {
       await executor
@@ -301,22 +305,37 @@ export async function syncMeetingCrmActivities(
         .where(eq(crmActivities.id, match.id));
       continue;
     }
-    await executor.insert(crmActivities).values({
-      id: meetingCrmActivityId(
-        input.meetingId,
-        subject.subjectType,
-        subject.subjectId,
-      ),
-      workspaceId,
-      subjectType: subject.subjectType,
-      subjectId: subject.subjectId,
-      kind: "meeting",
-      body: null,
-      bodyPreview: null,
-      meetingId: input.meetingId,
-      occurredAt: input.startAt,
-      createdBy: null,
-    });
+    const id = meetingCrmActivityId(
+      input.meetingId,
+      subject.subjectType,
+      subject.subjectId,
+    );
+    await executor
+      .insert(crmActivities)
+      .values({
+        id,
+        workspaceId,
+        subjectType: subject.subjectType,
+        subjectId: subject.subjectId,
+        kind: "meeting",
+        body: null,
+        bodyPreview: null,
+        meetingId: input.meetingId,
+        occurredAt: input.startAt,
+        createdBy: null,
+      })
+      .onConflictDoUpdate({
+        target: crmActivities.id,
+        set: {
+          occurredAt: input.startAt,
+          updatedAt: now,
+          deletedAt: null,
+          meetingId: input.meetingId,
+          subjectType: subject.subjectType,
+          subjectId: subject.subjectId,
+          kind: "meeting",
+        },
+      });
   }
 }
 

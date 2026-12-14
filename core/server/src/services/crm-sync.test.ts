@@ -91,6 +91,36 @@ describe("CRM unified sync pipeline", () => {
     assert.equal(a.length, 21);
   });
 
+  it("restores soft-deleted meeting CRM rows instead of blind insert", () => {
+    const src = readModuleSource(
+      join(dirname(fileURLToPath(import.meta.url)), "crm-activities.ts"),
+      "utf8",
+    );
+    const syncStart = src.indexOf("export async function syncMeetingCrmActivities");
+    assert.ok(syncStart >= 0);
+    const syncEnd = src.indexOf("\nexport async function", syncStart + 1);
+    const syncBody = src.slice(syncStart, syncEnd > syncStart ? syncEnd : undefined);
+    assert.ok(
+      syncBody.includes("onConflictDoUpdate"),
+      "syncMeetingCrmActivities must upsert on id so soft-deleted rows restore",
+    );
+    assert.ok(
+      syncBody.includes("deletedAt: null"),
+      "syncMeetingCrmActivities must clear deletedAt when restoring subjects",
+    );
+    // Existing-row load for the sync loop must not filter deleted_at IS NULL —
+    // that miss caused crm_activities_pkey on series attendee fan-out.
+    const existingSelect = syncBody.match(
+      /const existing = await executor[\s\S]*?\.where\(\s*and\(([\s\S]*?)\)\s*,?\s*\)/,
+    );
+    assert.ok(existingSelect, "expected existing CRM select in syncMeetingCrmActivities");
+    assert.equal(
+      existingSelect[1].includes("isNull(crmActivities.deletedAt)"),
+      false,
+      "existing CRM select must include soft-deleted rows",
+    );
+  });
+
   it("publishes PowerSync tombstones (no deleted_at IS NULL filter)", () => {
     const yaml = readModuleSource(
       join(
