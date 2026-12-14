@@ -417,12 +417,18 @@ function scheduleFromExternalEvent(event: DbExternalCalendarEvent): {
   };
 }
 
+type MeetingWriteOptions = {
+  /** Skip Google Calendar guest sync (series fan-out is Backster-only). */
+  skipGoogleAttendeeSync?: boolean;
+};
+
 export async function createMeetingRow(
   workspaceId: string,
   input: CreateMeetingInput,
   id = newId(),
   executor: DbExecutor = db,
   number?: number,
+  options: MeetingWriteOptions = {},
 ): Promise<DbMeeting> {
   const externalCalendarEventId = await resolveExternalCalendarEventLink(
     workspaceId,
@@ -529,6 +535,7 @@ export async function createMeetingRow(
     executor,
   );
   if (
+    !options.skipGoogleAttendeeSync &&
     created.externalCalendarEventId &&
     contactIdList(created.attendeeContactIds).length > 0
   ) {
@@ -690,6 +697,7 @@ export async function updateMeeting(
   id: string,
   input: UpdateMeetingInput,
   executor: DbExecutor = db,
+  options: MeetingWriteOptions = {},
 ): Promise<Meeting | null> {
   const existing = await getMeetingRow(workspaceId, id, executor);
   if (!existing) return null;
@@ -848,7 +856,11 @@ export async function updateMeeting(
     organizationId: row.organizationId,
   }, executor);
 
-  if (input.attendeeContactIds !== undefined && row.externalCalendarEventId) {
+  if (
+    !options.skipGoogleAttendeeSync &&
+    input.attendeeContactIds !== undefined &&
+    row.externalCalendarEventId
+  ) {
     await pushAttendeesToGoogleQuietly(
       workspaceId,
       row,
@@ -899,6 +911,7 @@ async function ensureMeetingForExternalCalendarEventOnce(
   externalEventIdOrRaw: string,
   input: EnsureMeetingForExternalCalendarEventInput = {},
   executor: DbExecutor = db,
+  options: MeetingWriteOptions = {},
 ): Promise<{ meeting: Meeting; created: boolean; row: DbMeeting }> {
   const resolvedId = await resolveExternalCalendarEventLink(
     workspaceId,
@@ -961,6 +974,7 @@ async function ensureMeetingForExternalCalendarEventOnce(
         trackedDurationSeconds: input.trackedDurationSeconds,
       },
       executor,
+      options,
     );
     const row =
       (updated
@@ -999,6 +1013,8 @@ async function ensureMeetingForExternalCalendarEventOnce(
     },
     input.id?.trim() || newId(),
     executor,
+    undefined,
+    options,
   );
   return { meeting: toMeeting(created), created: true, row: created };
 }
@@ -1069,21 +1085,31 @@ export async function ensureMeetingForExternalCalendarEvent(
       ),
     );
 
-  for (const sibling of siblings) {
-    try {
-      await ensureMeetingForExternalCalendarEventOnce(
-        workspaceId,
-        sibling.id,
-        seriesPatch,
-        executor,
-      );
-    } catch (error) {
-      console.warn(
-        "[meetings] applyToSeries sibling ensure failed:",
-        sibling.id,
-        error instanceof Error ? error.message : error,
-      );
-    }
+  // Series fan-out is Backster enrichment only — never sync Google guests per
+  // sibling (that timed out at ~100+ occurrences and left partial attendee sets).
+  const seriesWrite: MeetingWriteOptions = { skipGoogleAttendeeSync: true };
+  const SERIES_FANOUT_CONCURRENCY = 12;
+  for (let i = 0; i < siblings.length; i += SERIES_FANOUT_CONCURRENCY) {
+    const batch = siblings.slice(i, i + SERIES_FANOUT_CONCURRENCY);
+    await Promise.all(
+      batch.map(async (sibling) => {
+        try {
+          await ensureMeetingForExternalCalendarEventOnce(
+            workspaceId,
+            sibling.id,
+            seriesPatch,
+            executor,
+            seriesWrite,
+          );
+        } catch (error) {
+          console.warn(
+            "[meetings] applyToSeries sibling ensure failed:",
+            sibling.id,
+            error instanceof Error ? error.message : error,
+          );
+        }
+      }),
+    );
   }
 
   return result;

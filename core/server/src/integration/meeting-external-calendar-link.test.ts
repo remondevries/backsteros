@@ -392,6 +392,7 @@ test("ensure-meeting applyToSeries fans out project/format only", async () => {
       })
       .where(eq(externalCalendarEvents.id, ctx.otherHashedId));
 
+    const attendeeIds = ["contact-series-a", "contact-series-b"];
     const primary = await json(
       app,
       `/api/v1/external-calendar-events/${ctx.hashedId}/ensure-meeting`,
@@ -401,6 +402,7 @@ test("ensure-meeting applyToSeries fans out project/format only", async () => {
         body: JSON.stringify({
           format: "video_call",
           projectId: null,
+          attendeeContactIds: attendeeIds,
           notes: "Only this occurrence",
           summary: "Primary summary",
           applyToSeries: true,
@@ -413,6 +415,7 @@ test("ensure-meeting applyToSeries fans out project/format only", async () => {
       | Record<string, unknown>
       | undefined;
     assert.equal(primaryMeeting?.format, "video_call");
+    assert.deepEqual(primaryMeeting?.attendeeContactIds, attendeeIds);
     assert.equal(primaryMeeting?.notes, "Only this occurrence");
     assert.equal(primaryMeeting?.summary, "Primary summary");
 
@@ -431,6 +434,7 @@ test("ensure-meeting applyToSeries fans out project/format only", async () => {
       | undefined;
     assert.equal(siblingGet.body?.created, false);
     assert.equal(siblingMeeting?.format, "video_call");
+    assert.deepEqual(siblingMeeting?.attendeeContactIds, attendeeIds);
     assert.notEqual(siblingMeeting?.notes, "Only this occurrence");
     assert.notEqual(siblingMeeting?.summary, "Primary summary");
     assert.notEqual(siblingMeeting?.id, primaryMeeting?.id);
