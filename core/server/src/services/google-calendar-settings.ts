@@ -750,8 +750,13 @@ async function syncGoogleCalendarUnlocked(
   }
 
   // Soft-delete previously synced Google events in the window that vanished.
+  // Keep series masters: listEvents uses singleEvents=true so masters never
+  // appear in seenIds, but Firm Repeat hydrate fans in RRULE from them.
   const existing = await db
-    .select({ id: externalCalendarEvents.id })
+    .select({
+      id: externalCalendarEvents.id,
+      raw: externalCalendarEvents.raw,
+    })
     .from(externalCalendarEvents)
     .where(
       and(
@@ -776,6 +781,7 @@ async function syncGoogleCalendarUnlocked(
   const nowDate = new Date();
   for (const rowEvent of existing) {
     if (seenIds.has(rowEvent.id)) continue;
+    if (recurrenceFromRaw(rowEvent.raw)) continue;
     await db
       .update(externalCalendarEvents)
       .set({ deletedAt: nowDate, updatedAt: nowDate })
@@ -1178,8 +1184,8 @@ export async function getExternalCalendarEvent(
     row.provider === GOOGLE_CALENDAR_PROVIDER &&
     row.calendarId?.trim()
   ) {
-    // Prefer a locally synced master row (avoids a Google round-trip).
-    const [masterRow] = await db
+    // Prefer a locally synced master (live, then soft-deleted) before Google.
+    const masterRows = await db
       .select()
       .from(externalCalendarEvents)
       .where(
@@ -1188,11 +1194,12 @@ export async function getExternalCalendarEvent(
           eq(externalCalendarEvents.provider, GOOGLE_CALENDAR_PROVIDER),
           eq(externalCalendarEvents.calendarId, row.calendarId),
           eq(externalCalendarEvents.externalId, masterId),
-          isNull(externalCalendarEvents.deletedAt),
         ),
       )
-      .limit(1);
-    recurrence = recurrenceFromRaw(masterRow?.raw ?? null);
+      .limit(2);
+    const liveMaster = masterRows.find((candidate) => candidate.deletedAt == null);
+    const deletedMaster = masterRows.find((candidate) => candidate.deletedAt != null);
+    recurrence = recurrenceFromRaw(liveMaster?.raw ?? null);
 
     if (!recurrence) {
       try {
@@ -1212,6 +1219,10 @@ export async function getExternalCalendarEvent(
       } catch {
         recurrence = null;
       }
+    }
+
+    if (!recurrence) {
+      recurrence = recurrenceFromRaw(deletedMaster?.raw ?? null);
     }
   }
 

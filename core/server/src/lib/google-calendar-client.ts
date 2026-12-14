@@ -99,6 +99,8 @@ export type GoogleCalendarEvent = {
   transparency?: string;
   visibility?: string;
   recurringEventId?: string;
+  /** RRULE / EXDATE lines on the series master. */
+  recurrence?: string[];
 };
 
 /** Prefer street location; else Meet/conference join URL for Firm video chips. */
@@ -386,6 +388,22 @@ export class GoogleCalendarClient {
       resourceId: json.resourceId?.trim() || "",
       expiration: json.expiration?.trim() || null,
     };
+  }
+
+  /**
+   * Fetch a single event (master or instance).
+   * https://developers.google.com/calendar/api/v3/reference/events/get
+   */
+  async getEvent(input: {
+    calendarId: string;
+    eventId: string;
+  }): Promise<GoogleCalendarEvent> {
+    const calendarId = encodeURIComponent(input.calendarId);
+    const eventId = encodeURIComponent(input.eventId);
+    return this.request<GoogleCalendarEvent>(
+      `/calendars/${calendarId}/events/${eventId}`,
+      { conferenceDataVersion: "1" },
+    );
   }
 
   /**
