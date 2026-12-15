@@ -4,6 +4,9 @@
  *
  * Policy: strip on outbound replication; on apply, never take the peer's
  * vaultPath — preserve the local value (or env on cloud for display only).
+ *
+ * Shared prefs such as `firmUi` (Firm collapse/expand chrome) are intentionally
+ * absent here so they replicate between local and cloud cores.
  */
 export const MACHINE_LOCAL_SETTINGS_KEYS = ["vaultPath"] as const;
 

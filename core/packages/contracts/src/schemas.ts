@@ -671,6 +671,9 @@ export {
   deleteDevicePushTokenSchema,
   settingsSchema,
   settingsResponseSchema,
+  firmUiCollapsedMapSchema,
+  firmUiSettingsSchema,
+  normalizeFirmUiSettings,
   cursorSettingsSchema,
   agentPtyConnectionSchema,
   updateCursorSettingsSchema,
@@ -823,6 +826,7 @@ export {
   fileTaskCallbackPollSchema,
 } from "./schemas/integrations.js";
 export type {
+  FirmUiSettings,
   CursorSettings,
   AgentPtyConnection,
   UpdateCursorSettingsInput,

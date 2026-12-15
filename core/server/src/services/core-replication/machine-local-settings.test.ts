@@ -8,6 +8,19 @@ import {
 } from "./machine-local-settings.js";
 
 describe("machine-local settings", () => {
+  it("keeps firmUi when stripping machine-local keys", () => {
+    const next = stripMachineLocalSettingsFields({
+      firmUi: { collapsed: { "shell:sidebar": true } },
+      vaultPath: "/Users/remon/BacksterOS",
+      locale: "nl",
+    });
+    assert.deepEqual(next.firmUi, {
+      collapsed: { "shell:sidebar": true },
+    });
+    assert.equal(next.locale, "nl");
+    assert.equal("vaultPath" in next, false);
+  });
+
   it("strips vaultPath from outbound settings", () => {
     assert.deepEqual(
       stripMachineLocalSettingsFields({

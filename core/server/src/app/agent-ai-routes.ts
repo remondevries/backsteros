@@ -7,6 +7,7 @@ import { z } from "zod";
 import {
   spellcheckRequestSchema,
   researchRequestSchema,
+  normalizeFirmUiSettings,
 } from "@backsteros/contracts";
 import {
   AgentPtyUnavailableError,
@@ -134,6 +135,13 @@ export function registerAgentAiRoutes(app: Hono) {
     const parsed = z.record(z.unknown()).safeParse(await c.req.json());
     if (!parsed.success) return c.json({ error: "Invalid settings", code: "bad_request" }, 400);
     const sanitized = sanitizeWorkspaceSettings(parsed.data);
+    // firmUi is shared Firm chrome prefs — normalize nested shape, keep replicating
+    // (unlike machine-local vaultPath which is stripped for cloud).
+    if ("firmUi" in sanitized) {
+      const firmUi = normalizeFirmUiSettings(sanitized.firmUi);
+      if (firmUi === undefined) delete sanitized.firmUi;
+      else sanitized.firmUi = firmUi;
+    }
     if (process.env.CORE_REPLICATION_ROLE?.trim().toLowerCase() === "cloud") {
       delete sanitized.vaultPath;
     }

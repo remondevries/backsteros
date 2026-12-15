@@ -15,6 +15,54 @@ export const settingsSchema = z.record(z.unknown());
 
 export const settingsResponseSchema = z.object({ settings: settingsSchema });
 
+/**
+ * Firm UI chrome prefs stored under workspace_settings.settings.firmUi.
+ * Replicates across local/cloud cores (not machine-local like vaultPath).
+ * Firm always PATCHes the full firmUi object (top-level settings merge is shallow).
+ */
+export const firmUiCollapsedMapSchema = z.record(z.boolean());
+
+export const firmUiSettingsSchema = z
+  .object({
+    /** true = collapsed; omit/false = use the client's defaultCollapsed. */
+    collapsed: firmUiCollapsedMapSchema.optional(),
+    /** ISO timestamp set after one-shot localStorage import. */
+    migratedFromLocalStorageAt: z.string().min(1).max(64).optional(),
+  })
+  .strict();
+
+export type FirmUiSettings = z.infer<typeof firmUiSettingsSchema>;
+
+/** Normalize/strip unknown nested junk from a firmUi patch value. */
+export function normalizeFirmUiSettings(value: unknown): FirmUiSettings | undefined {
+  if (value == null) return undefined;
+  const parsed = firmUiSettingsSchema.safeParse(value);
+  if (parsed.success) return parsed.data;
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return undefined;
+  }
+  const raw = value as Record<string, unknown>;
+  const collapsed: Record<string, boolean> = {};
+  if (raw.collapsed && typeof raw.collapsed === "object" && !Array.isArray(raw.collapsed)) {
+    for (const [key, flag] of Object.entries(
+      raw.collapsed as Record<string, unknown>,
+    )) {
+      if (typeof key === "string" && key.trim() && typeof flag === "boolean") {
+        collapsed[key] = flag;
+      }
+    }
+  }
+  const migrated =
+    typeof raw.migratedFromLocalStorageAt === "string" &&
+    raw.migratedFromLocalStorageAt.trim()
+      ? raw.migratedFromLocalStorageAt.trim()
+      : undefined;
+  const out: FirmUiSettings = {};
+  if (Object.keys(collapsed).length > 0) out.collapsed = collapsed;
+  if (migrated) out.migratedFromLocalStorageAt = migrated;
+  return out;
+}
+
 export const cursorSettingsSchema = z.object({
   apiKeyConfigured: z.boolean(),
   apiKeyPreview: z.string().nullable(),
