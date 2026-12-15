@@ -61,6 +61,30 @@ export function createApp() {
       crossOriginResourcePolicy: "cross-origin",
     }),
   );
+  /*
+   * CardDAV OPTIONS must advertise DAV/Allow. hono/cors short-circuits OPTIONS
+   * and drops those headers — macOS account verify then fails even when
+   * PROPFIND auth succeeds. Answer CardDAV OPTIONS before cors runs.
+   */
+  app.use("*", async (c, next) => {
+    if (c.req.method !== "OPTIONS") {
+      await next();
+      return;
+    }
+    const path = new URL(c.req.url).pathname;
+    const isCardDav =
+      path === "/.well-known/carddav" ||
+      path.startsWith("/dav") ||
+      path.startsWith("/principals");
+    if (!isCardDav) {
+      await next();
+      return;
+    }
+    return c.body(null, 204, {
+      Allow: "OPTIONS, GET, PUT, DELETE, PROPFIND, REPORT",
+      DAV: "1, 3, addressbook, sync-collection",
+    });
+  });
   app.use(
     "*",
     cors({

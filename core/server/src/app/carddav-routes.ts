@@ -514,7 +514,7 @@ async function propfindPrincipal(c: Context) {
   const requested = parseRequestedProps(body);
   const path = new URL(c.req.url).pathname;
   const href =
-    path.startsWith("/principals")
+    path.startsWith("/principals") || path.startsWith("/dav/principals")
       ? absoluteHref(path.endsWith("/") ? path : `${path}/`)
       : principalHref();
   cardDavLog(c, 207, {
@@ -540,11 +540,82 @@ async function propfindPrincipal(c: Context) {
   );
 }
 
-/** Root `/` — iOS probes here after well-known for current-user-principal. */
+/**
+ * `/.well-known/carddav` — discovery only.
+ * macOS AddressBookCore fails verify if this resource claims to *be* the
+ * principal (href rewritten to /dav/principals/me/). Answer with the
+ * request URI and point current-user-principal / principal-URL at me.
+ */
+async function propfindWellKnown(c: Context) {
+  const auth = c.get("auth") as AuthContext | undefined;
+  const body = await c.req.text();
+  const requested = parseRequestedProps(body);
+  const parts: string[] = [];
+  if (wantsProp(requested, "resourcetype")) {
+    parts.push("<D:resourcetype><D:collection/></D:resourcetype>");
+  }
+  if (wantsProp(requested, "current-user-principal")) {
+    parts.push(
+      `<D:current-user-principal><D:href>${xmlEscape(principalHref())}</D:href></D:current-user-principal>`,
+    );
+  }
+  if (wantsProp(requested, "principal-URL")) {
+    parts.push(
+      `<D:principal-URL><D:href>${xmlEscape(principalHref())}</D:href></D:principal-URL>`,
+    );
+  }
+  if (wantsProp(requested, "addressbook-home-set")) {
+    parts.push(
+      `<C:addressbook-home-set><D:href>${xmlEscape(homeSetHref())}</D:href></C:addressbook-home-set>`,
+    );
+  }
+  cardDavLog(c, 207, {
+    handler: "well-known",
+    auth: auth?.apiKeyName ?? auth?.kind ?? "ok",
+    props: [...requested].join(",") || "-",
+    href: absoluteHref("/.well-known/carddav"),
+  });
+  return c.body(
+    multistatus([
+      {
+        href: absoluteHref("/.well-known/carddav"),
+        propstats: [
+          {
+            status: "HTTP/1.1 200 OK",
+            propsXml: parts.join(""),
+          },
+        ],
+      },
+    ]),
+    207,
+    davHeaders(),
+  );
+}
+
+/** Root `/` — discovery bootstrap; never advertise `/` as a principal. */
 async function propfindRoot(c: Context) {
   const auth = c.get("auth") as AuthContext | undefined;
   const body = await c.req.text();
   const requested = parseRequestedProps(body);
+  const parts: string[] = [];
+  if (wantsProp(requested, "resourcetype")) {
+    parts.push("<D:resourcetype><D:collection/></D:resourcetype>");
+  }
+  if (wantsProp(requested, "current-user-principal")) {
+    parts.push(
+      `<D:current-user-principal><D:href>${xmlEscape(principalHref())}</D:href></D:current-user-principal>`,
+    );
+  }
+  if (wantsProp(requested, "principal-URL")) {
+    parts.push(
+      `<D:principal-URL><D:href>${xmlEscape(principalHref())}</D:href></D:principal-URL>`,
+    );
+  }
+  if (wantsProp(requested, "addressbook-home-set")) {
+    parts.push(
+      `<C:addressbook-home-set><D:href>${xmlEscape(homeSetHref())}</D:href></C:addressbook-home-set>`,
+    );
+  }
   cardDavLog(c, 207, {
     handler: "root",
     auth: auth?.apiKeyName ?? auth?.kind ?? "ok",
@@ -557,7 +628,7 @@ async function propfindRoot(c: Context) {
         propstats: [
           {
             status: "HTTP/1.1 200 OK",
-            propsXml: principalProps(requested),
+            propsXml: parts.join(""),
           },
         ],
       },
@@ -567,11 +638,12 @@ async function propfindRoot(c: Context) {
   );
 }
 
-/** `/principals/` collection — iOS often walks here looking for a principal child. */
+/** `/principals/` collection — iOS/macOS walk here looking for a principal child. */
 async function propfindPrincipalsCollection(c: Context) {
   const auth = c.get("auth") as AuthContext | undefined;
   const body = await c.req.text();
   const requested = parseRequestedProps(body);
+  const depth = depthHeader(c);
   const responses = [
     {
       href: absoluteHref("/principals/"),
@@ -593,6 +665,11 @@ async function propfindPrincipalsCollection(c: Context) {
                 `<D:current-user-principal><D:href>${xmlEscape(principalHref())}</D:href></D:current-user-principal>`,
               );
             }
+            if (wantsProp(requested, "principal-URL")) {
+              parts.push(
+                `<D:principal-URL><D:href>${xmlEscape(principalHref())}</D:href></D:principal-URL>`,
+              );
+            }
             if (wantsProp(requested, "addressbook-home-set")) {
               parts.push(
                 `<C:addressbook-home-set><D:href>${xmlEscape(homeSetHref())}</D:href></C:addressbook-home-set>`,
@@ -604,7 +681,12 @@ async function propfindPrincipalsCollection(c: Context) {
       ],
     },
   ];
-  if (depthHeader(c) >= 1) {
+  /*
+   * macOS Manual CardDAV verify uses Depth:0 on /principals/ and still
+   * expects to resolve a principal (principal-URL and/or a me child).
+   * Always include /principals/me/ so Depth 0 is enough.
+   */
+  if (depth >= 0) {
     responses.push({
       href: absoluteHref("/principals/me/"),
       propstats: [
@@ -619,7 +701,7 @@ async function propfindPrincipalsCollection(c: Context) {
     handler: "principals-collection",
     auth: auth?.apiKeyName ?? auth?.kind ?? "ok",
     props: [...requested].join(",") || "-",
-    children: depthHeader(c) >= 1 ? 1 : 0,
+    children: 1,
   });
   return c.body(multistatus(responses), 207, davHeaders());
 }
@@ -644,42 +726,47 @@ async function propfindHomeSet(c: Context) {
     },
   ];
 
-  if (depthHeader(c) >= 1) {
-    responses.push(
-      {
-        href: addressbookHref(),
-        propstats: [
-          {
-            status: "HTTP/1.1 200 OK",
-            propsXml: addressbookChildProps(
-              ctag,
-              requested,
-              "BacksterOS Contacts",
-            ),
-          },
-        ],
-      },
-      {
-        href: orgAddressbookHref(),
-        propstats: [
-          {
-            status: "HTTP/1.1 200 OK",
-            propsXml: addressbookChildProps(
-              orgCtag,
-              requested,
-              "BacksterOS Organizations",
-            ),
-          },
-        ],
-      },
-    );
-  }
+  /*
+   * Always include addressbook children — macOS Manual verify often PROPFINDs
+   * the home-set at Depth:0 after reading addressbook-home-set and never
+   * retries at Depth:1 (iOS does Depth:1). Empty Depth:0 → verify fails with
+   * a generic “Unable to verify account name or password.”
+   */
+  responses.push(
+    {
+      href: addressbookHref(),
+      propstats: [
+        {
+          status: "HTTP/1.1 200 OK",
+          propsXml: addressbookChildProps(
+            ctag,
+            requested,
+            "BacksterOS Contacts",
+          ),
+        },
+      ],
+    },
+    {
+      href: orgAddressbookHref(),
+      propstats: [
+        {
+          status: "HTTP/1.1 200 OK",
+          propsXml: addressbookChildProps(
+            orgCtag,
+            requested,
+            "BacksterOS Organizations",
+          ),
+        },
+      ],
+    },
+  );
 
   cardDavLog(c, 207, {
     handler: "home-set",
     auth: auth.apiKeyName ?? auth.kind,
     props: [...requested].join(",") || "-",
-    children: depthHeader(c) >= 1 ? 2 : 0,
+    children: 2,
+    depth: depthHeader(c),
   });
   return c.body(multistatus(responses), 207, davHeaders());
 }
@@ -1264,9 +1351,10 @@ export function registerCardDavRoutes(app: Hono) {
   app.use("/principals", requireCardDavAuth);
   app.use("/principals/*", requireCardDavAuth);
 
-  // iOS discovers via /.well-known/carddav — answer with 207 (no 301;
-  // Apple often drops Basic credentials across redirects).
-  app.on("PROPFIND", "/.well-known/carddav", propfindPrincipal);
+  // iOS/macOS discover via /.well-known/carddav — answer with 207 (no 301;
+  // Apple often drops Basic credentials across redirects). Do not claim
+  // well-known *is* the principal (macOS verify fails); point principal-URL.
+  app.on("PROPFIND", "/.well-known/carddav", propfindWellKnown);
   app.get("/.well-known/carddav", (c) => c.redirect(principalHref(), 301));
   app.options("/.well-known/carddav", optionsDav);
 

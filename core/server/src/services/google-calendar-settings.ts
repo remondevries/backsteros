@@ -2008,14 +2008,60 @@ export async function syncMeetingToGoogleCalendar(
   };
 }
 
+export type RecurrenceDeleteScope = "this" | "following" | "series";
+
+/**
+ * Truncate RRULE lines so the series ends before `untilExclusive`.
+ * Drops COUNT when setting UNTIL (Google rejects both together).
+ */
+export function truncateRecurrenceBefore(
+  recurrence: string[],
+  untilExclusive: Date,
+  allDay: boolean,
+): string[] {
+  const untilValue = (() => {
+    if (allDay) {
+      const day = new Date(
+        Date.UTC(
+          untilExclusive.getUTCFullYear(),
+          untilExclusive.getUTCMonth(),
+          untilExclusive.getUTCDate(),
+        ),
+      );
+      day.setUTCDate(day.getUTCDate() - 1);
+      const y = day.getUTCFullYear();
+      const m = String(day.getUTCMonth() + 1).padStart(2, "0");
+      const d = String(day.getUTCDate()).padStart(2, "0");
+      return `${y}${m}${d}`;
+    }
+    const instant = new Date(untilExclusive.getTime() - 1000);
+    const iso = instant.toISOString().replace(/[-:]/g, "");
+    return `${iso.slice(0, 15)}Z`;
+  })();
+
+  return recurrence.map((line) => {
+    if (!/^RRULE:/i.test(line)) return line;
+    const stripped = line
+      .replace(/;COUNT=\d+/gi, "")
+      .replace(/;UNTIL=[^;]*/gi, "");
+    return `${stripped};UNTIL=${untilValue}`;
+  });
+}
+
 /**
  * Remove a synced external calendar event from Google (when applicable) and
- * soft-delete the local row. Soft-deletes any linked Backster meetings so the
+ * soft-delete the local row(s). Soft-deletes any linked Backster meetings so the
  * agenda stays consistent.
+ *
+ * `recurrenceDeleteScope`:
+ * - `this` — only the opened occurrence (default)
+ * - `following` — truncate the series before this occurrence and remove it + later siblings
+ * - `series` — delete the Google master and every local sibling with the same iCalUID
  */
 export async function deleteExternalCalendarEvent(
   workspaceId: string,
   eventId: string,
+  options?: { recurrenceDeleteScope?: RecurrenceDeleteScope | null },
 ): Promise<DeleteExternalCalendarEventResult | null> {
   const trimmedId = eventId.trim();
   if (!trimmedId) return null;
@@ -2033,37 +2079,134 @@ export async function deleteExternalCalendarEvent(
     .limit(1);
   if (!external) return null;
 
+  const scopeRaw = options?.recurrenceDeleteScope?.trim();
+  const scope: RecurrenceDeleteScope =
+    scopeRaw === "following" || scopeRaw === "series" ? scopeRaw : "this";
+
+  const masterId = recurringEventIdFromRaw(external.raw);
+  const seriesUid = external.icalUid?.trim() || null;
+  const editedStartMs = external.startAt?.getTime() ?? null;
+
+  let targets = [external];
+  if (seriesUid && (scope === "series" || scope === "following")) {
+    const siblings = await db
+      .select()
+      .from(externalCalendarEvents)
+      .where(
+        and(
+          eq(externalCalendarEvents.workspaceId, workspaceId),
+          eq(externalCalendarEvents.icalUid, seriesUid),
+          isNull(externalCalendarEvents.deletedAt),
+        ),
+      );
+    targets =
+      scope === "series"
+        ? siblings
+        : siblings.filter((row) => {
+            if (row.id === external.id) return true;
+            const startMs = row.startAt?.getTime() ?? null;
+            if (
+              typeof editedStartMs !== "number" ||
+              !Number.isFinite(editedStartMs) ||
+              typeof startMs !== "number" ||
+              !Number.isFinite(startMs)
+            ) {
+              return true;
+            }
+            return startMs >= editedStartMs;
+          });
+  }
+
+  let remoteDeleted = false;
+  if (
+    external.provider === GOOGLE_CALENDAR_PROVIDER &&
+    external.calendarId?.trim()
+  ) {
+    const accessToken = await getGoogleCalendarAccessToken(workspaceId);
+    const client = new GoogleCalendarClient(accessToken);
+    const calendarId = external.calendarId;
+
+    if (scope === "series") {
+      const googleId = masterId || external.externalId?.trim() || "";
+      if (googleId) {
+        await client.deleteEvent({ calendarId, eventId: googleId });
+        remoteDeleted = true;
+      }
+    } else if (scope === "following") {
+      const googleMasterId = masterId || external.externalId?.trim() || "";
+      if (googleMasterId && editedStartMs != null) {
+        try {
+          const master = await client.getEvent({
+            calendarId,
+            eventId: googleMasterId,
+          });
+          const lines = Array.isArray(master.recurrence)
+            ? master.recurrence.filter(
+                (line): line is string =>
+                  typeof line === "string" && line.trim().length > 0,
+              )
+            : [];
+          if (lines.length > 0) {
+            const truncated = truncateRecurrenceBefore(
+              lines,
+              new Date(editedStartMs),
+              external.allDay === true,
+            );
+            await client.patchEvent({
+              calendarId,
+              eventId: googleMasterId,
+              recurrence: truncated,
+              sendUpdates: "none",
+            });
+          }
+        } catch (error) {
+          // Master may already be gone; still try to drop this instance.
+          if (!(error instanceof GoogleCalendarApiError && error.status === 404)) {
+            throw error;
+          }
+        }
+      }
+      if (external.externalId?.trim()) {
+        await client.deleteEvent({
+          calendarId,
+          eventId: external.externalId,
+        });
+        remoteDeleted = true;
+      }
+    } else if (external.externalId?.trim()) {
+      await client.deleteEvent({
+        calendarId,
+        eventId: external.externalId,
+      });
+      remoteDeleted = true;
+    }
+  }
+
+  const now = new Date();
+  const targetIds = targets.map((row) => row.id);
+  if (targetIds.length > 0) {
+    await db
+      .update(externalCalendarEvents)
+      .set({ deletedAt: now, updatedAt: now })
+      .where(
+        and(
+          eq(externalCalendarEvents.workspaceId, workspaceId),
+          inArray(externalCalendarEvents.id, targetIds),
+          isNull(externalCalendarEvents.deletedAt),
+        ),
+      );
+  }
+
   const linkedMeetings = await db
     .select()
     .from(meetings)
     .where(
       and(
         eq(meetings.workspaceId, workspaceId),
-        eq(meetings.externalCalendarEventId, external.id),
+        inArray(meetings.externalCalendarEventId, targetIds),
         isNull(meetings.deletedAt),
       ),
     );
-
-  let remoteDeleted = false;
-  if (
-    external.provider === GOOGLE_CALENDAR_PROVIDER &&
-    external.calendarId?.trim() &&
-    external.externalId?.trim()
-  ) {
-    const accessToken = await getGoogleCalendarAccessToken(workspaceId);
-    const client = new GoogleCalendarClient(accessToken);
-    await client.deleteEvent({
-      calendarId: external.calendarId,
-      eventId: external.externalId,
-    });
-    remoteDeleted = true;
-  }
-
-  const now = new Date();
-  await db
-    .update(externalCalendarEvents)
-    .set({ deletedAt: now, updatedAt: now })
-    .where(eq(externalCalendarEvents.id, external.id));
 
   const deletedMeetings: (typeof meetings.$inferSelect)[] = [];
   for (const linked of linkedMeetings) {

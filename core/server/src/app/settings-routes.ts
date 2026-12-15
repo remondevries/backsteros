@@ -991,10 +991,18 @@ export function registerSettingsRoutes(app: Hono) {
       return c.json(forbidden(), 403);
     }
     try {
+      const scopeRaw = c.req.query("recurrenceDeleteScope")?.trim();
+      const recurrenceDeleteScope =
+        scopeRaw === "this" ||
+        scopeRaw === "following" ||
+        scopeRaw === "series"
+          ? scopeRaw
+          : undefined;
       const result =
         await googleCalendarSettingsService.deleteExternalCalendarEvent(
           auth.workspaceId,
           c.req.param("id"),
+          { recurrenceDeleteScope },
         );
       if (!result) return c.json(notFound("External calendar event"), 404);
       for (const meeting of result.deletedMeetings) {

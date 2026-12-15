@@ -474,6 +474,8 @@ export class GoogleCalendarClient {
     start?: GoogleCalendarEventDate;
     end?: GoogleCalendarEventDate;
     attendees?: GoogleCalendarAttendee[];
+    /** Replace RRULE / EXDATE lines on a series master. */
+    recurrence?: string[] | null;
     /** Defaults to omitting the param. Use `none` when syncing guests without emailing them. */
     sendUpdates?: GoogleCalendarSendUpdates;
   }): Promise<GoogleCalendarEvent> {
@@ -487,6 +489,9 @@ export class GoogleCalendarClient {
     if (input.start !== undefined) body.start = input.start;
     if (input.end !== undefined) body.end = input.end;
     if (input.attendees !== undefined) body.attendees = input.attendees;
+    if (input.recurrence !== undefined) {
+      body.recurrence = input.recurrence ?? [];
+    }
     const response = await fetch(
       eventWriteUrl(input.calendarId, input.eventId, input.sendUpdates),
       {

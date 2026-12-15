@@ -16,12 +16,24 @@ Alternatively, cloud-core may set `CARDDAV_PASSWORD` (short shared Basic passwor
 1. Settings → Contacts → Accounts → Add Account → Other → **Add CardDAV Account**.
 2. Server: `contacts.backsteros.com`
 3. User Name: `backsteros`
-4. Password: the `sk_live_…` secret (or `CARDDAV_PASSWORD` if configured)
+4. Password: the `sk_live_…` / `sk_contacts_…` secret (or `CARDDAV_PASSWORD` if configured)
 5. Description: `BacksterOS` (optional)
 
 If iOS asks for an account URL:
 
 `https://contacts.backsteros.com/dav`
+
+## Add the account on Mac
+
+1. System Settings → Internet Accounts → Add Account → Other… → **CardDAV Account**  
+   (or Contacts → Settings → Accounts → + → Other CardDAV Account).
+2. Account Type: **Manual**
+3. User Name: `backsteros`
+4. Password: same CardDAV secret as above
+5. Server Address: `contacts.backsteros.com`  
+   (if verify still fails, try `contacts.backsteros.com/dav`)
+
+macOS shows a generic “Unable to verify account name or password” when discovery fails even if Basic auth succeeded — that is usually principal discovery, not a wrong password.
 
 ## Behaviour
 
