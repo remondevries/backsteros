@@ -1,15 +1,28 @@
 import assert from "node:assert/strict";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import test from "node:test";
 
 import { db, sqlClient } from "../db/index.js";
 import { projects } from "../db/schema.js";
+import { setVaultPathCache } from "../lib/storage.js";
 import { createTestWorkspace, testId } from "./test-workspace.js";
 
 test("habits and meetings routes: create, read, update, delete", async (context) => {
+  const previousVault = process.env.BACKSTEROS_VAULT_PATH;
+  const vaultRoot = await mkdtemp(path.join(tmpdir(), "bos-habits-meetings-"));
+  setVaultPathCache(vaultRoot);
+  process.env.BACKSTEROS_VAULT_PATH = vaultRoot;
+
   const ws = await createTestWorkspace("habits-meetings");
   context.after(async () => {
     await ws.cleanup();
     await sqlClient.end();
+    setVaultPathCache(previousVault?.trim() || null);
+    if (previousVault === undefined) delete process.env.BACKSTEROS_VAULT_PATH;
+    else process.env.BACKSTEROS_VAULT_PATH = previousVault;
+    await rm(vaultRoot, { recursive: true, force: true });
   });
 
   const projectId = testId("project");
