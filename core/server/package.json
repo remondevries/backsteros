@@ -33,6 +33,7 @@
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.848.0",
+    "@aws-sdk/s3-request-presigner": "3.848.0",
     "@backsteros/contracts": "workspace:*",
     "@briangaoo/totem": "git+https://github.com/briangaoo/totem.git#586ee89d0ec8f8ba4a142c824ecaeea7faaa200b",
     "@cursor/sdk": "^1.0.24",

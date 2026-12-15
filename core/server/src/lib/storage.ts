@@ -367,6 +367,29 @@ export function isMeetingTranscriptStorageKey(value: string): boolean {
   );
 }
 
+/** Meeting video under `.backsteros/meeting-recordings/{meetingId}/recording.{ext}`. */
+export function buildMeetingRecordingStorageKey(
+  meetingId: string,
+  fileName: string,
+): string {
+  const trimmed = fileName.trim() || "recording.bin";
+  const extMatch = trimmed.match(/\.([a-z0-9]{1,16})$/i);
+  const ext = safeSegment(extMatch?.[1]?.toLowerCase() || "bin");
+  return path.posix.join(
+    ".backsteros",
+    "meeting-recordings",
+    safeSegment(meetingId),
+    `recording.${ext}`,
+  );
+}
+
+export function isMeetingRecordingStorageKey(value: string): boolean {
+  const normalized = value.replace(/\\/g, "/");
+  return /^\.backsteros\/meeting-recordings\/[^/]+\/recording\.[a-z0-9]{1,16}$/i.test(
+    normalized,
+  );
+}
+
 /** Planned social media under `.backsteros/attachments/social-{postId}/…`. */
 export function buildSocialPostMediaStorageKey(
   postId: string,

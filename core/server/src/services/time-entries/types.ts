@@ -39,6 +39,7 @@ export type StartOpenTimeEntryInput = {
   note?: string | null;
   projectId?: string | null;
   organizationId?: string | null;
+  labelIds?: string[];
   legacyStartActivityId?: string | null;
   id?: string;
 };

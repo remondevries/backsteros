@@ -30,6 +30,7 @@ export const timeEntrySchema = z.object({
   note: z.string().nullable(),
   projectId: z.string().nullable(),
   organizationId: z.string().nullable(),
+  labelIds: z.array(z.string()).default([]),
   legacyStartActivityId: z.string().nullable().optional(),
   createdAt: isoDateSchema,
   updatedAt: isoDateSchema,
@@ -71,6 +72,7 @@ export const createTimeEntrySchema = z
     note: z.string().max(2000).nullable().optional(),
     projectId: z.string().min(1).nullable().optional(),
     organizationId: z.string().min(1).nullable().optional(),
+    labelIds: z.array(z.string().min(1)).optional(),
     /** When true (default for timer without endedAt), leave entry open. */
     open: z.boolean().optional(),
   })
@@ -102,6 +104,7 @@ export const updateTimeEntrySchema = z
     note: z.string().max(2000).nullable().optional(),
     projectId: z.string().min(1).nullable().optional(),
     organizationId: z.string().min(1).nullable().optional(),
+    labelIds: z.array(z.string().min(1)).optional(),
   })
   .refine(
     (value) =>
@@ -111,7 +114,8 @@ export const updateTimeEntrySchema = z
       value.durationSeconds !== undefined ||
       value.note !== undefined ||
       value.projectId !== undefined ||
-      value.organizationId !== undefined,
+      value.organizationId !== undefined ||
+      value.labelIds !== undefined,
     { message: "At least one field is required" },
   );
 export type UpdateTimeEntryInput = z.infer<typeof updateTimeEntrySchema>;

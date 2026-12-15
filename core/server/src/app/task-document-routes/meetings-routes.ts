@@ -44,6 +44,15 @@ import {
   loadMeetingTranscriptionJson,
   storeMeetingTranscriptionJson,
 } from "../../services/meeting-transcription.js";
+import {
+  MeetingRecordingError,
+  completeMeetingRecordingUpload,
+  createMeetingRecordingUploadUrl,
+  deleteMeetingRecordingObject,
+  nodeReadableToWeb,
+  replacePreviousMeetingRecordingObject,
+  streamMeetingRecording,
+} from "../../services/meeting-recording.js";
 
 /** Meetings and meeting scheduling settings. */
 export function registerMeetingsRoutes(app: Hono) {
@@ -435,6 +444,244 @@ export function registerMeetingsRoutes(app: Hono) {
       operation: "upsert",
     });
     return c.json({ meeting, transcript: null, storageKey: null });
+  });
+
+  app.post("/api/v1/meetings/:id/recording/upload-url", async (c) => {
+    const auth = getAuth(c);
+    if (!can(auth, "tasks:write")) return c.json(forbidden(), 403);
+    const meetingId = c.req.param("id");
+    const body = (await c.req.json().catch(() => null)) as {
+      fileName?: unknown;
+      contentType?: unknown;
+      byteSize?: unknown;
+    } | null;
+    try {
+      const result = await createMeetingRecordingUploadUrl(
+        auth.workspaceId,
+        meetingId,
+        {
+          fileName:
+            typeof body?.fileName === "string" ? body.fileName : "recording.mp4",
+          contentType:
+            typeof body?.contentType === "string" ? body.contentType : null,
+          byteSize:
+            typeof body?.byteSize === "number" ? body.byteSize : Number.NaN,
+        },
+      );
+      return c.json({
+        uploadUrl: result.uploadUrl,
+        storageKey: result.storageKey,
+        contentType: result.contentType,
+        headers: { "Content-Type": result.contentType },
+      });
+    } catch (error) {
+      if (error instanceof MeetingRecordingError) {
+        if (error.code === "MEETING_NOT_FOUND") {
+          return c.json(notFound("Meeting"), 404);
+        }
+        const status =
+          error.code === "RECORDING_TOO_LARGE"
+            ? 413
+            : error.code === "R2_NOT_CONFIGURED"
+              ? 503
+              : 400;
+        return c.json(
+          { error: { code: error.code, message: error.message } },
+          status,
+        );
+      }
+      throw error;
+    }
+  });
+
+  app.post("/api/v1/meetings/:id/recording/complete", async (c) => {
+    const auth = getAuth(c);
+    if (!can(auth, "tasks:write")) return c.json(forbidden(), 403);
+    const meetingId = c.req.param("id");
+    const body = (await c.req.json().catch(() => null)) as {
+      storageKey?: unknown;
+      contentType?: unknown;
+      byteSize?: unknown;
+    } | null;
+    try {
+      const completed = await completeMeetingRecordingUpload(
+        auth.workspaceId,
+        meetingId,
+        {
+          storageKey:
+            typeof body?.storageKey === "string" ? body.storageKey : "",
+          contentType:
+            typeof body?.contentType === "string" ? body.contentType : null,
+          byteSize:
+            typeof body?.byteSize === "number" ? body.byteSize : undefined,
+        },
+      );
+      let meeting;
+      if (isRestLeaderFirstWrite()) {
+        await commitRestEntityWrite({
+          workspaceId: auth.workspaceId,
+          entity: "meeting",
+          entityId: meetingId,
+          operation: "upsert",
+          payload: buildMeetingRestPayload(meetingId, {
+            recordingUrl: completed.storageKey,
+          }),
+        });
+        meeting = await meetingService.getMeetingById(
+          auth.workspaceId,
+          meetingId,
+        );
+      } else {
+        meeting = await meetingService.updateMeeting(
+          auth.workspaceId,
+          meetingId,
+          { recordingUrl: completed.storageKey },
+        );
+        const dbRow = meeting
+          ? await meetingService.getMeetingRow(auth.workspaceId, meeting.id)
+          : null;
+        if (dbRow) {
+          await recordMeetingRestSyncEvent(auth.workspaceId, dbRow, "upsert");
+          await recordMeetingDerivedCrmActivityRestSyncEvents(
+            auth.workspaceId,
+            dbRow.id,
+          );
+        }
+      }
+      if (!meeting) return c.json(notFound("Meeting"), 404);
+      await replacePreviousMeetingRecordingObject(
+        auth.workspaceId,
+        completed.previousRecordingUrl,
+        completed.storageKey,
+      );
+      publishMeetingLive(auth, meeting.id, {
+        projectId: meeting.projectId ?? null,
+        operation: "upsert",
+      });
+      return c.json({
+        meeting,
+        storageKey: completed.storageKey,
+        recordingUrl: completed.storageKey,
+      });
+    } catch (error) {
+      if (error instanceof MeetingRecordingError) {
+        if (error.code === "MEETING_NOT_FOUND") {
+          return c.json(notFound("Meeting"), 404);
+        }
+        const status =
+          error.code === "R2_NOT_CONFIGURED"
+            ? 503
+            : error.code === "UPLOAD_MISSING"
+              ? 404
+              : 400;
+        return c.json(
+          { error: { code: error.code, message: error.message } },
+          status,
+        );
+      }
+      throw error;
+    }
+  });
+
+  app.get("/api/v1/meetings/:id/recording", async (c) => {
+    const auth = getAuth(c);
+    if (!can(auth, "tasks:read")) return c.json(forbidden(), 403);
+    const meetingId = c.req.param("id");
+    try {
+      const result = await streamMeetingRecording(
+        auth.workspaceId,
+        meetingId,
+        c.req.header("Range"),
+      );
+      if (result.kind === "missing") {
+        return c.json(notFound("Recording"), 404);
+      }
+      if (result.kind === "not_recording") {
+        return c.json(
+          {
+            error: {
+              code: "NOT_UPLOADED_RECORDING",
+              message: "Meeting recording is not an uploaded file.",
+            },
+          },
+          400,
+        );
+      }
+      const { stream } = result;
+      const headers = new Headers();
+      headers.set("Accept-Ranges", stream.acceptRanges);
+      if (stream.contentType) headers.set("Content-Type", stream.contentType);
+      if (stream.contentLength != null) {
+        headers.set("Content-Length", String(stream.contentLength));
+      }
+      if (stream.contentRange) {
+        headers.set("Content-Range", stream.contentRange);
+      }
+      if (stream.etag) headers.set("ETag", stream.etag);
+      headers.set("Cache-Control", "private, no-cache");
+      return new Response(nodeReadableToWeb(stream.body), {
+        status: stream.statusCode,
+        headers,
+      });
+    } catch (error) {
+      if (error instanceof MeetingRecordingError) {
+        const status = error.code === "R2_NOT_CONFIGURED" ? 503 : 400;
+        return c.json(
+          { error: { code: error.code, message: error.message } },
+          status,
+        );
+      }
+      throw error;
+    }
+  });
+
+  app.delete("/api/v1/meetings/:id/recording", async (c) => {
+    const auth = getAuth(c);
+    if (!can(auth, "tasks:write")) return c.json(forbidden(), 403);
+    const meetingId = c.req.param("id");
+    const existing = await meetingService.getMeetingRow(
+      auth.workspaceId,
+      meetingId,
+    );
+    if (!existing) return c.json(notFound("Meeting"), 404);
+    await deleteMeetingRecordingObject(
+      auth.workspaceId,
+      existing.recordingUrl,
+    );
+    let meeting;
+    if (isRestLeaderFirstWrite()) {
+      await commitRestEntityWrite({
+        workspaceId: auth.workspaceId,
+        entity: "meeting",
+        entityId: meetingId,
+        operation: "upsert",
+        payload: buildMeetingRestPayload(meetingId, { recordingUrl: null }),
+      });
+      meeting = await meetingService.getMeetingById(
+        auth.workspaceId,
+        meetingId,
+      );
+    } else {
+      meeting = await meetingService.updateMeeting(auth.workspaceId, meetingId, {
+        recordingUrl: null,
+      });
+      const dbRow = meeting
+        ? await meetingService.getMeetingRow(auth.workspaceId, meeting.id)
+        : null;
+      if (dbRow) {
+        await recordMeetingRestSyncEvent(auth.workspaceId, dbRow, "upsert");
+        await recordMeetingDerivedCrmActivityRestSyncEvents(
+          auth.workspaceId,
+          dbRow.id,
+        );
+      }
+    }
+    if (!meeting) return c.json(notFound("Meeting"), 404);
+    publishMeetingLive(auth, meeting.id, {
+      projectId: meeting.projectId ?? null,
+      operation: "upsert",
+    });
+    return c.json({ meeting, storageKey: null, recordingUrl: null });
   });
 
   app.post("/api/v1/meetings/:id/sync-google-calendar", async (c) => {

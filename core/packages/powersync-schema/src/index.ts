@@ -520,6 +520,7 @@ const time_entries = new Table(
     note: column.text,
     project_id: column.text,
     organization_id: column.text,
+    label_ids: column.text,
     legacy_start_activity_id: column.text,
     ...commonDates,
   },

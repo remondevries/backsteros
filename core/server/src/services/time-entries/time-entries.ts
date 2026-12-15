@@ -13,6 +13,11 @@ import {
   timeEntries,
 } from "../../db/schema.js";
 import { newId } from "../../lib/crypto.js";
+import {
+  assertTaskLabelIds,
+  normalizeTaskLabelIds,
+  touchTaskLabelsUsed,
+} from "../task-labels.js";
 import { recomputeEntityTrackedDurationCache } from "./entity-cache.js";
 import type {
   ApplyEntityTrackedDurationInput,
@@ -84,6 +89,7 @@ export function toTimeEntry(row: TimeEntryRow): TimeEntry {
     note: row.note ?? null,
     projectId: row.projectId ?? null,
     organizationId: row.organizationId ?? null,
+    labelIds: normalizeTaskLabelIds(row.labelIds),
     legacyStartActivityId: row.legacyStartActivityId ?? null,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
@@ -305,6 +311,8 @@ export async function startOpenTimeEntry(
 
   const now = input.startedAt ?? new Date();
   const durationSeconds = Math.max(0, Math.round(input.durationSeconds ?? 0));
+  const labelIds = normalizeTaskLabelIds(input.labelIds);
+  await assertTaskLabelIds(workspaceId, labelIds, executor);
   const [row] = await executor
     .insert(timeEntries)
     .values({
@@ -324,6 +332,7 @@ export async function startOpenTimeEntry(
         input.organizationId !== undefined
           ? input.organizationId
           : ctx.organizationId,
+      labelIds,
       legacyStartActivityId: input.legacyStartActivityId ?? null,
       createdAt: now,
       updatedAt: now,
@@ -331,6 +340,9 @@ export async function startOpenTimeEntry(
     .returning();
 
   if (row) {
+    if (labelIds.length > 0) {
+      await touchTaskLabelsUsed(workspaceId, labelIds, executor);
+    }
     await recomputeEntityTrackedDurationCache(
       workspaceId,
       input.entityType,
@@ -580,6 +592,7 @@ export async function createTimeEntry(
         note: input.note,
         projectId: input.projectId,
         organizationId: input.organizationId,
+        labelIds: input.labelIds,
       },
       executor,
     );
@@ -611,6 +624,9 @@ export async function createTimeEntry(
   }
   if (!endedAt) return null;
 
+  const labelIds = normalizeTaskLabelIds(input.labelIds);
+  await assertTaskLabelIds(workspaceId, labelIds, executor);
+
   const now = new Date();
   const [row] = await executor
     .insert(timeEntries)
@@ -634,12 +650,16 @@ export async function createTimeEntry(
         input.organizationId !== undefined
           ? input.organizationId
           : ctx.organizationId,
+      labelIds,
       createdAt: now,
       updatedAt: now,
     })
     .returning();
 
   if (row) {
+    if (labelIds.length > 0) {
+      await touchTaskLabelsUsed(workspaceId, labelIds, executor);
+    }
     await recomputeEntityTrackedDurationCache(
       workspaceId,
       input.entityType,
@@ -691,6 +711,14 @@ export async function updateTimeEntry(
     });
   }
 
+  const nextLabelIds =
+    input.labelIds === undefined
+      ? undefined
+      : normalizeTaskLabelIds(input.labelIds);
+  if (nextLabelIds !== undefined) {
+    await assertTaskLabelIds(workspaceId, nextLabelIds, executor);
+  }
+
   const [row] = await executor
     .update(timeEntries)
     .set({
@@ -705,6 +733,7 @@ export async function updateTimeEntry(
       ...(input.organizationId !== undefined
         ? { organizationId: input.organizationId }
         : {}),
+      ...(nextLabelIds !== undefined ? { labelIds: nextLabelIds } : {}),
       updatedAt: now,
     })
     .where(
@@ -717,6 +746,13 @@ export async function updateTimeEntry(
     .returning();
 
   if (row) {
+    if (nextLabelIds !== undefined) {
+      const previous = new Set(normalizeTaskLabelIds(existing.labelIds));
+      const added = nextLabelIds.filter((labelId) => !previous.has(labelId));
+      if (added.length > 0) {
+        await touchTaskLabelsUsed(workspaceId, added, executor);
+      }
+    }
     await recomputeEntityTrackedDurationCache(
       workspaceId,
       existing.entityType as TimeEntryEntityType,

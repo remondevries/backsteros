@@ -12,6 +12,8 @@ import {
   PutObjectCommand,
   S3Client,
 } from "@aws-sdk/client-s3";
+import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+import type { Readable } from "node:stream";
 
 /** Ignore sub-second clock skew so our own upload does not look stale. */
 export const R2_LOCAL_FRESHNESS_SLACK_MS = 2_000;
@@ -138,6 +140,68 @@ export async function putR2Object(
       ContentType: contentType,
     }),
   );
+}
+
+/** Short-lived browser PUT URL; caller must send the same Content-Type. */
+export async function presignR2PutObject(
+  key: string,
+  contentType: string,
+  expiresInSeconds = 3600,
+): Promise<string> {
+  const { client: s3, bucket } = r2Client();
+  const command = new PutObjectCommand({
+    Bucket: bucket,
+    Key: key,
+    ContentType: contentType,
+  });
+  // client-s3 / s3-request-presigner ship slightly different Client generics.
+  return getSignedUrl(s3 as never, command as never, {
+    expiresIn: expiresInSeconds,
+  });
+}
+
+export type R2ObjectStream = {
+  body: Readable;
+  statusCode: number;
+  contentType: string | null;
+  contentLength: number | null;
+  contentRange: string | null;
+  acceptRanges: string;
+  etag: string | null;
+};
+
+/** Stream object bytes; pass HTTP Range (e.g. `bytes=0-`) for seeking. */
+export async function getR2ObjectStream(
+  key: string,
+  range?: string | null,
+): Promise<R2ObjectStream | null> {
+  const { client: s3, bucket } = r2Client();
+  const trimmedRange = range?.trim() || undefined;
+  try {
+    const out = await s3.send(
+      new GetObjectCommand({
+        Bucket: bucket,
+        Key: key,
+        ...(trimmedRange ? { Range: trimmedRange } : {}),
+      }),
+    );
+    if (!out.Body) return null;
+    const body = out.Body as Readable;
+    const statusCode =
+      trimmedRange || out.$metadata.httpStatusCode === 206 ? 206 : 200;
+    return {
+      body,
+      statusCode,
+      contentType: out.ContentType ?? null,
+      contentLength: out.ContentLength ?? null,
+      contentRange: out.ContentRange ?? null,
+      acceptRanges: "bytes",
+      etag: out.ETag ?? null,
+    };
+  } catch (error) {
+    if (isMissingObject(error)) return null;
+    throw error;
+  }
 }
 
 export async function getR2Object(

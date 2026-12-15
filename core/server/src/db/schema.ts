@@ -536,7 +536,7 @@ export const crmGroups = pgTable(
   ],
 );
 
-/** Workspace-wide tags. Tasks, projects, and meetings store ids in `label_ids`. */
+/** Workspace-wide tags. Tasks, projects, meetings, and time entries store ids in `label_ids`. */
 export const taskLabels = pgTable(
   "task_labels",
   {
@@ -1761,6 +1761,11 @@ export const timeEntries = pgTable(
     organizationId: text("organization_id").references(() => organizations.id, {
       onDelete: "set null",
     }),
+    /** Workspace task label ids (`task_labels.id`). */
+    labelIds: jsonb("label_ids")
+      .$type<string[]>()
+      .notNull()
+      .default(sql`'[]'::jsonb`),
     /**
      * When migrated from a task timer activity pair, the `timer_started` id
      * (idempotent backfill + session delete linkage).
