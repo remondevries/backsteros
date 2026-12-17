@@ -151,8 +151,20 @@ describe("vault-replication paths", () => {
   it("rejects traversal, absolute, non-md, and AppleDouble names", () => {
     assert.throws(() => normalizeVaultMarkdownPath("../secret.md"), VaultPathError);
     assert.throws(() => normalizeVaultMarkdownPath("/etc/passwd.md"), VaultPathError);
-    assert.throws(() => normalizeVaultMarkdownPath("Projects/foo/readme.txt"), VaultPathError);
+    assert.throws(() => normalizeVaultMarkdownPath("Journal/readme.txt"), VaultPathError);
     assert.throws(() => normalizeVaultMarkdownPath("Journal/._note.md"), VaultPathError);
+    assert.equal(
+      normalizeVaultMarkdownPath("Projects/Foo/Documents/brief.pdf"),
+      "Projects/Foo/Documents/brief.pdf",
+    );
+    assert.equal(
+      normalizeVaultMarkdownPath("Projects/Foo/Documents/assets/logo.png"),
+      "Projects/Foo/Documents/assets/logo.png",
+    );
+    assert.throws(
+      () => normalizeVaultMarkdownPath("Projects/Foo/Codebase/readme.txt"),
+      VaultPathError,
+    );
     assert.throws(
       () => resolveSafeVaultAbsolute("/tmp/vault", "Journal/../../etc/passwd.md"),
       VaultPathError,

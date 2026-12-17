@@ -29,6 +29,37 @@ describe("vault-replication filesystem", () => {
     );
   });
 
+  it("lists allowlisted Documents binaries and skips Codebase binaries", async () => {
+    const root = await mkdtemp(path.join(tmpdir(), "vault-repl-bin-"));
+    await mkdir(path.join(root, "Projects", "App", "Documents"), {
+      recursive: true,
+    });
+    await mkdir(path.join(root, "Projects", "App", "Codebase"), {
+      recursive: true,
+    });
+    await writeFile(
+      path.join(root, "Projects", "App", "Documents", "brief.pdf"),
+      "%PDF-1.4",
+    );
+    await writeFile(
+      path.join(root, "Projects", "App", "Documents", "note.md"),
+      "# note\n",
+    );
+    await writeFile(
+      path.join(root, "Projects", "App", "Codebase", "dump.bin"),
+      "nope",
+    );
+
+    const files = await listMarkdownFiles(root);
+    assert.deepEqual(
+      files.map((f) => f.relativePath).sort(),
+      [
+        "Projects/App/Documents/brief.pdf",
+        "Projects/App/Documents/note.md",
+      ],
+    );
+  });
+
   it("skips node_modules, .git, and hidden directories in the walk", async () => {
     const root = await mkdtemp(path.join(tmpdir(), "vault-repl-skip-"));
     await mkdir(path.join(root, "Journal"), { recursive: true });

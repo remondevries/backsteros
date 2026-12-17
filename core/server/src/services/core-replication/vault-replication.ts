@@ -1,10 +1,12 @@
 /**
- * Continuous markdown vault twinning on the core-replication tick.
+ * Continuous vault twinning on the core-replication tick.
  * Local role: pull from peer (LWW by mtime) then push local changes.
- * Cloud role: serves vault HTTP only. PDFs / macOS junk are never synced.
+ * Cloud role: serves vault HTTP only.
+ * Replicates all `.md` plus allowlisted binaries under Projects/{key}/Documents/.
+ * macOS junk / node_modules / hidden dirs are never synced.
  *
  * Local listing is manifest-first: a no-change tick reuses vault-manifest.json
- * (no full .md walk). fs.watch marks dirty paths; only those are re-stat'd.
+ * (no full walk). fs.watch marks dirty paths; only those are re-stat'd.
  * Periodic full walk remains a safety net.
  */
 import { createHash } from "node:crypto";
@@ -29,6 +31,10 @@ import {
 } from "../../lib/storage.js";
 import { getCoreReplicationConfig } from "./config.js";
 
+import {
+  isReplicableVaultFile,
+  vaultReplicationMaxBytes,
+} from "../../lib/project-document-files.js";
 import {
   VaultPathError,
   applyDirtyVaultPathStats,
@@ -81,6 +87,7 @@ export const VAULT_MANIFEST_RELATIVE_PATH =
   ".backsteros/replication/vault-manifest.json";
 
 export const VAULT_REPLICATION_PAGE_SIZE = 50;
+/** @deprecated Prefer {@link vaultReplicationMaxBytes} per path. */
 export const VAULT_MAX_MARKDOWN_BYTES = 5 * 1024 * 1024;
 /** Safety net: full vault walk even when the dirty set is empty. */
 export const VAULT_FULL_SCAN_EVERY_TICKS = 40;
@@ -166,7 +173,7 @@ function noteVaultWatchEvent(filename: string | null): void {
     }
   }
   const base = path.posix.basename(normalized);
-  if (base.toLowerCase().endsWith(".md")) {
+  if (isReplicableVaultFile(normalized)) {
     dirtyMarkdownPaths.add(normalized);
     // Agent / editor wrote the vault file directly — bump content_version +
     // publish workspace SSE so open desktop shells refetch without waiting
@@ -174,13 +181,13 @@ function noteVaultWatchEvent(filename: string | null): void {
     scheduleLocalVaultMetadataHeal(normalized);
     return;
   }
-  // Non-markdown under an allowed path: only force a walk when a directory
-  // entry changed (new .md may have appeared). Ignore binary/asset noise.
+  // Non-replicable under an allowed path: only force a walk when a directory
+  // entry changed (new file may have appeared). Ignore other asset noise.
   if (parts.length === 0) {
     dirtyMarkdownPaths.add("*");
     return;
   }
-  // Treat directory-looking events (no extension) as possible new .md trees.
+  // Treat directory-looking events (no extension) as possible new trees.
   if (!base.includes(".")) {
     dirtyMarkdownPaths.add("*");
   }
@@ -218,9 +225,9 @@ function shouldSkipDirentName(name: string): boolean {
   return false;
 }
 
-function isMarkdownFileName(name: string): boolean {
+function isReplicableVaultFileName(relativePath: string, name: string): boolean {
   if (shouldSkipDirentName(name)) return false;
-  return name.toLowerCase().endsWith(".md");
+  return isReplicableVaultFile(relativePath);
 }
 
 async function walkMarkdownFiles(
@@ -246,12 +253,14 @@ async function walkMarkdownFiles(
       await walkMarkdownFiles(childAbs, childRel, out);
       continue;
     }
-    if (!entry.isFile() || !isMarkdownFileName(entry.name)) continue;
+    const relativePath = rewriteLegacyKnowledgeBaseStorageKey(
+      childRel.replace(/\\/g, "/"),
+    );
+    if (!entry.isFile() || !isReplicableVaultFileName(relativePath, entry.name)) {
+      continue;
+    }
     try {
       const info = await stat(childAbs);
-      const relativePath = rewriteLegacyKnowledgeBaseStorageKey(
-        childRel.replace(/\\/g, "/"),
-      );
       out.push({
         relativePath,
         mtimeMs: Math.trunc(info.mtimeMs),
@@ -375,9 +384,10 @@ export async function readVaultMarkdownBase64(
 ): Promise<{ contentBase64: string; mtimeMs: number; size: number }> {
   const absolute = resolveSafeVaultAbsolute(vaultRoot, relativePath);
   const info = await stat(absolute);
-  if (info.size > VAULT_MAX_MARKDOWN_BYTES) {
+  const maxBytes = vaultReplicationMaxBytes(relativePath);
+  if (info.size > maxBytes) {
     throw new VaultPathError(
-      `Markdown file exceeds ${VAULT_MAX_MARKDOWN_BYTES} bytes`,
+      `Vault file exceeds ${maxBytes} bytes`,
     );
   }
   const bytes = await readFile(absolute);
@@ -395,9 +405,10 @@ export async function applyVaultFilePut(
   const relativePath = normalizeVaultMarkdownPath(input.path);
   const absolute = resolveSafeVaultAbsolute(vaultRoot, relativePath);
   const bytes = Buffer.from(input.contentBase64, "base64");
-  if (bytes.byteLength > VAULT_MAX_MARKDOWN_BYTES) {
+  const maxBytes = vaultReplicationMaxBytes(relativePath);
+  if (bytes.byteLength > maxBytes) {
     throw new VaultPathError(
-      `Markdown file exceeds ${VAULT_MAX_MARKDOWN_BYTES} bytes`,
+      `Vault file exceeds ${maxBytes} bytes`,
     );
   }
 

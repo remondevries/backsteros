@@ -77,6 +77,8 @@ export const createDocumentSchema = z
     path: documentPathSchema,
     title: z.string().min(1).max(500),
     content: z.string().max(5_000_000).optional(),
+    /** MIME for binary project Documents (pdf/png/docx/…); inferred from path when omitted. */
+    contentType: z.string().max(128).optional(),
   })
   .superRefine((value, ctx) => {
     if (value.type === "project" && !value.projectId) {

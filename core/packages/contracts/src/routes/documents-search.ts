@@ -177,6 +177,37 @@ export const documentsSearchRoutes: AppRouter = c.router({
     },
     summary: "Write document body to object storage",
   },
+  getDocumentContentRaw: {
+    method: "GET",
+    path: "/api/v1/documents/:id/content/raw",
+    pathParams: z.object({ id: z.string() }),
+    responses: {
+      200: c.otherResponse({
+        contentType: "application/octet-stream",
+        body: c.type<Blob>(),
+      }),
+      401: errorSchema,
+      403: errorSchema,
+      404: errorSchema,
+    },
+    summary: "Get raw binary document bytes from object storage / vault",
+  },
+  putDocumentContentRaw: {
+    method: "PUT",
+    path: "/api/v1/documents/:id/content/raw",
+    pathParams: z.object({ id: z.string() }),
+    body: c.type<Blob>(),
+    responses: {
+      200: documentSchema,
+      400: badRequestSchema,
+      401: errorSchema,
+      403: errorSchema,
+      404: errorSchema,
+      413: errorSchema,
+      503: errorSchema,
+    },
+    summary: "Upload raw binary document bytes to object storage / vault",
+  },
   getDocumentProperties: {
     method: "GET",
     path: "/api/v1/documents/:id/properties",

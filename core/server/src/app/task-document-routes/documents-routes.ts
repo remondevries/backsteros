@@ -47,6 +47,7 @@ import {
 } from "../route-deps.js";
 import type { Hono } from "../route-deps.js";
 import { recordDocumentActivity } from "../../services/document-activities.js";
+import { inlineContentDisposition } from "../../lib/content-disposition-filename.js";
 
 function recordDocumentActivitySafe(
   workspaceId: string,
@@ -500,6 +501,127 @@ export function registerDocumentsRoutes(app: Hono) {
     }
   });
 
+  app.get("/api/v1/documents/:id/content/raw", async (c) => {
+    const auth = getAuth(c);
+    if (!requireScope("documents:read")(auth)) {
+      return c.json(auth ? forbidden() : unauthorized(), auth ? 403 : 401);
+    }
+
+    try {
+      const result = await documentService.getDocumentBinaryContent(
+        auth.workspaceId,
+        c.req.param("id"),
+      );
+      if (!result) {
+        return c.json(notFound("Document"), 404);
+      }
+
+      const filename =
+        result.row.path.split("/").pop() ||
+        result.row.title ||
+        "document.bin";
+      const download = c.req.query("download") === "1";
+      const headers = new Headers({
+        "Content-Type": result.contentType || "application/octet-stream",
+        "Content-Length": String(result.bytes.byteLength),
+        "Content-Disposition": download
+          ? `attachment; filename="${filename.replace(/[^\x20-\x7E"]/g, "_")}"`
+          : inlineContentDisposition(filename),
+        "Cache-Control": "private, max-age=60",
+      });
+      return new Response(Buffer.from(result.bytes), { status: 200, headers });
+    } catch (error) {
+      if (error instanceof Error && error.message === "STORAGE_OBJECT_NOT_FOUND") {
+        return c.json(
+          { error: "Document content not found in storage", code: "storage_not_found" },
+          404,
+        );
+      }
+      throw error;
+    }
+  });
+
+  app.put("/api/v1/documents/:id/content/raw", async (c) => {
+    const auth = getAuth(c);
+    if (!requireScope("documents:write")(auth)) {
+      return c.json(auth ? forbidden() : unauthorized(), auth ? 403 : 401);
+    }
+
+    try {
+      const documentId = c.req.param("id");
+      const contentType = c.req.header("content-type") ?? null;
+      const buffer = await c.req.arrayBuffer();
+      const bytes = new Uint8Array(buffer);
+      if (bytes.byteLength === 0) {
+        return c.json(
+          { error: "Empty body", code: "empty_body" },
+          400,
+        );
+      }
+      if (bytes.byteLength > 50 * 1024 * 1024) {
+        return c.json(
+          { error: "File exceeds 50 MB limit", code: "payload_too_large" },
+          413,
+        );
+      }
+
+      const row = await documentService.putDocumentBinaryContent(
+        auth.workspaceId,
+        documentId,
+        { bytes, contentType },
+      );
+      if (!row) {
+        return c.json(notFound("Document"), 404);
+      }
+      publishDocumentLiveFromAgent(auth, row.id, {
+        projectId: row.projectId,
+        contentVersion: row.contentVersion,
+        storageKey: row.storageKey,
+      });
+      return c.json(toDocument(row), 200);
+    } catch (error) {
+      if (error instanceof Error && error.message === "FOLDER_HAS_NO_CONTENT") {
+        return c.json(
+          { error: "Folders have no binary content", code: "folder_no_content" },
+          400,
+        );
+      }
+      if (
+        error instanceof Error &&
+        error.message === "USE_MARKDOWN_CONTENT_ENDPOINT"
+      ) {
+        return c.json(
+          {
+            error: "Use JSON /content for markdown documents",
+            code: "use_markdown_content",
+          },
+          400,
+        );
+      }
+      if (error instanceof Error && error.message === "STORAGE_OBJECT_NOT_FOUND") {
+        return c.json(
+          { error: "Document content not found in storage", code: "storage_not_found" },
+          404,
+        );
+      }
+      if (
+        error &&
+        typeof error === "object" &&
+        "Code" in error &&
+        error.Code === "AccessDenied"
+      ) {
+        return c.json(
+          {
+            error: "Local vault access denied — check vault folder permissions",
+            code: "storage_access_denied",
+          },
+          503,
+        );
+      }
+      throw error;
+    }
+  });
+
   app.patch(
     "/api/v1/documents/:id/content",
     zValidator("json", updateDocumentContentSchema),
@@ -598,6 +720,18 @@ export function registerDocumentsRoutes(app: Hono) {
               code: "empty_body_over_nonempty",
             },
             409,
+          );
+        }
+        if (
+          error instanceof Error &&
+          error.message === "USE_BINARY_CONTENT_ENDPOINT"
+        ) {
+          return c.json(
+            {
+              error: "Use PUT /content/raw for binary documents",
+              code: "use_binary_content",
+            },
+            400,
           );
         }
         if (error instanceof Error && error.message === "STORAGE_ACCESS_DENIED") {

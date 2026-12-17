@@ -1,12 +1,18 @@
 /**
- * Keep Postgres document metadata aligned with on-disk vault markdown.
+ * Keep Postgres document metadata aligned with on-disk vault files.
  * Vault replication writes files without updating documents.byte_size — this
  * module repairs that drift and is invoked after replication applies files.
+ * Markdown rows still get frontmatter indexing; binary Documents skip it.
  */
 import { and, eq, isNull, sql } from "drizzle-orm";
 
 import { db } from "../db/index.js";
 import { documents } from "../db/schema.js";
+import {
+  contentTypeForDocumentPath,
+  isMarkdownDocumentPath,
+  snippetForBinaryDocument,
+} from "../lib/project-document-files.js";
 import {
   checksumForContent,
   documentContentEtag,
@@ -73,25 +79,49 @@ export async function syncDocumentMetadataFromStorageKey(
     lookup.id,
     async (row, tx) => {
       let content: string;
+      let bytes: Uint8Array;
       let byteSize: number;
+      let objectContentType: string;
       try {
         const object = await getObject(storageKey);
         content = object.body;
+        bytes = object.bytes;
         byteSize = object.byteSize;
+        objectContentType = object.contentType;
       } catch {
         return "skipped" as const;
       }
 
-      let checksum = byteSize > 0 ? checksumForContent(content) : null;
-      let snippet = byteSize > 0 ? snippetForContent(content) : null;
-      let contentEtag = byteSize > 0 ? documentContentEtag(content) : null;
+      const markdown = isMarkdownDocumentPath(storageKey);
+      const contentType =
+        row.contentType?.trim() ||
+        contentTypeForDocumentPath(storageKey) ||
+        objectContentType;
+
+      let checksum =
+        byteSize > 0
+          ? checksumForContent(markdown ? content : bytes)
+          : null;
+      let snippet = byteSize > 0
+        ? markdown
+          ? snippetForContent(content)
+          : snippetForBinaryDocument({
+              path: row.path,
+              title: row.title,
+              byteSize,
+            })
+        : null;
+      let contentEtag =
+        byteSize > 0
+          ? documentContentEtag(markdown ? content : bytes)
+          : null;
 
       if (
         row.byteSize === byteSize &&
         row.checksum === checksum &&
         row.snippet === snippet
       ) {
-        if (byteSize > 0) {
+        if (byteSize > 0 && markdown) {
           if ((row.contentEtag ?? null) !== contentEtag) {
             await tx
               .update(documents)
@@ -128,7 +158,7 @@ export async function syncDocumentMetadataFromStorageKey(
         snippet?: string | null;
       } = {};
 
-      if (byteSize > 0) {
+      if (byteSize > 0 && markdown) {
         const { indexDocumentFromContent } = await import(
           "./document-properties.js"
         );
@@ -146,7 +176,7 @@ export async function syncDocumentMetadataFromStorageKey(
           };
         } else {
           if (indexed.content !== content) {
-            await putObject(storageKey, indexed.content);
+            await putObject(storageKey, indexed.content, contentType);
             content = indexed.content;
             byteSize = Buffer.byteLength(content, "utf8");
             checksum = checksumForContent(content);
@@ -165,6 +195,13 @@ export async function syncDocumentMetadataFromStorageKey(
             snippet,
           };
         }
+      } else if (byteSize > 0 && !markdown) {
+        propertyFields = {
+          frontMatterValid: false,
+          properties: {},
+          checksum: checksum ?? undefined,
+          snippet,
+        };
       }
 
       const nextContentVersion = contentChanged
@@ -175,6 +212,7 @@ export async function syncDocumentMetadataFromStorageKey(
         .update(documents)
         .set({
           byteSize,
+          contentType,
           checksum: propertyFields.checksum ?? checksum,
           snippet: propertyFields.snippet ?? snippet,
           contentVersion: nextContentVersion,
@@ -187,7 +225,7 @@ export async function syncDocumentMetadataFromStorageKey(
         })
         .where(eq(documents.id, row.id));
 
-      if (byteSize > 0) {
+      if (byteSize > 0 && markdown) {
         await upsertDocumentSearchIndex(
           {
             documentId: row.id,

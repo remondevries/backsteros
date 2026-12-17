@@ -353,6 +353,18 @@ test("storage keys follow Obsidian vault layout", () => {
     "Projects/proj_.._key/Documents/notes/readme.md",
   );
   assert.equal(
+    buildStorageKey("project", "briefs/plan", "ACME", "ws_123"),
+    "Projects/ACME/Documents/briefs/plan.md",
+  );
+  assert.equal(
+    buildStorageKey("project", "briefs/plan.pdf", "ACME", "ws_123"),
+    "Projects/ACME/Documents/briefs/plan.pdf",
+  );
+  assert.equal(
+    buildStorageKey("project", "assets/logo.png", "ACME", "ws_123"),
+    "Projects/ACME/Documents/assets/logo.png",
+  );
+  assert.equal(
     buildPrivateStorageKey("ws_123", "pdfs", "letter_1", "../../letter.pdf"),
     ".backsteros/pdfs/letter_1/_.._letter.pdf",
   );

@@ -4,6 +4,7 @@
  */
 import path from "node:path";
 
+import { isReplicableVaultFile } from "../../lib/project-document-files.js";
 import { rewriteLegacyKnowledgeBaseStorageKey } from "../../lib/storage.js";
 
 export type VaultFileMeta = {
@@ -81,7 +82,10 @@ function basenameOf(relativePath: string): string {
   return parts[parts.length - 1] ?? relativePath;
 }
 
-/** Normalize and validate a vault-relative markdown path (posix). */
+/**
+ * Normalize and validate a vault-relative replicable path (posix).
+ * All `.md` files; allowlisted binaries under Projects/{key}/Documents/.
+ */
 export function normalizeVaultMarkdownPath(raw: string): string {
   const trimmed = raw.trim().replace(/\\/g, "/");
   if (!trimmed || trimmed.startsWith("/") || trimmed.includes("\0")) {
@@ -108,8 +112,10 @@ export function normalizeVaultMarkdownPath(raw: string): string {
   if (base.startsWith("._") || base === ".DS_Store") {
     throw new VaultPathError("macOS junk paths are not replicated");
   }
-  if (!base.toLowerCase().endsWith(".md")) {
-    throw new VaultPathError("Only .md files are replicated");
+  if (!isReplicableVaultFile(relativePath)) {
+    throw new VaultPathError(
+      "Only .md files (and allowlisted Documents binaries) are replicated",
+    );
   }
   return relativePath;
 }

@@ -27,8 +27,13 @@ import {
   putR2Object,
   shouldRefreshLocalFromRemote,
 } from "./r2-object-store.js";
+import {
+  contentTypeForDocumentPath,
+  DEFAULT_MARKDOWN_CONTENT_TYPE,
+  hasFileExtension,
+} from "./project-document-files.js";
 
-const DEFAULT_CONTENT_TYPE = "text/markdown; charset=utf-8";
+const DEFAULT_CONTENT_TYPE = DEFAULT_MARKDOWN_CONTENT_TYPE;
 const SNIPPET_LENGTH = 500;
 
 /** Git / agent checkout area — always present under every project vault. */
@@ -177,9 +182,18 @@ function ensureMarkdownExtension(filePath: string): string {
 }
 
 /**
+ * Project Documents: keep an explicit extension (pdf/png/docx/…);
+ * extensionless paths still default to `.md` (folders + markdown notes).
+ */
+function ensureProjectDocumentPath(filePath: string): string {
+  if (hasFileExtension(filePath)) return filePath;
+  return ensureMarkdownExtension(filePath);
+}
+
+/**
  * Obsidian-style vault-relative keys:
  * Journal/{date}.md
- * Projects/{projectKey}/Documents/{path}.md
+ * Projects/{projectKey}/Documents/{path}  (.md default; other extensions kept)
  * Spaces/{path}.md
  */
 export function buildStorageKey(
@@ -211,7 +225,7 @@ export function buildStorageKey(
         "Projects",
         safeSegment(projectKey),
         "Documents",
-        ensureMarkdownExtension(normalizedPath),
+        ensureProjectDocumentPath(normalizedPath),
       );
     }
   }
@@ -1082,19 +1096,16 @@ async function mirrorMoveToR2(
     return;
   }
   const bytes = await readFile(toAbsolute);
-  const contentType = toAbsolute.toLowerCase().endsWith(".pdf")
-    ? "application/pdf"
-    : "text/markdown; charset=utf-8";
+  const contentType = contentTypeForDocumentPath(to);
   await putR2Object(to, bytes, contentType);
 }
 
 export async function putObject(
   key: string,
   body: string | Uint8Array,
-  contentType = DEFAULT_CONTENT_TYPE,
+  contentType: string = DEFAULT_CONTENT_TYPE,
   settingsVaultPath?: string | null,
 ): Promise<{ etag: string | null; byteSize: number }> {
-  void contentType;
   const absolute = await absolutePathForKey(key, settingsVaultPath, "write");
   await mkdir(path.dirname(absolute), { recursive: true });
   const bytes =
@@ -1198,12 +1209,11 @@ export async function getObject(
   }
   if (!bytes) throw new Error("STORAGE_OBJECT_NOT_FOUND");
 
-  const isPdf = preferred.toLowerCase().endsWith(".pdf");
   return {
     body: bytes.toString("utf8"),
     bytes,
     etag: documentContentEtag(bytes),
-    contentType: isPdf ? "application/pdf" : DEFAULT_CONTENT_TYPE,
+    contentType: contentTypeForDocumentPath(preferred),
     byteSize: bytes.byteLength,
   };
 }

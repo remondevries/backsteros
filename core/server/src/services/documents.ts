@@ -34,6 +34,12 @@ import { appendOpsLog } from "../lib/ops-log-buffer.js";
 import { bumpAgentSearchCache } from "../lib/agent-search-cache.js";
 import * as timeEntryService from "./time-entries/index.js";
 import {
+  contentTypeForDocumentPath,
+  isMarkdownContentType,
+  isMarkdownDocumentPath,
+  snippetForBinaryDocument,
+} from "../lib/project-document-files.js";
+import {
   buildStorageKey,
   checksumForContent,
   deleteObject,
@@ -77,7 +83,6 @@ import {
 export { diskContentNeedsMetadataHeal } from "./document-content-heal.js";
 export { healSpacesHierarchy } from "./spaces-hierarchy.js";
 
-const DEFAULT_CONTENT_TYPE = "text/markdown; charset=utf-8";
 type DbExecutor = Pick<typeof db, "select" | "insert" | "update">;
 
 const SPACES_HIERARCHY_SEED: ReadonlyArray<{
@@ -440,6 +445,11 @@ export async function createDocument(
     }
   }
   const content = input.content ?? "";
+  const contentType = contentTypeForDocumentPath(
+    storageKey,
+    input.contentType,
+  );
+  const markdownBody = isMarkdownDocumentPath(storageKey);
 
   let byteSize = 0;
   let checksum: string | null = null;
@@ -447,9 +457,9 @@ export async function createDocument(
   let contentEtag: string | null = null;
   let contentVersion = 1;
 
-  if (content.length > 0) {
+  if (content.length > 0 && markdownBody) {
     try {
-      const stored = await putObject(storageKey, content);
+      const stored = await putObject(storageKey, content, contentType);
       byteSize = stored.byteSize;
       contentEtag = stored.etag;
       checksum = checksumForContent(content);
@@ -488,7 +498,7 @@ export async function createDocument(
       path: input.path,
       title,
       storageKey,
-      contentType: DEFAULT_CONTENT_TYPE,
+      contentType,
       byteSize,
       checksum,
       snippet,
@@ -497,7 +507,7 @@ export async function createDocument(
     })
     .returning();
 
-  if (row && content.length > 0) {
+  if (row && content.length > 0 && markdownBody) {
     try {
       const synced = await syncDocumentContentProperties({
         workspaceId,
@@ -507,7 +517,11 @@ export async function createDocument(
         executor,
       });
       if (synced.content !== content) {
-        const rewritten = await putObject(storageKey, synced.content);
+        const rewritten = await putObject(
+          storageKey,
+          synced.content,
+          contentType,
+        );
         contentEtag = rewritten.etag ?? documentContentEtag(synced.content);
       }
       const [indexed] = await executor
@@ -704,7 +718,13 @@ export async function getDocumentContent(workspaceId: string, id: string) {
   try {
     const object = await getObject(row.storageKey);
     const diskChecksum =
-      object.byteSize > 0 ? checksumForContent(object.body) : null;
+      object.byteSize > 0
+        ? checksumForContent(
+            isMarkdownContentType(row.contentType)
+              ? object.body
+              : object.bytes,
+          )
+        : null;
 
     if (
       diskContentNeedsMetadataHeal({
@@ -742,6 +762,125 @@ export async function getDocumentContent(workspaceId: string, id: string) {
     }
     throw error;
   }
+}
+
+export async function getDocumentBinaryContent(
+  workspaceId: string,
+  id: string,
+): Promise<{
+  row: NonNullable<Awaited<ReturnType<typeof getDocumentRow>>>;
+  bytes: Uint8Array;
+  contentType: string;
+} | null> {
+  const row = await getDocumentRow(workspaceId, id);
+  if (!row) return null;
+
+  try {
+    const object = await getObject(row.storageKey);
+    const contentType =
+      row.contentType?.trim() ||
+      object.contentType ||
+      contentTypeForDocumentPath(row.storageKey);
+    return { row, bytes: object.bytes, contentType };
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      error.message === "STORAGE_OBJECT_NOT_FOUND"
+    ) {
+      if ((row.byteSize ?? 0) === 0) {
+        return {
+          row,
+          bytes: new Uint8Array(),
+          contentType:
+            row.contentType?.trim() ||
+            contentTypeForDocumentPath(row.storageKey),
+        };
+      }
+      throw error;
+    }
+    throw error;
+  }
+}
+
+export async function putDocumentBinaryContent(
+  workspaceId: string,
+  id: string,
+  input: {
+    bytes: Uint8Array;
+    contentType?: string | null;
+  },
+): Promise<NonNullable<Awaited<ReturnType<typeof getDocumentRow>>> | null> {
+  const existing = await getDocumentRow(workspaceId, id);
+  if (!existing) return null;
+  if (existing.kind === "folder") {
+    throw new Error("FOLDER_HAS_NO_CONTENT");
+  }
+
+  const contentType = contentTypeForDocumentPath(
+    existing.storageKey,
+    input.contentType ?? existing.contentType,
+  );
+  if (isMarkdownDocumentPath(existing.storageKey)) {
+    throw new Error("USE_MARKDOWN_CONTENT_ENDPOINT");
+  }
+
+  const stored = await putObject(
+    existing.storageKey,
+    input.bytes,
+    contentType,
+  );
+  const checksum = checksumForContent(input.bytes);
+  const snippet = snippetForBinaryDocument({
+    path: existing.path,
+    title: existing.title,
+    byteSize: stored.byteSize,
+  });
+  const contentVersion = (existing.contentVersion ?? 0) + 1;
+
+  const [row] = await db
+    .update(documents)
+    .set({
+      contentType,
+      byteSize: stored.byteSize,
+      checksum,
+      snippet,
+      contentEtag: stored.etag,
+      contentVersion,
+      frontMatterValid: false,
+      properties: {},
+      updatedAt: new Date(),
+    })
+    .where(and(eq(documents.workspaceId, workspaceId), eq(documents.id, id)))
+    .returning();
+
+  if (row) {
+    bumpAgentSearchCache(workspaceId);
+    try {
+      await recordDocumentContentSyncEvent({
+        workspaceId,
+        documentId: row.id,
+        mutationId: `rest:document-binary:${row.id}:${row.contentVersion}`,
+        payload: {
+          id: row.id,
+          type: row.type,
+          project_id: row.projectId,
+          path: row.path,
+          title: row.title,
+          storage_key: row.storageKey,
+          content_type: row.contentType,
+          byte_size: row.byteSize,
+          checksum: row.checksum,
+          snippet: row.snippet,
+          content_version: row.contentVersion,
+          content_etag: row.contentEtag,
+          updated_at: row.updatedAt.toISOString(),
+        },
+      });
+    } catch {
+      /* sync event best-effort */
+    }
+  }
+  return row ?? null;
 }
 
 export async function getOrCreateJournalDocument(
@@ -948,6 +1087,13 @@ export async function updateDocumentContent(
   let existing = await getDocumentRow(workspaceId, id);
   if (!existing) {
     return null;
+  }
+  if (
+    existing.storageKey &&
+    !isMarkdownDocumentPath(existing.storageKey) &&
+    !isMarkdownContentType(existing.contentType)
+  ) {
+    throw new Error("USE_BINARY_CONTENT_ENDPOINT");
   }
 
   // Heal vault-side drift before ifMatch so a stale desktop cache cannot
