@@ -5,7 +5,16 @@
  * Paths are jailed under a configurable base so the picker never walks the
  * server root. Local defaults to `{projectBase}/Codebase`.
  */
-import { access, constants, mkdir, readdir, realpath, stat } from "node:fs/promises";
+import {
+  access,
+  constants,
+  mkdir,
+  readdir,
+  realpath,
+  rename,
+  rm,
+  stat,
+} from "node:fs/promises";
 import { homedir } from "node:os";
 import path from "node:path";
 import { execFile } from "node:child_process";
@@ -25,6 +34,8 @@ export type LocationFsEntry = {
   /** Absolute POSIX path. */
   readonly path: string;
   readonly kind: "directory";
+  /** True when the directory has at least one non-hidden subdirectory. */
+  readonly hasChildren: boolean;
 };
 
 export type LocationFsListResult = {
@@ -39,6 +50,17 @@ export type LocationFsListResult = {
 export type LocationFsCreateResult = {
   readonly target: LocationFsTarget;
   readonly path: string;
+};
+
+export type LocationFsRenameResult = {
+  readonly target: LocationFsTarget;
+  readonly path: string;
+};
+
+export type LocationFsDeleteResult = {
+  readonly target: LocationFsTarget;
+  readonly path: string;
+  readonly deleted: true;
 };
 
 export class LocationFsError extends Error {
@@ -189,6 +211,47 @@ function isPathInsideBase(base: string, candidate: string): boolean {
   );
 }
 
+/**
+ * Remote list: if the requested path is missing, invalid, or outside the jail
+ * (e.g. a leftover local Mac path), fall back to the base so the picker opens.
+ */
+export function clampRemoteListPath(
+  base: string,
+  pathInput: string | undefined | null,
+): string {
+  const trimmed = (pathInput ?? "").trim();
+  if (!trimmed) return "";
+  try {
+    const normalized = normalizeAbsolutePath(trimmed);
+    if (!normalized) return "";
+    if (isPathInsideBase(base, normalized)) return normalized;
+    return "";
+  } catch {
+    return "";
+  }
+}
+
+/** Absolute OpenSSH client — launchd / slim PATHs often omit bare `ssh`. */
+export function resolveSshBinary(env: NodeJS.ProcessEnv = process.env): string {
+  const configured = env.BACKSTEROS_SSH_PATH?.trim();
+  if (configured) return configured;
+  return "/usr/bin/ssh";
+}
+
+function execEnv(deps: LocationFsDeps): NodeJS.ProcessEnv {
+  const base = { ...envOf(deps) };
+  const existing = String(base.PATH ?? "");
+  const parts = [
+    "/usr/bin",
+    "/bin",
+    "/usr/local/bin",
+    "/opt/homebrew/bin",
+    ...existing.split(":").filter(Boolean),
+  ];
+  base.PATH = [...new Set(parts)].join(":");
+  return base;
+}
+
 function defaultExec(): LocationFsExec {
   return async (file, args, options) => {
     const result = await execFileAsync(file, [...args], {
@@ -206,6 +269,29 @@ function defaultExec(): LocationFsExec {
 async function ensureLocalBase(base: string): Promise<string> {
   await mkdir(base, { recursive: true });
   return realpath(base);
+}
+
+/** True when `dirPath` has at least one non-hidden subdirectory. */
+async function directoryHasSubdirectories(dirPath: string): Promise<boolean> {
+  let dirents;
+  try {
+    dirents = await readdir(dirPath, { withFileTypes: true });
+  } catch {
+    return false;
+  }
+  for (const dirent of dirents) {
+    const name = dirent.name;
+    if (!name || name.startsWith(".")) continue;
+    if (dirent.isDirectory()) return true;
+    if (dirent.isSymbolicLink() || !dirent.isFile()) {
+      try {
+        if ((await stat(path.join(dirPath, name))).isDirectory()) return true;
+      } catch {
+        continue;
+      }
+    }
+  }
+  return false;
 }
 
 async function listLocal(
@@ -275,10 +361,11 @@ async function listLocal(
   for (const dirent of dirents) {
     const name = dirent.name;
     if (!name || name.startsWith(".")) continue;
+    const childPath = path.join(absolute, name);
     let isDir = dirent.isDirectory();
     if (!isDir && (dirent.isSymbolicLink() || !dirent.isFile())) {
       try {
-        const childInfo = await stat(path.join(absolute, name));
+        const childInfo = await stat(childPath);
         isDir = childInfo.isDirectory();
       } catch {
         continue;
@@ -289,6 +376,7 @@ async function listLocal(
       name,
       path: path.posix.join(absolute.split(path.sep).join("/"), name),
       kind: "directory",
+      hasChildren: await directoryHasSubdirectories(childPath),
     });
   }
   entries.sort((a, b) =>
@@ -310,17 +398,7 @@ async function createLocalFolder(
   parentInput: string,
   name: string,
 ): Promise<LocationFsCreateResult> {
-  const trimmedName = name.trim();
-  if (
-    !trimmedName ||
-    trimmedName === "." ||
-    trimmedName === ".." ||
-    trimmedName.includes("/") ||
-    trimmedName.includes("\\") ||
-    trimmedName.includes("\0")
-  ) {
-    throw new LocationFsError("Invalid folder name", "fs_invalid_name");
-  }
+  const trimmedName = assertValidFolderName(name);
 
   const baseReal = await ensureLocalBase(baseConfigured);
   const parentNorm = normalizeAbsolutePath(parentInput) || baseReal;
@@ -363,6 +441,118 @@ async function createLocalFolder(
   return {
     target: "local",
     path: absolute.split(path.sep).join("/"),
+  };
+}
+
+function assertValidFolderName(name: string): string {
+  const trimmedName = name.trim();
+  if (
+    !trimmedName ||
+    trimmedName === "." ||
+    trimmedName === ".." ||
+    trimmedName.includes("/") ||
+    trimmedName.includes("\\") ||
+    trimmedName.includes("\0")
+  ) {
+    throw new LocationFsError("Invalid folder name", "fs_invalid_name");
+  }
+  return trimmedName;
+}
+
+async function resolveLocalDirectoryInsideBase(
+  baseConfigured: string,
+  pathInput: string,
+): Promise<{ baseReal: string; absolute: string }> {
+  const baseReal = await ensureLocalBase(baseConfigured);
+  const requested = normalizeAbsolutePath(pathInput);
+  if (!requested) {
+    throw new LocationFsError("Path is required", "fs_path_invalid");
+  }
+  let absolute: string;
+  try {
+    absolute = await realpath(requested);
+  } catch {
+    throw new LocationFsError("Folder was not found", "fs_not_found", 404);
+  }
+  if (!isPathInsideBase(baseReal, absolute)) {
+    throw new LocationFsError(
+      "Path is outside the allowed base",
+      "fs_path_outside_root",
+      403,
+    );
+  }
+  if (absolute === baseReal) {
+    throw new LocationFsError(
+      "Cannot modify the location base folder",
+      "fs_path_outside_root",
+      403,
+    );
+  }
+  const info = await stat(absolute);
+  if (!info.isDirectory()) {
+    throw new LocationFsError("Path is not a directory", "fs_not_directory");
+  }
+  return { baseReal, absolute };
+}
+
+async function renameLocalFolder(
+  baseConfigured: string,
+  pathInput: string,
+  name: string,
+): Promise<LocationFsRenameResult> {
+  const trimmedName = assertValidFolderName(name);
+  const { baseReal, absolute } = await resolveLocalDirectoryInsideBase(
+    baseConfigured,
+    pathInput,
+  );
+  const nextAbsolute = path.join(path.dirname(absolute), trimmedName);
+  if (!isPathInsideBase(baseReal, nextAbsolute)) {
+    throw new LocationFsError(
+      "Path is outside the allowed base",
+      "fs_path_outside_root",
+      403,
+    );
+  }
+  if (nextAbsolute === absolute) {
+    return {
+      target: "local",
+      path: absolute.split(path.sep).join("/"),
+    };
+  }
+  try {
+    await access(nextAbsolute, constants.F_OK);
+    throw new LocationFsError("Folder already exists", "fs_already_exists");
+  } catch (error) {
+    if (error instanceof LocationFsError) throw error;
+  }
+  try {
+    await rename(absolute, nextAbsolute);
+  } catch {
+    throw new LocationFsError("Could not rename folder", "fs_rename_failed");
+  }
+  return {
+    target: "local",
+    path: nextAbsolute.split(path.sep).join("/"),
+  };
+}
+
+async function deleteLocalFolder(
+  baseConfigured: string,
+  pathInput: string,
+): Promise<LocationFsDeleteResult> {
+  const { absolute } = await resolveLocalDirectoryInsideBase(
+    baseConfigured,
+    pathInput,
+  );
+  try {
+    await rm(absolute, { recursive: true, force: false });
+  } catch {
+    throw new LocationFsError("Could not delete folder", "fs_delete_failed");
+  }
+  return {
+    target: "local",
+    path: absolute.split(path.sep).join("/"),
+    deleted: true,
   };
 }
 
@@ -410,7 +600,17 @@ export function buildRemoteLocationFsScript(): string {
     "        try: st = os.stat(child)",
     "        except OSError: continue",
     "        if not stat.S_ISDIR(st.st_mode): continue",
-    '        entries.append({"name": name, "path": child, "kind": "directory"})',
+    "        has_children = False",
+    "        try:",
+    "            for sub in os.listdir(child):",
+    '                if not sub or sub.startswith("."): continue',
+    "                sub_path = os.path.join(child, sub)",
+    "                try:",
+    "                    if stat.S_ISDIR(os.stat(sub_path).st_mode):",
+    "                        has_children = True; break",
+    "                except OSError: continue",
+    "        except OSError: pass",
+    '        entries.append({"name": name, "path": child, "kind": "directory", "hasChildren": has_children})',
     '    print(json.dumps({"ok": True, "base": base, "path": real, "exists": True, "writable": writable, "entries": entries})); sys.exit(0)',
     'if op == "mkdir":',
     '    name = (name_in or "").strip()',
@@ -425,6 +625,34 @@ export function buildRemoteLocationFsScript(): string {
     "    try: os.mkdir(absolute, 0o755)",
     '    except OSError as exc: die("fs_create_failed", "Could not create folder: %s" % exc)',
     '    print(json.dumps({"ok": True, "path": absolute})); sys.exit(0)',
+    'if op == "rename":',
+    '    name = (name_in or "").strip()',
+    '    if (not name or name in (".", "..") or "/" in name or chr(92) in name or chr(0) in name): die("fs_invalid_name", "Invalid folder name")',
+    "    requested = normalize(path_in)",
+    '    if not requested: die("fs_path_invalid", "Path is required")',
+    '    if not os.path.isdir(requested): die("fs_not_found", "Folder was not found", 404)',
+    "    real = os.path.realpath(requested)",
+    '    if not inside(base, real): die("fs_path_outside_root", "Path is outside the allowed base", 403)',
+    '    if real == base: die("fs_path_outside_root", "Cannot modify the location base folder", 403)',
+    "    absolute = os.path.join(os.path.dirname(real), name)",
+    '    if not inside(base, absolute): die("fs_path_outside_root", "Path is outside the allowed base", 403)',
+    "    if absolute == real:",
+    '        print(json.dumps({"ok": True, "path": real})); sys.exit(0)',
+    '    if os.path.exists(absolute): die("fs_already_exists", "Folder already exists")',
+    "    try: os.rename(real, absolute)",
+    '    except OSError as exc: die("fs_rename_failed", "Could not rename folder: %s" % exc)',
+    '    print(json.dumps({"ok": True, "path": absolute})); sys.exit(0)',
+    'if op == "rmdir":',
+    "    requested = normalize(path_in)",
+    '    if not requested: die("fs_path_invalid", "Path is required")',
+    '    if not os.path.isdir(requested): die("fs_not_found", "Folder was not found", 404)',
+    "    real = os.path.realpath(requested)",
+    '    if not inside(base, real): die("fs_path_outside_root", "Path is outside the allowed base", 403)',
+    '    if real == base: die("fs_path_outside_root", "Cannot modify the location base folder", 403)',
+    "    try:",
+    "        import shutil; shutil.rmtree(real)",
+    '    except OSError as exc: die("fs_delete_failed", "Could not delete folder: %s" % exc)',
+    '    print(json.dumps({"ok": True, "path": real, "deleted": True})); sys.exit(0)',
     'die("fs_invalid_op", "Unknown operation")',
   ].join("\n");
 }
@@ -441,6 +669,7 @@ type RemoteOkList = {
 type RemoteOkCreate = {
   ok: true;
   path: string;
+  deleted?: boolean;
 };
 
 type RemoteErr = {
@@ -452,7 +681,7 @@ type RemoteErr = {
 
 async function runRemote(
   target: "development" | "production",
-  op: "list" | "mkdir",
+  op: "list" | "mkdir" | "rename" | "rmdir",
   base: string,
   pathArg: string,
   nameArg: string,
@@ -475,7 +704,7 @@ async function runRemote(
   let stderr: string;
   try {
     const result = await exec(
-      "ssh",
+      resolveSshBinary(envOf(deps)),
       [
         "-A",
         "-o",
@@ -487,7 +716,7 @@ async function runRemote(
         host,
         `bash -lc ${shellSingleQuote(remoteCmd)}`,
       ],
-      { timeout: SSH_TIMEOUT_MS, env: envOf(deps) },
+      { timeout: SSH_TIMEOUT_MS, env: execEnv(deps) },
     );
     stdout = result.stdout;
     stderr = result.stderr;
@@ -561,11 +790,13 @@ export async function listLocationFs(
     await mkdir(defaultLocalCodebasePath(base), { recursive: true });
     return listLocal(base, resolvedPath);
   }
+  // Stale/local paths on development/production fields must not 403 the picker.
+  const remotePath = clampRemoteListPath(base, pathInput);
   const remote = (await runRemote(
     target,
     "list",
     base,
-    pathInput?.trim() ?? "",
+    remotePath,
     "",
     deps,
   )) as RemoteOkList;
@@ -575,7 +806,12 @@ export async function listLocationFs(
     path: remote.path,
     exists: remote.exists,
     writable: remote.writable,
-    entries: remote.entries ?? [],
+    entries: (remote.entries ?? []).map((entry) => ({
+      name: entry.name,
+      path: entry.path,
+      kind: "directory" as const,
+      hasChildren: Boolean(entry.hasChildren),
+    })),
   };
 }
 
@@ -599,4 +835,47 @@ export async function createLocationFsFolder(
     deps,
   )) as RemoteOkCreate;
   return { target, path: remote.path };
+}
+
+export async function renameLocationFsFolder(
+  target: LocationFsTarget,
+  pathInput: string,
+  name: string,
+  deps: LocationFsDeps = {},
+  scope: LocationFsScope = {},
+): Promise<LocationFsRenameResult> {
+  const base = resolveLocationFsBase(target, deps, scope);
+  if (target === "local") {
+    return renameLocalFolder(base, pathInput, name);
+  }
+  const remote = (await runRemote(
+    target,
+    "rename",
+    base,
+    pathInput,
+    name,
+    deps,
+  )) as RemoteOkCreate;
+  return { target, path: remote.path };
+}
+
+export async function deleteLocationFsFolder(
+  target: LocationFsTarget,
+  pathInput: string,
+  deps: LocationFsDeps = {},
+  scope: LocationFsScope = {},
+): Promise<LocationFsDeleteResult> {
+  const base = resolveLocationFsBase(target, deps, scope);
+  if (target === "local") {
+    return deleteLocalFolder(base, pathInput);
+  }
+  const remote = (await runRemote(
+    target,
+    "rmdir",
+    base,
+    pathInput,
+    "",
+    deps,
+  )) as RemoteOkCreate;
+  return { target, path: remote.path, deleted: true };
 }

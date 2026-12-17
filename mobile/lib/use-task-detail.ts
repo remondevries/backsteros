@@ -138,7 +138,10 @@ function mapApiTask(
     project_type: project?.type
       ? migrateLegacyProjectType(project.type)
       : null,
-    project_local_working_directory: project?.localWorkingDirectory ?? null,
+    project_local_working_directory:
+      (project as { localPath?: string | null } | null)?.localPath ??
+      project?.localWorkingDirectory ??
+      null,
     assignee_name: assignee?.name?.trim() || null,
     display_id: getTaskDisplayId(
       {

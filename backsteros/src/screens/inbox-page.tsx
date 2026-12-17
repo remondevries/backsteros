@@ -636,7 +636,10 @@ function InboxPageBody() {
     ? `task ${displayId}`
     : "task";
 
-  const workingDirectory = project?.localWorkingDirectory ?? null;
+  const workingDirectory =
+    (project as { localPath?: string | null } | null)?.localPath ??
+    project?.localWorkingDirectory ??
+    null;
   const hasProject = Boolean(project?.id ?? selectedTask.projectId);
   const statusDisabled = !hasProject;
   const isCodebaseProject =
@@ -647,6 +650,7 @@ function InboxPageBody() {
   const shellCwd = resolveTaskShellCwd(
     project as
       | {
+          localPath?: string | null;
           development?: {
             kind: "local" | "server";
             path: string;

@@ -1145,6 +1145,9 @@ export function useWorkspaceEntityPatching({
         if (
           "type" in values ||
           "githubRepository" in values ||
+          "localPath" in values ||
+          "developmentPath" in values ||
+          "productionPath" in values ||
           "localWorkingDirectory" in values ||
           "developmentLocation" in values ||
           "productionLocation" in values ||

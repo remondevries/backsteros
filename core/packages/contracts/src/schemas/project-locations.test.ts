@@ -63,7 +63,7 @@ describe("project locations", () => {
     );
   });
 
-  it("mirrors local Development into localWorkingDirectory", () => {
+  it("mirrors local Development into localPath and compat columns", () => {
     assert.deepEqual(
       mirrorProjectLocationCompat({
         development: { kind: "local", path: "/Users/me/app" },
@@ -71,6 +71,9 @@ describe("project locations", () => {
         previousLocalWorkingDirectory: "/old",
       }),
       {
+        localPath: "/Users/me/app",
+        developmentPath: null,
+        productionPath: null,
         localWorkingDirectory: "/Users/me/app",
         developmentLocation: "/Users/me/app",
         productionLocation: null,
@@ -96,6 +99,9 @@ describe("project locations", () => {
         previousLocalWorkingDirectory: "/Users/me/app",
       }),
       {
+        localPath: "/Users/me/app",
+        developmentPath: "/home/deploy/app",
+        productionPath: "/var/www",
         localWorkingDirectory: "/Users/me/app",
         developmentLocation: "/home/deploy/app",
         productionLocation: "/var/www",

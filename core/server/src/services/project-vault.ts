@@ -13,8 +13,10 @@ export type ProjectVaultEnsureResult = {
   projectId: string;
   projectKey: string;
   projectVaultPath: string;
+  localPath: string | null;
+  /** @deprecated Compat mirror of {@link localPath}. */
   localWorkingDirectory: string | null;
-  /** True when we wrote `localWorkingDirectory` because it was empty. */
+  /** True when we wrote `localPath` / compat mirror because it was empty. */
   assignedWorkingDirectory: boolean;
   createdSkill: boolean;
 };
@@ -55,8 +57,8 @@ export async function ensureProjectVaultFoldersOnly(
 
 /**
  * Create (or refresh) the on-disk vault folder for a project and seed `.cursor`
- * skills. When the project has no `localWorkingDirectory`, assign the vault
- * project root so agent chats always start inside that folder.
+ * skills. When the project has no `localPath`, assign the vault project root
+ * so agent chats always start inside that folder.
  */
 export async function ensureProjectVaultWorkspace(
   workspaceId: string,
@@ -78,15 +80,20 @@ export async function ensureProjectVaultWorkspace(
   const ensured = await ensureProjectVaultFolders(project.key, undefined, {
     projectType: project.type,
   });
-  const existingCwd = project.localWorkingDirectory?.trim() || null;
-  let localWorkingDirectory = existingCwd;
+  const existingCwd =
+    project.localPath?.trim() ||
+    project.localWorkingDirectory?.trim() ||
+    null;
+  let localPath = existingCwd;
   let assignedWorkingDirectory = false;
 
   if (!existingCwd) {
+    const cwd = ensured.projectVaultPath;
     const [row] = await db
       .update(projects)
       .set({
-        localWorkingDirectory: ensured.projectVaultPath,
+        localPath: cwd,
+        localWorkingDirectory: cwd,
         updatedAt: new Date(),
       })
       .where(
@@ -97,10 +104,13 @@ export async function ensureProjectVaultWorkspace(
         ),
       )
       .returning({
+        localPath: projects.localPath,
         localWorkingDirectory: projects.localWorkingDirectory,
       });
-    localWorkingDirectory =
-      row?.localWorkingDirectory?.trim() || ensured.projectVaultPath;
+    localPath =
+      row?.localPath?.trim() ||
+      row?.localWorkingDirectory?.trim() ||
+      cwd;
     assignedWorkingDirectory = true;
   }
 
@@ -108,7 +118,8 @@ export async function ensureProjectVaultWorkspace(
     projectId: project.id,
     projectKey: project.key,
     projectVaultPath: ensured.projectVaultPath,
-    localWorkingDirectory,
+    localPath,
+    localWorkingDirectory: localPath,
     assignedWorkingDirectory,
     createdSkill: ensured.createdSkill,
   };

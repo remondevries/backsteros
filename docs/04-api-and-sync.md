@@ -211,10 +211,12 @@ copied to local-core. Owner configures webhooks via Settings → Agents /
 `PATCH /api/v1/agents/:id` (`webhookSecret` write-only; responses only expose
 `webhookSecretConfigured`).
 
-Compat mirrors (still written): `localWorkingDirectory` (Development path when
-`kind=local`), `developmentLocation` / `productionLocation` (path mirrors for
-OS-106 execution resolution). Prefer structured `development` / `production` on
-write. See [03-data-model.md](03-data-model.md).
+Canonical path columns: `localPath`, `developmentPath`, `productionPath`.
+Structured `development` / `production` keep host/server/url/branch/deploy
+metadata; their `.path` fields mirror the path columns. Compat mirrors (still
+dual-written): `localWorkingDirectory`, `developmentLocation`,
+`productionLocation`. Prefer the canonical path fields on write; legacy names
+remain accepted as aliases. See [03-data-model.md](03-data-model.md).
 
 #### Channel Connect (self-service)
 

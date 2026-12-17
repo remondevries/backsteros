@@ -1597,6 +1597,13 @@
       "when": 1796620000000,
       "tag": "0226_time_entry_label_ids",
       "breakpoints": true
+    },
+    {
+      "idx": 228,
+      "version": "7",
+      "when": 1796630000000,
+      "tag": "0227_project_canonical_paths",
+      "breakpoints": true
     }
   ]
 }

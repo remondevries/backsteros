@@ -516,10 +516,19 @@ export function registerDocumentsRoutes(app: Hono) {
         return c.json(notFound("Document"), 404);
       }
 
-      const filename =
-        result.row.path.split("/").pop() ||
-        result.row.title ||
-        "document.bin";
+      // Prefer human title for downloads; vault path stays slugified.
+      const leafExt = (() => {
+        const leaf = result.row.path.split("/").pop() || "";
+        const dot = leaf.lastIndexOf(".");
+        if (dot <= 0 || dot === leaf.length - 1) return "";
+        return leaf.slice(dot + 1);
+      })();
+      let stem = (result.row.title || "").trim() || "document";
+      if (leafExt && stem.toLowerCase().endsWith(`.${leafExt.toLowerCase()}`)) {
+        stem = stem.slice(0, -(leafExt.length + 1)).trim() || "document";
+      }
+      stem = stem.replace(/[/\\?%*:|"<>]/g, "-").replace(/\s+/g, " ").trim() || "document";
+      const filename = leafExt ? `${stem}.${leafExt}` : stem;
       const download = c.req.query("download") === "1";
       const headers = new Headers({
         "Content-Type": result.contentType || "application/octet-stream",

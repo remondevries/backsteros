@@ -4,6 +4,9 @@ import type { ProjectOverviewRowProject } from "@backsteros/ui";
 export type WorkspaceProject = ProjectOverviewRowProject & {
   organizationId?: string | null;
   type?: string;
+  localPath?: string | null;
+  developmentPath?: string | null;
+  productionPath?: string | null;
   localWorkingDirectory?: string | null;
   developmentLocation?: string | null;
   productionLocation?: string | null;

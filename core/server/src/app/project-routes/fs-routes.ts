@@ -13,9 +13,58 @@ import {
   routeProjectId,
   taskProjectService,
   unauthorized,
+  z,
   zValidator,
 } from "../route-deps.js";
 import type { Hono } from "../route-deps.js";
+
+const locationFsFolderNameSchema = z
+  .string()
+  .min(1)
+  .max(255)
+  .refine(
+    (value) =>
+      value !== "." &&
+      value !== ".." &&
+      !value.includes("/") &&
+      !value.includes("\\") &&
+      !value.includes("\0"),
+    "Invalid folder name",
+  );
+
+/** Inline until runtime contracts package includes the rename/delete schemas. */
+const locationFsRenameFolderSchema = z
+  .object({
+    target: z.enum(["local", "development", "production"]),
+    path: z.string().min(1).max(4096),
+    name: locationFsFolderNameSchema,
+    projectId: z.string().min(1).max(128).optional(),
+  })
+  .superRefine((value, ctx) => {
+    if (value.target === "local" && !value.projectId?.trim()) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "projectId is required for local location folders",
+        path: ["projectId"],
+      });
+    }
+  });
+
+const locationFsDeleteFolderQuerySchema = z
+  .object({
+    target: z.enum(["local", "development", "production"]),
+    path: z.string().min(1).max(4096),
+    projectId: z.string().min(1).max(128).optional(),
+  })
+  .superRefine((value, ctx) => {
+    if (value.target === "local" && !value.projectId?.trim()) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "projectId is required for local location folders",
+        path: ["projectId"],
+      });
+    }
+  });
 
 /** Project docs, project filesystem and location filesystem. */
 export function registerProjectFsRoutes(app: Hono) {
@@ -227,6 +276,123 @@ export function registerProjectFsRoutes(app: Hono) {
       }
     },
   );
+
+  app.patch(
+    "/api/v1/location-fs/folders",
+    zValidator("json", locationFsRenameFolderSchema),
+    async (c) => {
+      const auth = getAuth(c);
+      if (!requireScope("projects:write")(auth)) {
+        return c.json(auth ? forbidden() : unauthorized(), auth ? 403 : 401);
+      }
+      const body = c.req.valid("json");
+      let projectKey: string | undefined;
+      let vaultRoot: string | undefined;
+      if (body.target === "local") {
+        const projectId = await routeProjectId(
+          auth.workspaceId,
+          body.projectId!,
+        );
+        if (!projectId) return c.json(notFound("Project"), 404);
+        const project = await taskProjectService.getProjectById(
+          auth.workspaceId,
+          projectId,
+        );
+        if (!project) return c.json(notFound("Project"), 404);
+        projectKey = project.key;
+        try {
+          vaultRoot = await resolveVaultPath();
+        } catch {
+          return c.json(
+            {
+              error: "Local vault is not configured on this host",
+              code: "fs_vault_missing",
+            },
+            400,
+          );
+        }
+      }
+      try {
+        const result = await locationFsService.renameLocationFsFolder(
+          body.target,
+          body.path,
+          body.name,
+          { vaultRoot },
+          { projectKey },
+        );
+        return c.json(result);
+      } catch (error) {
+        if (error instanceof locationFsService.LocationFsError) {
+          return c.json(
+            { error: error.message, code: error.code },
+            error.status,
+          );
+        }
+        throw error;
+      }
+    },
+  );
+
+  app.delete("/api/v1/location-fs/folders", async (c) => {
+    const auth = getAuth(c);
+    if (!requireScope("projects:write")(auth)) {
+      return c.json(auth ? forbidden() : unauthorized(), auth ? 403 : 401);
+    }
+    const parsed = locationFsDeleteFolderQuerySchema.safeParse({
+      target: c.req.query("target"),
+      path: c.req.query("path"),
+      projectId: c.req.query("projectId"),
+    });
+    if (!parsed.success) {
+      return c.json(
+        { error: "Invalid location-fs delete query", code: "bad_request" },
+        400,
+      );
+    }
+    let projectKey: string | undefined;
+    let vaultRoot: string | undefined;
+    if (parsed.data.target === "local") {
+      const projectId = await routeProjectId(
+        auth.workspaceId,
+        parsed.data.projectId!,
+      );
+      if (!projectId) return c.json(notFound("Project"), 404);
+      const project = await taskProjectService.getProjectById(
+        auth.workspaceId,
+        projectId,
+      );
+      if (!project) return c.json(notFound("Project"), 404);
+      projectKey = project.key;
+      try {
+        vaultRoot = await resolveVaultPath();
+      } catch {
+        return c.json(
+          {
+            error: "Local vault is not configured on this host",
+            code: "fs_vault_missing",
+          },
+          400,
+        );
+      }
+    }
+    try {
+      const result = await locationFsService.deleteLocationFsFolder(
+        parsed.data.target,
+        parsed.data.path,
+        { vaultRoot },
+        { projectKey },
+      );
+      return c.json(result);
+    } catch (error) {
+      if (error instanceof locationFsService.LocationFsError) {
+        return c.json(
+          { error: error.message, code: error.code },
+          error.status,
+        );
+      }
+      throw error;
+    }
+  });
 
   app.get("/api/v1/projects/:id/fs/file", async (c) => {
     const auth = getAuth(c);

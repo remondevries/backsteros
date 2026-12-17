@@ -59,6 +59,9 @@ export {
   mirrorProjectLocationCompat,
   developmentFromLegacyLocations,
   productionFromLegacyLocations,
+  resolveCanonicalProjectLocations,
+  type ResolvedProjectLocations,
+  type ResolvedProjectLocationPaths,
   type ProjectDevelopmentKind,
   type ProjectDevelopment,
   type ProjectProduction,
@@ -100,28 +103,41 @@ export const projectSchema = z.object({
    */
   penpotProjectId: z.string().uuid().nullable(),
   /**
-   * Absolute local folder for agent/PTY and `executionLocation = local`
-   * (machine-specific). For codebase projects, defaults to `{vault}/Codebase`.
-   * Mirrored from {@link development} when `development.kind = local`.
+   * Absolute on-machine folder for agent/PTY and `executionLocation = local`.
+   * Canonical. For codebase projects, defaults to `{vault}/Codebase`.
+   */
+  localPath: z.string().max(4096).nullable(),
+  /**
+   * Absolute path on the development host when distinct from {@link localPath}.
+   * Canonical remote/dev checkout path.
+   */
+  developmentPath: z.string().max(4096).nullable(),
+  /**
+   * Absolute path on the production host. Canonical; mirrored onto
+   * {@link production}.path.
+   */
+  productionPath: z.string().max(4096).nullable(),
+  /**
+   * @deprecated Prefer {@link localPath}. Dual-written as a compat mirror.
    */
   localWorkingDirectory: z.string().max(4096).nullable(),
   /**
-   * @deprecated Prefer {@link development}.path. Kept as a mirror for OS-106
-   * resolvers and older clients.
+   * @deprecated Prefer {@link developmentPath} (or {@link localPath} when local).
+   * Dual-written as a compat mirror.
    */
   developmentLocation: z.string().max(4096).nullable(),
   /**
-   * @deprecated Prefer {@link production}.path. Kept as a mirror for OS-106
-   * resolvers and older clients.
+   * @deprecated Prefer {@link productionPath}. Dual-written as a compat mirror.
    */
   productionLocation: z.string().max(4096).nullable(),
   /**
-   * Codebase Development location (`local` Mac folder or `server` host+path).
-   * Folds the former Local chip into Development.
+   * Codebase Development metadata (`local` Mac folder or `server` host+path).
+   * `.path` mirrors {@link localPath} / {@link developmentPath} by kind.
    */
   development: nullableProjectDevelopmentSchema,
   /**
    * Codebase Production deploy target (server, URL, method, branch, path).
+   * `.path` mirrors {@link productionPath}.
    */
   production: nullableProjectProductionSchema,
   /**
@@ -154,8 +170,8 @@ export const projectSchema = z.object({
   /** When Connect was requested (connecting / needs_details). */
   channelRequestedAt: z.string().datetime().nullable(),
   /**
-   * @deprecated Folded into {@link localWorkingDirectory}. Still accepted on
-   * write (mapped then cleared); always null on read after ensure/update.
+   * @deprecated Folded into {@link localPath}. Still accepted on write
+   * (mapped then cleared); always null on read after ensure/update.
    */
   localLocation: z.string().max(4096).nullable(),
   /**
@@ -224,8 +240,14 @@ export const createProjectSchema = z.object({
   githubRepository: githubRepositoryNameSchema.nullable().optional(),
   cloudflareZoneId: z.string().max(64).nullable().optional(),
   penpotProjectId: z.string().uuid().nullable().optional(),
+  localPath: z.string().max(4096).nullable().optional(),
+  developmentPath: z.string().max(4096).nullable().optional(),
+  productionPath: z.string().max(4096).nullable().optional(),
+  /** @deprecated Prefer {@link localPath}. Accepted as a write alias. */
   localWorkingDirectory: z.string().max(4096).nullable().optional(),
+  /** @deprecated Prefer {@link developmentPath}. Accepted as a write alias. */
   developmentLocation: z.string().max(4096).nullable().optional(),
+  /** @deprecated Prefer {@link productionPath}. Accepted as a write alias. */
   productionLocation: z.string().max(4096).nullable().optional(),
   development: nullableProjectDevelopmentSchema.optional(),
   production: nullableProjectProductionSchema.optional(),
@@ -244,7 +266,7 @@ export const createProjectSchema = z.object({
   channelPendingLink: projectChannelPendingLinkSchema.nullable().optional(),
   /** When Connect was requested. */
   channelRequestedAt: z.string().datetime().nullable().optional(),
-  /** @deprecated Folded into localWorkingDirectory on write. */
+  /** @deprecated Folded into localPath on write. */
   localLocation: z.string().max(4096).nullable().optional(),
   /** Legacy; core no longer writes these on location set. */
   developmentSetupStatus: z.enum(["pending", "ready", "failed"]).nullable().optional(),
@@ -398,6 +420,11 @@ export const locationFsEntrySchema = z.object({
   /** Absolute POSIX path. */
   path: z.string(),
   kind: z.literal("directory"),
+  /**
+   * True when the directory has at least one non-hidden subdirectory.
+   * Optional while older cores catch up; Firm treats missing as expandable.
+   */
+  hasChildren: z.boolean().optional(),
 });
 
 export const locationFsListQuerySchema = z
@@ -463,6 +490,66 @@ export const locationFsCreateFolderSchema = z
 export const locationFsCreateFolderResponseSchema = z.object({
   target: locationFsTargetSchema,
   path: z.string(),
+});
+
+const locationFsFolderNameSchema = z
+  .string()
+  .min(1)
+  .max(255)
+  .refine(
+    (value) =>
+      value !== "." &&
+      value !== ".." &&
+      !value.includes("/") &&
+      !value.includes("\\") &&
+      !value.includes("\0"),
+    "Invalid folder name",
+  );
+
+export const locationFsRenameFolderSchema = z
+  .object({
+    target: locationFsTargetSchema,
+    /** Absolute path of the folder to rename. */
+    path: z.string().min(1).max(4096),
+    name: locationFsFolderNameSchema,
+    /** Required when `target=local` (same jail as list). */
+    projectId: z.string().min(1).max(128).optional(),
+  })
+  .superRefine((value, ctx) => {
+    if (value.target === "local" && !value.projectId?.trim()) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "projectId is required for local location folders",
+        path: ["projectId"],
+      });
+    }
+  });
+
+export const locationFsRenameFolderResponseSchema = z.object({
+  target: locationFsTargetSchema,
+  path: z.string(),
+});
+
+export const locationFsDeleteFolderQuerySchema = z
+  .object({
+    target: locationFsTargetSchema,
+    path: z.string().min(1).max(4096),
+    projectId: z.string().min(1).max(128).optional(),
+  })
+  .superRefine((value, ctx) => {
+    if (value.target === "local" && !value.projectId?.trim()) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "projectId is required for local location folders",
+        path: ["projectId"],
+      });
+    }
+  });
+
+export const locationFsDeleteFolderResponseSchema = z.object({
+  target: locationFsTargetSchema,
+  path: z.string(),
+  deleted: z.literal(true),
 });
 
 export const projectRepoDocEntrySchema = z.object({
@@ -1695,6 +1782,22 @@ export type LocationFsCreateFolderInput = z.infer<
 
 export type LocationFsCreateFolderResponse = z.infer<
   typeof locationFsCreateFolderResponseSchema
+>;
+
+export type LocationFsRenameFolderInput = z.infer<
+  typeof locationFsRenameFolderSchema
+>;
+
+export type LocationFsRenameFolderResponse = z.infer<
+  typeof locationFsRenameFolderResponseSchema
+>;
+
+export type LocationFsDeleteFolderQuery = z.infer<
+  typeof locationFsDeleteFolderQuerySchema
+>;
+
+export type LocationFsDeleteFolderResponse = z.infer<
+  typeof locationFsDeleteFolderResponseSchema
 >;
 
 export type CreateTaskInput = z.infer<typeof createTaskSchema>;

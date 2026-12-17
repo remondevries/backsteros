@@ -22,11 +22,8 @@ import {
   assertProjectChannel,
   assertProjectChannelPendingLink,
   carryProjectChannelMembers,
-  developmentFromLegacyLocations,
   mirrorProjectLocationCompat,
-  normalizeProjectDevelopment,
-  normalizeProjectProduction,
-  productionFromLegacyLocations,
+  resolveCanonicalProjectLocations,
   type ProjectChannel,
 } from "@backsteros/contracts";
 
@@ -111,6 +108,9 @@ export type ProjectWriteOptions = {
 type ProjectLocationInput = {
   development?: ProjectDevelopment | null;
   production?: ProjectProduction | null;
+  localPath?: string | null;
+  developmentPath?: string | null;
+  productionPath?: string | null;
   developmentLocation?: string | null;
   productionLocation?: string | null;
   localWorkingDirectory?: string | null;
@@ -312,6 +312,10 @@ function assertCodebaseLocationFields(
   const hasLocation =
     input.development != null ||
     input.production != null ||
+    (input.developmentPath != null &&
+      String(input.developmentPath).trim() !== "") ||
+    (input.productionPath != null &&
+      String(input.productionPath).trim() !== "") ||
     (input.developmentLocation != null &&
       String(input.developmentLocation).trim() !== "") ||
     (input.productionLocation != null &&
@@ -330,120 +334,60 @@ function resolveStructuredLocations(input: {
   type: string;
   development?: ProjectDevelopment | null;
   production?: ProjectProduction | null;
+  localPath?: string | null;
+  developmentPath?: string | null;
+  productionPath?: string | null;
   localWorkingDirectory?: string | null;
   developmentLocation?: string | null;
   productionLocation?: string | null;
+  previousLocalPath?: string | null;
+  previousDevelopmentPath?: string | null;
+  previousProductionPath?: string | null;
   previousLocalWorkingDirectory?: string | null;
   previousDevelopment?: ProjectDevelopment | null;
   previousProduction?: ProjectProduction | null;
   leavingCodebase?: boolean;
-}): {
-  development: ProjectDevelopment | null;
-  production: ProjectProduction | null;
-  localWorkingDirectory: string | null;
-  developmentLocation: string | null;
-  productionLocation: string | null;
-} {
-  if (input.leavingCodebase || input.type !== "codebase") {
-    return {
-      development: null,
-      production: null,
-      localWorkingDirectory:
-        input.localWorkingDirectory !== undefined
-          ? input.localWorkingDirectory?.trim() || null
-          : (input.previousLocalWorkingDirectory ?? null),
-      developmentLocation: null,
-      productionLocation: null,
-    };
-  }
-
-  const previousDevelopment = input.previousDevelopment ?? null;
-  let development: ProjectDevelopment | null;
-  if (input.development !== undefined) {
-    development = normalizeProjectDevelopment(input.development);
-  } else if (
-    input.localWorkingDirectory !== undefined &&
-    input.developmentLocation === undefined &&
-    previousDevelopment?.kind === "server"
-  ) {
-    // Mac cwd-only patch: keep remote Development; mirror updates cwd only.
-    development = previousDevelopment;
-  } else if (
-    input.localWorkingDirectory !== undefined ||
-    input.developmentLocation !== undefined
-  ) {
-    const nextLocal =
-      input.localWorkingDirectory !== undefined
-        ? input.localWorkingDirectory
-        : input.previousLocalWorkingDirectory;
-    const nextRemote =
-      input.developmentLocation !== undefined
-        ? input.developmentLocation
-        : previousDevelopment?.kind === "server"
-          ? previousDevelopment.path
-          : null;
-    if (
-      input.developmentLocation !== undefined &&
-      nextRemote?.trim() &&
-      nextLocal?.trim() &&
-      nextRemote.trim() !== nextLocal.trim()
-    ) {
-      // Explicit distinct developmentLocation → remote Development; keep Mac cwd.
-      development = {
-        kind: "server",
-        path: nextRemote.trim(),
-        host: null,
-      };
-    } else {
-      development = developmentFromLegacyLocations({
-        localWorkingDirectory: nextLocal,
-        developmentLocation: nextRemote,
-      });
-    }
-  } else {
-    development = previousDevelopment;
-  }
-
-  const production =
-    input.production !== undefined
-      ? normalizeProjectProduction(input.production)
-      : input.productionLocation !== undefined
-        ? productionFromLegacyLocations({
-            productionLocation: input.productionLocation,
-          })
-        : (input.previousProduction ?? null);
-
-  const mirrors = mirrorProjectLocationCompat({
-    development,
-    production,
-    previousLocalWorkingDirectory:
-      input.localWorkingDirectory !== undefined
-        ? input.localWorkingDirectory
-        : input.previousLocalWorkingDirectory,
+}) {
+  return resolveCanonicalProjectLocations({
+    type: input.type,
+    leavingCodebase: input.leavingCodebase,
+    development: input.development,
+    production: input.production,
+    localPath: input.localPath,
+    developmentPath: input.developmentPath,
+    productionPath: input.productionPath,
+    localWorkingDirectory: input.localWorkingDirectory,
+    developmentLocation: input.developmentLocation,
+    productionLocation: input.productionLocation,
+    previousLocalPath:
+      input.previousLocalPath ?? input.previousLocalWorkingDirectory,
+    previousDevelopmentPath: input.previousDevelopmentPath,
+    previousProductionPath: input.previousProductionPath,
+    previousLocalWorkingDirectory: input.previousLocalWorkingDirectory,
+    previousDevelopment: input.previousDevelopment,
+    previousProduction: input.previousProduction,
   });
-
-  return {
-    development,
-    production,
-    ...mirrors,
-  };
 }
 
 /**
- * Fold deprecated `localLocation` into `localWorkingDirectory`, then clear it.
+ * Fold deprecated `localLocation` into `localPath`, then clear it.
  * Prefer an existing non-vault-root cwd; otherwise take localLocation.
  */
 function consolidateLocalPaths(input: {
+  localPath?: string | null;
   localWorkingDirectory?: string | null;
   localLocation?: string | null;
   projectVaultPath?: string | null;
 }): {
-  localWorkingDirectory: string | null | undefined;
+  localPath: string | null | undefined;
   /** Always null after consolidation — column kept for sync compat. */
   localLocation: null;
 } {
   const loc = input.localLocation?.trim() || null;
-  const cwdRaw = input.localWorkingDirectory;
+  const cwdRaw =
+    input.localPath !== undefined
+      ? input.localPath
+      : input.localWorkingDirectory;
   const cwd = cwdRaw?.trim() || null;
   const vault = input.projectVaultPath?.replace(/\/+$/, "") || null;
   const cwdIsVault =
@@ -451,13 +395,13 @@ function consolidateLocalPaths(input: {
     (cwd === vault || cwd === `${vault}/` || cwd === `${vault}${path.sep}`);
 
   if (loc && (!cwd || cwdIsVault)) {
-    return { localWorkingDirectory: loc, localLocation: null };
+    return { localPath: loc, localLocation: null };
   }
   if (cwdRaw === undefined && loc) {
-    return { localWorkingDirectory: loc, localLocation: null };
+    return { localPath: loc, localLocation: null };
   }
   return {
-    localWorkingDirectory: cwdRaw,
+    localPath: cwdRaw,
     localLocation: null,
   };
 }
@@ -645,20 +589,25 @@ export async function createProject(
   assertCodebaseLocationFields(type, {
     development: input.development,
     production: input.production,
+    localPath: input.localPath,
+    developmentPath: input.developmentPath,
+    productionPath: input.productionPath,
     developmentLocation: input.developmentLocation,
     productionLocation: input.productionLocation,
     localWorkingDirectory: input.localWorkingDirectory,
   });
 
   const consolidatedCreate = consolidateLocalPaths({
-    localWorkingDirectory: input.localWorkingDirectory,
+    localPath: input.localPath ?? input.localWorkingDirectory,
     localLocation: input.localLocation,
   });
   const createLocations = resolveStructuredLocations({
     type,
     development: input.development,
     production: input.production,
-    localWorkingDirectory: consolidatedCreate.localWorkingDirectory,
+    localPath: consolidatedCreate.localPath,
+    developmentPath: input.developmentPath,
+    productionPath: input.productionPath,
     developmentLocation: input.developmentLocation,
     productionLocation: input.productionLocation,
   });
@@ -690,6 +639,9 @@ export async function createProject(
       githubRepository: input.githubRepository ?? null,
       cloudflareZoneId: input.cloudflareZoneId ?? null,
       penpotProjectId: input.penpotProjectId ?? null,
+      localPath: createLocations.localPath,
+      developmentPath: createLocations.developmentPath,
+      productionPath: createLocations.productionPath,
       localWorkingDirectory: createLocations.localWorkingDirectory,
       developmentLocation: createLocations.developmentLocation,
       productionLocation: createLocations.productionLocation,
@@ -746,28 +698,37 @@ export async function createProject(
     // Default agent cwd: codebase → Projects/{KEY}/Codebase; others → vault root.
     // Deprecated localLocation is never written.
     const patch: {
+      localPath?: string | null;
+      developmentPath?: string | null;
+      productionPath?: string | null;
       localWorkingDirectory?: string | null;
       developmentLocation?: string | null;
+      productionLocation?: string | null;
       development?: ProjectDevelopment | null;
       localLocation: null;
       updatedAt: Date;
     } = { localLocation: null, updatedAt: writeAt };
-    if (!row.localWorkingDirectory?.trim()) {
+    if (!row.localPath?.trim() && !row.localWorkingDirectory?.trim()) {
       const cwd = defaultWorkingDirectoryForType(
         type,
         ensured.projectVaultPath,
       );
+      patch.localPath = cwd;
       patch.localWorkingDirectory = cwd;
       if (type === "codebase") {
         const development: ProjectDevelopment = { kind: "local", path: cwd };
         const mirrors = mirrorProjectLocationCompat({
           development,
           production: row.production ?? null,
-          previousLocalWorkingDirectory: cwd,
+          previousLocalPath: cwd,
         });
         patch.development = development;
-        patch.developmentLocation = mirrors.developmentLocation;
+        patch.localPath = mirrors.localPath;
+        patch.developmentPath = mirrors.developmentPath;
+        patch.productionPath = mirrors.productionPath;
         patch.localWorkingDirectory = mirrors.localWorkingDirectory;
+        patch.developmentLocation = mirrors.developmentLocation;
+        patch.productionLocation = mirrors.productionLocation;
       }
     }
     const [updated] = await executor
@@ -832,6 +793,9 @@ export async function updateProject(
   assertCodebaseLocationFields(nextType, {
     development: input.development,
     production: input.production,
+    localPath: input.localPath,
+    developmentPath: input.developmentPath,
+    productionPath: input.productionPath,
     developmentLocation: input.developmentLocation,
     productionLocation: input.productionLocation,
     localWorkingDirectory: input.localWorkingDirectory,
@@ -877,12 +841,16 @@ export async function updateProject(
     allowConnectingStatus: Boolean(options?.allowChannelConnectStatus),
   });
 
-  // Fold deprecated localLocation into localWorkingDirectory; always clear column.
+  // Fold deprecated localLocation into localPath; always clear column.
+  const existingLocalPath =
+    existing.localPath ?? existing.localWorkingDirectory ?? null;
   const consolidatedUpdate = consolidateLocalPaths({
-    localWorkingDirectory:
-      input.localWorkingDirectory !== undefined
-        ? input.localWorkingDirectory
-        : existing.localWorkingDirectory,
+    localPath:
+      input.localPath !== undefined
+        ? input.localPath
+        : input.localWorkingDirectory !== undefined
+          ? input.localWorkingDirectory
+          : existingLocalPath,
     localLocation:
       input.localLocation !== undefined
         ? input.localLocation
@@ -892,6 +860,9 @@ export async function updateProject(
     leavingCodebase ||
     input.development !== undefined ||
     input.production !== undefined ||
+    input.localPath !== undefined ||
+    input.developmentPath !== undefined ||
+    input.productionPath !== undefined ||
     input.localWorkingDirectory !== undefined ||
     input.localLocation !== undefined ||
     input.developmentLocation !== undefined ||
@@ -903,13 +874,24 @@ export async function updateProject(
         leavingCodebase,
         development: input.development,
         production: input.production,
-        localWorkingDirectory:
+        localPath:
+          input.localPath !== undefined ||
           input.localWorkingDirectory !== undefined ||
           input.localLocation !== undefined
-            ? consolidatedUpdate.localWorkingDirectory
+            ? consolidatedUpdate.localPath
             : undefined,
+        developmentPath: input.developmentPath,
+        productionPath: input.productionPath,
         developmentLocation: input.developmentLocation,
         productionLocation: input.productionLocation,
+        previousLocalPath: existingLocalPath,
+        previousDevelopmentPath:
+          existing.developmentPath ??
+          (existing.development?.kind === "server"
+            ? existing.development.path
+            : null),
+        previousProductionPath:
+          existing.productionPath ?? existing.production?.path ?? null,
         previousLocalWorkingDirectory: existing.localWorkingDirectory,
         previousDevelopment: existing.development ?? null,
         previousProduction: existing.production ?? null,
@@ -972,6 +954,9 @@ export async function updateProject(
         penpotProjectId: input.penpotProjectId,
         ...(nextLocations
           ? {
+              localPath: nextLocations.localPath,
+              developmentPath: nextLocations.developmentPath,
+              productionPath: nextLocations.productionPath,
               localWorkingDirectory: nextLocations.localWorkingDirectory,
               developmentLocation: nextLocations.developmentLocation,
               productionLocation: nextLocations.productionLocation,
@@ -1050,12 +1035,13 @@ export async function updateProject(
         previousVaultPath = renamed.previousProjectVaultPath;
         nextVaultPath = renamed.projectVaultPath;
         if (renamed.renamed && renamed.previousProjectVaultPath) {
+          const currentLocal = row.localPath ?? row.localWorkingDirectory;
           const nextCwd = rewriteProjectVaultWorkingDirectory(
-            row.localWorkingDirectory,
+            currentLocal,
             renamed.previousProjectVaultPath,
             renamed.projectVaultPath,
           );
-          if (nextCwd && nextCwd !== row.localWorkingDirectory) {
+          if (nextCwd && nextCwd !== currentLocal) {
             const nextDevelopment =
               row.development?.kind === "local"
                 ? { ...row.development, path: nextCwd }
@@ -1063,10 +1049,13 @@ export async function updateProject(
             const [cwdUpdated] = await tx
               .update(projects)
               .set({
+                localPath: nextCwd,
                 localWorkingDirectory: nextCwd,
                 development: nextDevelopment ?? null,
                 developmentLocation:
-                  nextDevelopment?.path ?? row.developmentLocation,
+                  row.developmentPath ??
+                  nextDevelopment?.path ??
+                  row.developmentLocation,
                 updatedAt: writeAt,
               })
               .where(
@@ -1145,31 +1134,35 @@ export async function updateProject(
         projectType: row.type,
       });
       const folded = consolidateLocalPaths({
-        localWorkingDirectory: row.localWorkingDirectory,
+        localPath: row.localPath ?? row.localWorkingDirectory,
         localLocation: row.localLocation,
         projectVaultPath: ensured.projectVaultPath,
       });
       const ensurePatch: {
+        localPath?: string | null;
         localWorkingDirectory?: string | null;
         localLocation?: null;
         updatedAt: Date;
       } = { updatedAt: writeAt };
-      if (!folded.localWorkingDirectory?.trim()) {
-        ensurePatch.localWorkingDirectory = defaultWorkingDirectoryForType(
+      if (!folded.localPath?.trim()) {
+        const cwd = defaultWorkingDirectoryForType(
           row.type,
           ensured.projectVaultPath,
         );
+        ensurePatch.localPath = cwd;
+        ensurePatch.localWorkingDirectory = cwd;
       } else if (
-        folded.localWorkingDirectory !== row.localWorkingDirectory ||
+        folded.localPath !== (row.localPath ?? row.localWorkingDirectory) ||
         row.localLocation
       ) {
-        ensurePatch.localWorkingDirectory = folded.localWorkingDirectory;
+        ensurePatch.localPath = folded.localPath;
+        ensurePatch.localWorkingDirectory = folded.localPath;
       }
       if (row.localLocation) {
         ensurePatch.localLocation = null;
       }
       if (
-        ensurePatch.localWorkingDirectory !== undefined ||
+        ensurePatch.localPath !== undefined ||
         ensurePatch.localLocation !== undefined
       ) {
         const [updated] = await tx

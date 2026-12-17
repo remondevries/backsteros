@@ -218,6 +218,9 @@ export function mapTask(
 export function mapProject(project: ApiProject): ProjectOverviewRowProject & {
   organizationId?: string | null;
   type?: string;
+  localPath?: string | null;
+  developmentPath?: string | null;
+  productionPath?: string | null;
   localWorkingDirectory?: string | null;
   developmentLocation?: string | null;
   productionLocation?: string | null;
@@ -391,9 +394,28 @@ export function mapProject(project: ApiProject): ProjectOverviewRowProject & {
     type: project.type ?? "general",
     icon: project.icon ?? null,
     organizationId: project.organizationId ?? null,
-    localWorkingDirectory: project.localWorkingDirectory ?? null,
-    developmentLocation: project.developmentLocation ?? null,
-    productionLocation: project.productionLocation ?? null,
+    localPath:
+      (project as { localPath?: string | null }).localPath ??
+      project.localWorkingDirectory ??
+      null,
+    developmentPath:
+      (project as { developmentPath?: string | null }).developmentPath ?? null,
+    productionPath:
+      (project as { productionPath?: string | null }).productionPath ??
+      project.productionLocation ??
+      null,
+    localWorkingDirectory:
+      (project as { localPath?: string | null }).localPath ??
+      project.localWorkingDirectory ??
+      null,
+    developmentLocation:
+      (project as { developmentPath?: string | null }).developmentPath ??
+      project.developmentLocation ??
+      null,
+    productionLocation:
+      (project as { productionPath?: string | null }).productionPath ??
+      project.productionLocation ??
+      null,
     development,
     production,
     leadAgentContactId: (() => {

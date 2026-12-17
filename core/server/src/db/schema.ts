@@ -964,22 +964,36 @@ export const projects = pgTable(
      */
     penpotProjectId: text("penpot_project_id"),
     /**
-     * Absolute path on the developer's machine for agent/PTY cwd and local
-     * execution. Not multi-device; for codebase defaults to `{vault}/Codebase`.
-     * Mirrored from {@link development} when `development.kind = local`.
+     * Absolute path on this machine for agent/PTY cwd and local execution.
+     * Canonical; for codebase defaults to `{vault}/Codebase`.
+     */
+    localPath: text("local_path"),
+    /**
+     * Absolute path on the development host when distinct from {@link localPath}.
+     * Canonical remote/dev checkout path.
+     */
+    developmentPath: text("development_path"),
+    /**
+     * Absolute path on the production host (deploy / agent execution cwd).
+     * Canonical; mirrored onto {@link production}.path.
+     */
+    productionPath: text("production_path"),
+    /**
+     * @deprecated Prefer {@link localPath}. Dual-written as a compat mirror.
      */
     localWorkingDirectory: text("local_working_directory"),
     /**
-     * @deprecated Prefer {@link development}.path — kept as OS-106 / client mirror.
+     * @deprecated Prefer {@link developmentPath} (or {@link localPath} when local).
+     * Dual-written as a compat mirror.
      */
     developmentLocation: text("development_location"),
     /**
-     * @deprecated Prefer {@link production}.path — kept as OS-106 / client mirror.
+     * @deprecated Prefer {@link productionPath}. Dual-written as a compat mirror.
      */
     productionLocation: text("production_location"),
     /**
-     * Codebase Development: `{ kind: local|server, path, host? }`.
-     * Folds the former Local chip into Development.
+     * Codebase Development metadata: `{ kind: local|server, path, host? }`.
+     * `.path` mirrors {@link localPath} or {@link developmentPath} by kind.
      */
     development: jsonb("development").$type<{
       kind: "local" | "server";
@@ -987,8 +1001,9 @@ export const projects = pgTable(
       host?: string | null;
     } | null>(),
     /**
-     * Codebase Production deploy target:
+     * Codebase Production deploy target metadata:
      * `{ server?, url?, deployMethod?, branch?, path? }`.
+     * `.path` mirrors {@link productionPath}.
      */
     production: jsonb("production").$type<{
       server?: string | null;

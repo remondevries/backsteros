@@ -859,7 +859,10 @@ export function TaskDetailPage({
 
   const project =
     projects.find((entry) => entry.key === task.projectKey) ?? null;
-  const workingDirectory = project?.localWorkingDirectory ?? null;
+  const workingDirectory =
+    (project as { localPath?: string | null } | null)?.localPath ??
+    project?.localWorkingDirectory ??
+    null;
   const isCodebaseProject =
     project?.type === "codebase" && Boolean(project.id);
   const canLinkCommit =
@@ -868,6 +871,7 @@ export function TaskDetailPage({
   const shellCwd = resolveTaskShellCwd(
     project as
       | {
+          localPath?: string | null;
           development?: {
             kind: "local" | "server";
             path: string;

@@ -183,14 +183,27 @@ export function projectApiPatchToSqlite(
     else if (key === "organizationId") sqliteValues.organization_id = value;
     else if (key === "areaId") sqliteValues.area_id = value;
     else if (key === "githubRepository") sqliteValues.github_repository = value;
-    else if (key === "localWorkingDirectory") {
+    else if (key === "localPath") {
+      sqliteValues.local_path = value;
       sqliteValues.local_working_directory = value;
+    } else if (key === "developmentPath") {
+      sqliteValues.development_path = value;
+      sqliteValues.development_location = value;
+    } else if (key === "productionPath") {
+      sqliteValues.production_path = value;
+      sqliteValues.production_location = value;
+    } else if (key === "localWorkingDirectory") {
+      sqliteValues.local_working_directory = value;
+      sqliteValues.local_path = value;
     } else if (key === "developmentLocation") {
       sqliteValues.development_location = value;
+      sqliteValues.development_path = value;
     } else if (key === "productionLocation") {
       sqliteValues.production_location = value;
+      sqliteValues.production_path = value;
     } else if (key === "localLocation") {
       sqliteValues.local_location = value;
+      sqliteValues.local_path = value;
     } else sqliteValues[key] = value;
   }
   return sqliteValues;

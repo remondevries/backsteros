@@ -54,6 +54,9 @@ export type CodebaseWorkbenchProject = {
   type?: string;
   icon?: string | null;
   organizationId?: string | null;
+  localPath?: string | null;
+  developmentPath?: string | null;
+  productionPath?: string | null;
   localWorkingDirectory?: string | null;
   developmentLocation?: string | null;
   development?: ApiProject["development"];
@@ -127,9 +130,16 @@ function toApiProject(project: CodebaseWorkbenchProject): ApiProject {
     githubRepository: project.githubRepository ?? null,
     cloudflareZoneId: null,
     penpotProjectId: null,
-    localWorkingDirectory: project.localWorkingDirectory ?? null,
-    developmentLocation: project.developmentLocation ?? null,
-    productionLocation: project.productionLocation ?? null,
+    localPath: project.localPath ?? project.localWorkingDirectory ?? null,
+    developmentPath: project.developmentPath ?? null,
+    productionPath:
+      project.productionPath ?? project.productionLocation ?? null,
+    localWorkingDirectory:
+      project.localPath ?? project.localWorkingDirectory ?? null,
+    developmentLocation:
+      project.developmentPath ?? project.developmentLocation ?? null,
+    productionLocation:
+      project.productionPath ?? project.productionLocation ?? null,
     development: project.development ?? null,
     production: project.production ?? null,
     leadAgentContactId:
@@ -217,15 +227,19 @@ export function CodebaseProjectWorkbench({
       if (mapped.id !== current.id) return mapped;
       // Keep an optimistic working directory while the parent/PowerSync row
       // still lags (empty) after a successful folder pick.
-      const mappedCwd = normalizeWorkingDirectory(mapped.localWorkingDirectory);
+      const mappedCwd = normalizeWorkingDirectory(
+        mapped.localPath ?? mapped.localWorkingDirectory,
+      );
       const currentCwd = normalizeWorkingDirectory(
-        current.localWorkingDirectory,
+        current.localPath ?? current.localWorkingDirectory,
       );
       let next = mapped;
       if (currentCwd && !mappedCwd) {
         next = {
           ...next,
-          localWorkingDirectory: current.localWorkingDirectory,
+          localPath: current.localPath ?? current.localWorkingDirectory,
+          localWorkingDirectory:
+            current.localPath ?? current.localWorkingDirectory,
         };
       }
       // Same for health check — REST save can land before PowerSync mirrors.
@@ -268,7 +282,7 @@ export function CodebaseProjectWorkbench({
   }, [project]);
 
   const workingDirectory = normalizeWorkingDirectory(
-    apiProject.localWorkingDirectory,
+    apiProject.localPath ?? apiProject.localWorkingDirectory,
   );
   const resolvedFs = useMemo(() => {
     if (isTauriRuntime() || !workingDirectory) return fs;
@@ -531,7 +545,11 @@ export function CodebaseProjectWorkbench({
       const hasFilesDetail =
         tab === "files" &&
         Boolean(activeFilePath) &&
-        Boolean(normalizeWorkingDirectory(apiProject.localWorkingDirectory));
+        Boolean(
+          normalizeWorkingDirectory(
+            apiProject.localPath ?? apiProject.localWorkingDirectory,
+          ),
+        );
       const hasDocsDetail = tab === "docs" && Boolean(docsPanel);
       const hasGithubDetail =
         (tab === "commits" && Boolean(selection.commitSha)) ||
@@ -562,6 +580,7 @@ export function CodebaseProjectWorkbench({
     return () => window.removeEventListener("keydown", handleKeyDown, true);
   }, [
     activeFilePath,
+    apiProject.localPath,
     apiProject.localWorkingDirectory,
     detailFocusEngaged,
     docsPanel,

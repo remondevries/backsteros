@@ -20,6 +20,17 @@ describe("looksLikeLocalFilesystemPath", () => {
 });
 
 describe("resolveTaskShellCwd", () => {
+  it("prefers localPath over Development and legacy cwd", () => {
+    assert.equal(
+      resolveTaskShellCwd({
+        localPath: "/Users/me/Local/app",
+        development: { kind: "local", path: "/Users/me/Dev/app" },
+        localWorkingDirectory: "/Users/me/Vault/app",
+      }),
+      "/Users/me/Local/app",
+    );
+  });
+
   it("prefers local Development path", () => {
     assert.equal(
       resolveTaskShellCwd({

@@ -27,10 +27,11 @@ import { PropertyTextSheet } from "../property-text-sheet";
 import { GithubEmptyState } from "./github-empty-state";
 
 type ProjectWdRow = {
+  local_path: string | null;
   local_working_directory: string | null;
 };
 
-const WD_SQL = `SELECT local_working_directory FROM projects
+const WD_SQL = `SELECT local_path, local_working_directory FROM projects
  WHERE deleted_at IS NULL AND id = ?
  LIMIT 1`;
 
@@ -57,7 +58,8 @@ export function ProjectFsTree({
   const client = useMobileApiClient();
   const { data: wdRows } = useLocalQuery<ProjectWdRow>(WD_SQL, [projectId]);
   const hasWorkingDirectory = Boolean(
-    wdRows?.[0]?.local_working_directory?.trim(),
+    wdRows?.[0]?.local_path?.trim() ||
+      wdRows?.[0]?.local_working_directory?.trim(),
   );
 
   const [currentPath, setCurrentPath] = useState("");

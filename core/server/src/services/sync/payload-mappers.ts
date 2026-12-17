@@ -657,6 +657,15 @@ export function mapProjectUpsert(
     penpotProjectId: asNullableString(
       payloadValue(payload, "penpot_project_id", "penpotProjectId"),
     ),
+    localPath: asNullableString(
+      payloadValue(payload, "local_path", "localPath"),
+    ),
+    developmentPath: asNullableString(
+      payloadValue(payload, "development_path", "developmentPath"),
+    ),
+    productionPath: asNullableString(
+      payloadValue(payload, "production_path", "productionPath"),
+    ),
     localWorkingDirectory: asNullableString(
       payloadValue(
         payload,

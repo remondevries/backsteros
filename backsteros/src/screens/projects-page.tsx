@@ -399,7 +399,9 @@ function ProjectDetailScreen({
     enabled:
       selectedIsCodebase &&
       docsSourceMode === "repo" &&
-      Boolean(selected?.localWorkingDirectory?.trim()),
+      Boolean(
+        selected?.localPath?.trim() || selected?.localWorkingDirectory?.trim(),
+      ),
     refreshToken: repoDocsRefreshToken,
   });
   const createCodebaseRepoDocEntry = useCallback(
@@ -458,7 +460,7 @@ function ProjectDetailScreen({
   const codebaseDocsEmptyLabel =
     docsSourceMode === "local"
       ? undefined
-      : !selected?.localWorkingDirectory?.trim()
+      : !(selected?.localPath?.trim() || selected?.localWorkingDirectory?.trim())
         ? "Set a working directory to browse repository docs."
         : repoDocs.loading
           ? "Loading documents…"
@@ -625,7 +627,13 @@ function ProjectDetailScreen({
         );
         return;
       }
-      if (!selected.localWorkingDirectory?.trim() || repoDocs.loading) return;
+      if (
+        !(
+          selected.localPath?.trim() || selected.localWorkingDirectory?.trim()
+        ) ||
+        repoDocs.loading
+      )
+        return;
       const first = repoDocs.items.find((item) => item.kind !== "folder");
       if (!first) return;
       navigate(
@@ -1389,7 +1397,8 @@ function ProjectDetailScreen({
   const latestUpdate = useProjectLatestUpdate(selectedId);
   const codebaseReadme = useCodebaseProjectReadme({
     enabled: selectedEffectiveType === "codebase",
-    workingDirectory: selected?.localWorkingDirectory ?? null,
+    workingDirectory:
+      selected?.localPath ?? selected?.localWorkingDirectory ?? null,
     fs: projectFs,
   });
   const [teamMemberIdsOverride, setTeamMemberIdsOverride] = useState<
@@ -2267,8 +2276,15 @@ function ProjectDetailScreen({
             organizationId: project.organizationId ?? null,
             type: "codebase",
             areaId: project.areaId ?? null,
-            localWorkingDirectory: project.localWorkingDirectory ?? null,
-            developmentLocation: project.developmentLocation ?? null,
+            localPath:
+              project.localPath ?? project.localWorkingDirectory ?? null,
+            developmentPath: project.developmentPath ?? null,
+            productionPath:
+              project.productionPath ?? project.productionLocation ?? null,
+            localWorkingDirectory:
+              project.localPath ?? project.localWorkingDirectory ?? null,
+            developmentLocation:
+              project.developmentPath ?? project.developmentLocation ?? null,
             development:
               (
                 project as {
@@ -2279,7 +2295,8 @@ function ProjectDetailScreen({
                   } | null;
                 }
               ).development ?? null,
-            productionLocation: project.productionLocation ?? null,
+            productionLocation:
+              project.productionPath ?? project.productionLocation ?? null,
             production:
               (
                 project as {
@@ -2315,7 +2332,12 @@ function ProjectDetailScreen({
                 items={repoDocs.items}
                 loading={repoDocs.loading}
                 error={repoDocs.error}
-                workingDirectoryMissing={!project.localWorkingDirectory?.trim()}
+                workingDirectoryMissing={
+                  !(
+                    project.localPath?.trim() ||
+                    project.localWorkingDirectory?.trim()
+                  )
+                }
               />
             ) : composingDocument ||
               readableProjectDocuments.length === 0 ? (
@@ -2614,9 +2636,30 @@ function ProjectDetailScreen({
               localPatch.organizationId =
                 (patch.organizationId as string | null) ?? null;
             }
+            if ("localPath" in patch) {
+              localPatch.localPath = (patch.localPath as string | null) ?? null;
+              localPatch.localWorkingDirectory =
+                (patch.localPath as string | null) ?? null;
+            }
+            if ("developmentPath" in patch) {
+              localPatch.developmentPath =
+                (patch.developmentPath as string | null) ?? null;
+              localPatch.developmentLocation =
+                (patch.developmentPath as string | null) ?? null;
+            }
+            if ("productionPath" in patch) {
+              localPatch.productionPath =
+                (patch.productionPath as string | null) ?? null;
+              localPatch.productionLocation =
+                (patch.productionPath as string | null) ?? null;
+            }
             if ("localWorkingDirectory" in patch) {
               localPatch.localWorkingDirectory =
                 (patch.localWorkingDirectory as string | null) ?? null;
+              if (!("localPath" in patch)) {
+                localPatch.localPath =
+                  (patch.localWorkingDirectory as string | null) ?? null;
+              }
             }
             if ("githubRepository" in patch) {
               localPatch.githubRepository =
@@ -2772,8 +2815,14 @@ function ProjectDetailScreen({
   const codebaseLocationProject = {
     id: project.id,
     githubRepository: project.githubRepository ?? null,
-    localWorkingDirectory: project.localWorkingDirectory ?? null,
-    developmentLocation: project.developmentLocation ?? null,
+    localPath: project.localPath ?? project.localWorkingDirectory ?? null,
+    developmentPath: project.developmentPath ?? null,
+    productionPath:
+      project.productionPath ?? project.productionLocation ?? null,
+    localWorkingDirectory:
+      project.localPath ?? project.localWorkingDirectory ?? null,
+    developmentLocation:
+      project.developmentPath ?? project.developmentLocation ?? null,
     development:
       (
         project as {
@@ -2784,7 +2833,8 @@ function ProjectDetailScreen({
           } | null;
         }
       ).development ?? null,
-    productionLocation: project.productionLocation ?? null,
+    productionLocation:
+      project.productionPath ?? project.productionLocation ?? null,
     production:
       (
         project as {
@@ -2800,17 +2850,29 @@ function ProjectDetailScreen({
   };
   const syncCodebaseLocationProject = (updated: {
     githubRepository?: string | null;
+    localPath?: string | null;
+    developmentPath?: string | null;
+    productionPath?: string | null;
     localWorkingDirectory?: string | null;
     developmentLocation?: string | null;
     development?: unknown;
     productionLocation?: string | null;
     production?: unknown;
   }) => {
+    const localPath =
+      updated.localPath ?? updated.localWorkingDirectory ?? null;
+    const developmentPath =
+      updated.developmentPath ?? updated.developmentLocation ?? null;
+    const productionPath =
+      updated.productionPath ?? updated.productionLocation ?? null;
     patchSelected({
       githubRepository: updated.githubRepository ?? null,
-      localWorkingDirectory: updated.localWorkingDirectory ?? null,
-      developmentLocation: updated.developmentLocation ?? null,
-      productionLocation: updated.productionLocation ?? null,
+      localPath,
+      developmentPath,
+      productionPath,
+      localWorkingDirectory: localPath,
+      developmentLocation: developmentPath,
+      productionLocation: productionPath,
       development: updated.development,
       production: updated.production,
     } as Parameters<typeof patchSelected>[0]);

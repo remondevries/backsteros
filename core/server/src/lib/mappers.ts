@@ -89,9 +89,24 @@ export function toProject(row: DbProject): Project {
     githubRepository: row.githubRepository ?? null,
     cloudflareZoneId: row.cloudflareZoneId ?? null,
     penpotProjectId: row.penpotProjectId ?? null,
-    localWorkingDirectory: row.localWorkingDirectory ?? null,
-    developmentLocation: row.developmentLocation ?? null,
-    productionLocation: row.productionLocation ?? null,
+    localPath: row.localPath ?? row.localWorkingDirectory ?? null,
+    developmentPath:
+      row.developmentPath ??
+      (row.development?.kind === "server" ? row.development.path : null),
+    productionPath:
+      row.productionPath ?? row.production?.path ?? row.productionLocation ?? null,
+    localWorkingDirectory: row.localPath ?? row.localWorkingDirectory ?? null,
+    developmentLocation:
+      row.developmentPath ??
+      (row.development?.kind === "server"
+        ? row.development.path
+        : null) ??
+      row.developmentLocation ??
+      row.localPath ??
+      row.localWorkingDirectory ??
+      null,
+    productionLocation:
+      row.productionPath ?? row.productionLocation ?? row.production?.path ?? null,
     development: row.development ?? null,
     production: row.production ?? null,
     leadAgentContactId: row.leadAgentContactId ?? null,

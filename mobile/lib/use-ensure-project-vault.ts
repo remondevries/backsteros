@@ -21,18 +21,19 @@ export function useEnsureProjectVault(projectId: string | null | undefined) {
     void (async () => {
       const ensured = await ensureProjectVault(client, id);
       if (cancelled || !ensured?.configured) return;
-      if (
-        ensured.assignedWorkingDirectory &&
-        ensured.localWorkingDirectory?.trim()
-      ) {
+      const cwd =
+        ensured.localPath?.trim() ||
+        ensured.localWorkingDirectory?.trim() ||
+        null;
+      if (ensured.assignedWorkingDirectory && cwd) {
         try {
           await patchEntityViaPowerSyncOrApi(
             client,
             powerSync,
             "projects",
             id,
-            { localWorkingDirectory: ensured.localWorkingDirectory },
-            { local_working_directory: ensured.localWorkingDirectory },
+            { localPath: cwd, localWorkingDirectory: cwd },
+            { local_path: cwd, local_working_directory: cwd },
           );
         } catch {
           // Best-effort — folder still exists on the core machine.

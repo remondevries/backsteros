@@ -6,6 +6,7 @@ export type ProjectVaultEnsureResponse = {
   projectId: string;
   projectKey: string;
   projectVaultPath: string;
+  localPath?: string | null;
   localWorkingDirectory: string | null;
   assignedWorkingDirectory: boolean;
   createdSkill: boolean;

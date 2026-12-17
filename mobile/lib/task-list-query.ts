@@ -60,7 +60,7 @@ export const TASK_DETAIL_SELECT = `SELECT
   p.name AS project_name,
   p.key AS project_key,
   p.type AS project_type,
-  p.local_working_directory AS project_local_working_directory,
+  COALESCE(p.local_path, p.local_working_directory) AS project_local_working_directory,
   a.name AS assignee_name
 FROM tasks t
 LEFT JOIN projects p ON p.id = t.project_id

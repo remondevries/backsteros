@@ -126,8 +126,14 @@ function projectDevelopment(
       };
     }
   }
-  const local = project.localWorkingDirectory?.trim() || null;
-  const remote = project.developmentLocation?.trim() || null;
+  const local =
+    project.localPath?.trim() ||
+    project.localWorkingDirectory?.trim() ||
+    null;
+  const remote =
+    project.developmentPath?.trim() ||
+    project.developmentLocation?.trim() ||
+    null;
   if (local && remote && local !== remote) {
     return { kind: "local", path: local };
   }
@@ -162,7 +168,10 @@ function projectProduction(
     );
     return hasAny ? next : null;
   }
-  const path = project.productionLocation?.trim() || null;
+  const path =
+    project.productionPath?.trim() ||
+    project.productionLocation?.trim() ||
+    null;
   return path
     ? { path, server: null, url: null, deployMethod: null, branch: null }
     : null;
@@ -290,6 +299,7 @@ function withPickedLocalDirectory(
 ): ApiProject {
   return {
     ...project,
+    localPath: directory,
     localWorkingDirectory: directory,
     development: { kind: "local", path: directory },
     updatedAt: new Date().toISOString(),
@@ -303,6 +313,7 @@ function withPickedServerDirectory(
 ): ApiProject {
   return {
     ...project,
+    developmentPath: directory,
     developmentLocation: directory,
     development: {
       kind: "server",
@@ -338,10 +349,12 @@ export function ProjectDevelopmentField({
 
   const localPath = normalizeWorkingDirectory(
     (development?.kind === "local" ? development.path : null) ||
+      project.localPath ||
       project.localWorkingDirectory,
   );
   const serverCandidate =
     (development?.kind === "server" ? development.path : null) ||
+    project.developmentPath?.trim() ||
     project.developmentLocation?.trim() ||
     null;
   // Old saves mirrored local into developmentLocation — ignore that twin.
@@ -368,6 +381,7 @@ export function ProjectDevelopmentField({
     const body =
       nextKind === "server"
         ? {
+            developmentPath: nextPath,
             development: {
               kind: "server" as const,
               path: nextPath,
@@ -375,8 +389,8 @@ export function ProjectDevelopmentField({
             },
           }
         : {
+            localPath: nextPath,
             development: { kind: "local" as const, path: nextPath },
-            localWorkingDirectory: nextPath,
           };
     try {
       onProjectUpdated(
@@ -515,6 +529,7 @@ export function ProjectProductionField({
       onProjectUpdated({
         ...project,
         production: body.production,
+        productionPath: next,
         productionLocation: next,
       });
       const updated = await requestJson<ApiProject>(
@@ -522,12 +537,16 @@ export function ProjectProductionField({
         {
           method: "PATCH",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(body),
+          body: JSON.stringify({
+            ...body,
+            productionPath: next,
+          }),
         },
       );
       onProjectUpdated({
         ...updated,
         production: body.production,
+        productionPath: next,
         productionLocation: next,
       });
       setPickerOpen(false);
@@ -1480,10 +1499,12 @@ export function ProjectCommitHistory({
 
       {listTab === "files" && !minimized ? (
         <div className="console-fs-tree-pane">
-          {normalizeWorkingDirectory(project.localWorkingDirectory) ? (
+          {normalizeWorkingDirectory(
+            project.localPath ?? project.localWorkingDirectory,
+          ) ? (
             <ProjectWorkingDirectoryTree
               workingDirectory={normalizeWorkingDirectory(
-                project.localWorkingDirectory,
+                project.localPath ?? project.localWorkingDirectory,
               )}
               fs={fs}
               selectedPath={selectedFilePath}
@@ -1508,7 +1529,7 @@ export function ProjectCommitHistory({
                       method: "PATCH",
                       headers: { "Content-Type": "application/json" },
                       body: JSON.stringify({
-                        localWorkingDirectory: directory,
+                        localPath: directory,
                       }),
                     },
                   );
