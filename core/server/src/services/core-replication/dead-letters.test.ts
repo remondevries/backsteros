@@ -48,3 +48,12 @@ describe("replication reconcile gate", () => {
     );
   });
 });
+
+describe("dead letter retry-forever codes", () => {
+  it("keeps FK (23503) failures retrying; other codes can be given up", async () => {
+    const { isDeadLetterRetriedForever } = await import("./dead-letter-policy.js");
+    assert.equal(isDeadLetterRetriedForever("23503"), true);
+    assert.equal(isDeadLetterRetriedForever("23505"), false);
+    assert.equal(isDeadLetterRetriedForever(null), false);
+  });
+});

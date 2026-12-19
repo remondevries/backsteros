@@ -134,32 +134,32 @@ export function parseAcknowledgePendingBody(
 }
 
 /**
- * True when ordered pull must pause. Dead letters use the same count > 0
- * rule as desktop `shouldPauseSyncEventPullForDeadLetters` (OS-84) — do not
- * invent a second threshold here.
+ * True when ordered pull must pause: only local edits not yet pushed, which
+ * a leader event could overwrite before they reach the peer.
+ *
+ * Open dead letters and reconcile "local only" rows do NOT pause. They are
+ * id forks and FK-ordering failures on specific rows; leader events never
+ * target the forked id, and peer apply already skips events older than the
+ * local row (OS-49). Pausing the whole feed for them stopped every cloud
+ * write from reaching local until someone clicked "Pull anyway" — one stuck
+ * row froze agent → desktop sync. They stay visible in the pending summary
+ * and ops sync-health. Desktop mirrors this in `hasSyncEventPullPendingState`.
  */
 export function hasPendingUnpushedState(state: PendingUnpushedState): boolean {
-  return (
-    state.unpushedRowCount > 0 ||
-    state.openDeadLetterCount > 0 ||
-    state.localOnlyRowCount > 0
-  );
+  return state.unpushedRowCount > 0;
 }
 
 /**
- * Ack covers the shown snapshot only. Any category that grows beyond the
- * acknowledged counts re-pauses pull (e.g. a new dead letter after ack).
+ * Ack covers the shown snapshot only. More unpushed rows than were
+ * acknowledged re-pause pull. Dead letters / local-only rows never pause
+ * (see {@link hasPendingUnpushedState}), so their growth does not either.
  */
 export function isPendingCoveredByAck(
   state: PendingUnpushedState,
   ack: PendingAckSnapshot | null,
 ): boolean {
   if (!ack) return false;
-  return (
-    state.unpushedRowCount <= ack.unpushedRowCount &&
-    state.openDeadLetterCount <= ack.openDeadLetterCount &&
-    state.localOnlyRowCount <= ack.localOnlyRowCount
-  );
+  return state.unpushedRowCount <= ack.unpushedRowCount;
 }
 
 export function shouldPauseSyncEventPull(

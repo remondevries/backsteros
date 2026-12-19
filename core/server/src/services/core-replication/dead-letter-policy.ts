@@ -5,6 +5,17 @@ export const DEAD_LETTER_MAX_ATTEMPTS = 12;
 const BASE_BACKOFF_MS = 60_000;
 const MAX_BACKOFF_MS = 3_600_000;
 
+/**
+ * Postgres FK violation: the row arrived before its parent (e.g. a
+ * transaction before its organization). The parent usually replicates later,
+ * so these keep retrying at the max backoff instead of being given up.
+ */
+export const DEAD_LETTER_RETRY_FOREVER_CODES: readonly string[] = ["23503"];
+
+export function isDeadLetterRetriedForever(code: string | null): boolean {
+  return code != null && DEAD_LETTER_RETRY_FOREVER_CODES.includes(code);
+}
+
 export function deadLetterBackoffMs(attempts: number): number {
   const exp = Math.max(0, attempts - 1);
   const ms = BASE_BACKOFF_MS * 2 ** exp;

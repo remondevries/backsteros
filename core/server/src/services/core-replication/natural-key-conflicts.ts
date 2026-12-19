@@ -28,6 +28,14 @@ export const NATURAL_KEY_TABLES: Readonly<Record<string, readonly string[]>> = {
   // financial_transactions_account_fingerprint_unique. Dual CSV/Moneybird
   // import of the same booked line. Transaction ids are not referenced.
   financial_transactions: ["bank_account_id", "fingerprint"],
+  // time_entries_legacy_start_activity_uidx (partial: key not null). Both
+  // cores derived a ledger row from the same timer_started activity with
+  // random ids. New rows use timerTimeEntryId; this heals older forks. Ids
+  // are not referenced. Null keys (manual entries) take the generic path.
+  time_entries: ["workspace_id", "legacy_start_activity_id"],
+  // chat_messages_workspace_external_uidx. Chatwoot message ingested on both
+  // cores. New rows use chatMessageIdFor; ids are not referenced.
+  chat_messages: ["workspace_id", "external_id"],
 };
 
 export function naturalKeyColumnsFor(table: string): readonly string[] | null {
@@ -227,6 +235,22 @@ export const REPLICATED_UNIQUE_FORKS: readonly {
     policy: "dead_letter",
     reason:
       "Healed on fingerprint instead. Same external_id with a different fingerprint stays a dead letter.",
+  },
+  {
+    table: "chat_messages",
+    constraint: "chat_messages_workspace_external_uidx",
+    columns: ["workspace_id", "external_id"],
+    policy: "heal_natural_key",
+    reason:
+      "One row per provider message; ids are not referenced. Stable ids (chatMessageIdFor) stop new forks.",
+  },
+  {
+    table: "time_entries",
+    constraint: "time_entries_legacy_start_activity_uidx",
+    columns: ["workspace_id", "legacy_start_activity_id"],
+    policy: "heal_natural_key",
+    reason:
+      "One ledger row per timer start; ids are not referenced. Stable ids (timerTimeEntryId) stop new forks.",
   },
   {
     table: "email_threads",

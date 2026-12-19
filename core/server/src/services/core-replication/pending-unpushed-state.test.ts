@@ -24,14 +24,22 @@ function state(
 }
 
 describe("pending unpushed state (OS-82)", () => {
-  it("treats outbox rows, dead letters, and local-only rows as pending", () => {
+  it("pauses only for unpushed rows, not dead letters or local-only forks", () => {
     assert.equal(hasPendingUnpushedState(emptyPendingUnpushedState()), false);
     assert.equal(
       hasPendingUnpushedState(state({ unpushedRowCount: 2, unpushedTables: ["tasks"] })),
       true,
     );
-    assert.equal(hasPendingUnpushedState(state({ openDeadLetterCount: 1 })), true);
-    assert.equal(hasPendingUnpushedState(state({ localOnlyRowCount: 3 })), true);
+    // One stuck row must not freeze cloud → local sync for everything else.
+    assert.equal(hasPendingUnpushedState(state({ openDeadLetterCount: 54 })), false);
+    assert.equal(hasPendingUnpushedState(state({ localOnlyRowCount: 27 })), false);
+    assert.equal(
+      shouldPauseSyncEventPull(
+        state({ openDeadLetterCount: 54, localOnlyRowCount: 27 }),
+        null,
+      ),
+      false,
+    );
   });
 
   it("ack covers the shown snapshot and re-pauses when a category grows", () => {
@@ -52,8 +60,16 @@ describe("pending unpushed state (OS-82)", () => {
       localOnlyRowCount: 0,
       unpushedTables: ["tasks"],
     });
-    assert.equal(shouldPauseSyncEventPull(newDeadLetter, ack), true);
-    assert.equal(isPendingCoveredByAck(newDeadLetter, ack), false);
+    assert.equal(shouldPauseSyncEventPull(newDeadLetter, ack), false);
+
+    const newUnpushed = state({
+      unpushedRowCount: 3,
+      openDeadLetterCount: 1,
+      localOnlyRowCount: 0,
+      unpushedTables: ["tasks"],
+    });
+    assert.equal(shouldPauseSyncEventPull(newUnpushed, ack), true);
+    assert.equal(isPendingCoveredByAck(newUnpushed, ack), false);
   });
 
   it("clears ack once pending state is clean", () => {
@@ -75,18 +91,18 @@ describe("pending unpushed state (OS-82)", () => {
 
   it("acks min(shown, current); growth after dialog stays paused", () => {
     const shown = {
-      unpushedRowCount: 0,
+      unpushedRowCount: 1,
       openDeadLetterCount: 1,
       localOnlyRowCount: 0,
     };
     const current = state({
-      unpushedRowCount: 0,
+      unpushedRowCount: 3,
       openDeadLetterCount: 3,
       localOnlyRowCount: 0,
     });
     const ack = resolveAcknowledgePendingSnapshot(shown, current);
     assert.deepEqual(ack, {
-      unpushedRowCount: 0,
+      unpushedRowCount: 1,
       openDeadLetterCount: 1,
       localOnlyRowCount: 0,
     });

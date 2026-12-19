@@ -6,14 +6,7 @@ import {
   parseOpsSyncHealthDeadLetters,
   replicationDeadLetterAcknowledgePath,
   replicationDeadLetterRetryPath,
-  shouldPauseSyncEventPullForDeadLetters,
 } from "./replication-dead-letters";
-
-test("shouldPauseSyncEventPullForDeadLetters is true when any letter is open", () => {
-  assert.equal(shouldPauseSyncEventPullForDeadLetters(0), false);
-  assert.equal(shouldPauseSyncEventPullForDeadLetters(1), true);
-  assert.equal(shouldPauseSyncEventPullForDeadLetters(4), true);
-});
 
 test("parseOpsSyncHealthDeadLetters reads count, table, reason, retries, next retry", () => {
   const parsed = parseOpsSyncHealthDeadLetters({

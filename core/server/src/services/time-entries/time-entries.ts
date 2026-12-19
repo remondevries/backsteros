@@ -301,6 +301,23 @@ export async function startOpenTimeEntry(
   );
   if (existing) return existing;
 
+  // Replaying a start activity whose ledger row already exists (the peer's
+  // copy arrived first via table replication, possibly already stopped or
+  // deleted): reuse it instead of inserting a second row for the same start.
+  if (input.legacyStartActivityId) {
+    const [derived] = await executor
+      .select()
+      .from(timeEntries)
+      .where(
+        and(
+          eq(timeEntries.workspaceId, workspaceId),
+          eq(timeEntries.legacyStartActivityId, input.legacyStartActivityId),
+        ),
+      )
+      .limit(1);
+    if (derived) return derived;
+  }
+
   const ctx = await resolveEntityContext(
     workspaceId,
     input.entityType,

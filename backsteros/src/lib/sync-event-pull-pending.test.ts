@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { shouldPauseSyncEventPullForDeadLetters } from "./replication-dead-letters";
 import {
   formatSyncEventPullPendingSummary,
   hasSyncEventPullPendingState,
@@ -10,10 +9,7 @@ import {
   toSyncEventPullPendingAck,
 } from "./sync-event-pull-pending";
 
-test("OS-82 pending pause uses OS-84 dead-letter hook (count > 0)", () => {
-  assert.equal(shouldPauseSyncEventPullForDeadLetters(0), false);
-  assert.equal(shouldPauseSyncEventPullForDeadLetters(2), true);
-
+test("OS-82 dead letters and local-only rows never pause pull", () => {
   assert.equal(
     hasSyncEventPullPendingState({
       unpushedRowCount: 0,
@@ -25,17 +21,17 @@ test("OS-82 pending pause uses OS-84 dead-letter hook (count > 0)", () => {
   assert.equal(
     hasSyncEventPullPendingState({
       unpushedRowCount: 0,
-      openDeadLetterCount: 2,
-      localOnlyRowCount: 0,
+      openDeadLetterCount: 54,
+      localOnlyRowCount: 27,
     }),
-    true,
+    false,
   );
 });
 
-test("OS-82 ack covers shown snapshot; new dead letter re-pauses", () => {
+test("OS-82 ack covers shown unpushed count; more unpushed re-pauses", () => {
   const shown = {
-    unpushedRowCount: 0,
-    openDeadLetterCount: 2,
+    unpushedRowCount: 2,
+    openDeadLetterCount: 1,
     localOnlyRowCount: 0,
   };
   const ack = toSyncEventPullPendingAck(shown);
@@ -44,41 +40,21 @@ test("OS-82 ack covers shown snapshot; new dead letter re-pauses", () => {
   assert.equal(isSyncEventPullPendingCoveredByAck(shown, ack), true);
   assert.equal(
     shouldPauseSyncEventPullForPendingState(
-      {
-        unpushedRowCount: 0,
-        openDeadLetterCount: 3,
-        localOnlyRowCount: 0,
-      },
+      { unpushedRowCount: 2, openDeadLetterCount: 5, localOnlyRowCount: 3 },
+      ack,
+    ),
+    false,
+  );
+  assert.equal(
+    shouldPauseSyncEventPullForPendingState(
+      { unpushedRowCount: 3, openDeadLetterCount: 1, localOnlyRowCount: 0 },
       ack,
     ),
     true,
   );
 });
 
-test("OS-82 pending pause covers unpushed and local-only rows", () => {
-  assert.equal(
-    shouldPauseSyncEventPullForPendingState(
-      {
-        unpushedRowCount: 3,
-        openDeadLetterCount: 0,
-        localOnlyRowCount: 0,
-        unpushedTables: ["tasks"],
-      },
-      null,
-    ),
-    true,
-  );
-  assert.equal(
-    shouldPauseSyncEventPullForPendingState(
-      {
-        unpushedRowCount: 0,
-        openDeadLetterCount: 0,
-        localOnlyRowCount: 1,
-      },
-      null,
-    ),
-    true,
-  );
+test("OS-82 summary still reports every category", () => {
   assert.equal(
     formatSyncEventPullPendingSummary({
       unpushedRowCount: 3,

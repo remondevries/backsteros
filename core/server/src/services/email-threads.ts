@@ -20,7 +20,7 @@ import {
   type DbProject,
 } from "../db/schema.js";
 import { isAutomatedMailSkipStatus } from "../lib/automated-mail.js";
-import { newId } from "../lib/crypto.js";
+import { emailThreadIdFor, newId } from "../lib/crypto.js";
 import {
   canPromoteEmailThreadWorkflowStatus,
   isAgentMailOutboundMessage,
@@ -367,7 +367,7 @@ async function insertEmailThreadRow(
   executor: DbExecutor,
   options?: EnsureEmailThreadOptions,
 ): Promise<typeof emailThreads.$inferSelect> {
-  const id = options?.id ?? newId();
+  const id = options?.id ?? emailThreadIdFor(workspaceId, inboxId, threadKey);
   const number =
     typeof options?.number === "number" && Number.isInteger(options.number)
       ? options.number
@@ -444,7 +444,7 @@ export async function getOrCreateEmailThreadMetadata(
       workspaceId,
       inboxId,
       threadKey,
-      options?.id ?? newId(),
+      options?.id ?? emailThreadIdFor(workspaceId, inboxId, threadKey),
     );
   }
 
@@ -520,7 +520,7 @@ export async function ensureEmailThreadsRegistered(
     await commitRestEntityWriteBatch({
       workspaceId,
       changes: missing.map((thread) => {
-        const id = newId();
+        const id = emailThreadIdFor(workspaceId, thread.inboxId, thread.threadKey);
         return {
           entity: "email_thread" as const,
           entityId: id,
@@ -737,7 +737,7 @@ export async function updateEmailThreadMetadata(
   input: EmailThreadMetadataPatch,
   executor: DbExecutor = db,
   /** When inserting a new thread row, use this id (sync / leader-first). */
-  id: string = newId(),
+  id: string = emailThreadIdFor(workspaceId, inboxId, threadKey),
   /** When inserting, prefer this display number from the leader snapshot. */
   preferredNumber?: number,
 ): Promise<EmailThreadMetadata | null> {
@@ -924,7 +924,8 @@ export async function patchEmailThreadMetadataLeaderAware(
     const { commitRestEntityWrite, buildEmailThreadRestPayload } = await import(
       "./rest-leader-write.js"
     );
-    const id = existing?.id ?? newId();
+    const id =
+      existing?.id ?? emailThreadIdFor(workspaceId, inboxId, threadKey);
     await commitRestEntityWrite({
       workspaceId,
       entity: "email_thread",

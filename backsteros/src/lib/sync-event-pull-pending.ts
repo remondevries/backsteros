@@ -1,15 +1,12 @@
 /**
- * Desktop policy for OS-82 sync-event pull pause/prompt.
+ * Desktop policy for OS-82 sync-event pull pause/prompt. Mirrors the server's
+ * `hasPendingUnpushedState`: only local rows not yet pushed pause the ordered
+ * pull. Open dead letters and local-only rows are id forks on specific rows;
+ * they are shown in the summary but never freeze the whole feed.
  *
- * Dead-letter pause uses OS-84's `shouldPauseSyncEventPullForDeadLetters` so
- * the rule is not duplicated. Server-side pending-unpushed-state uses the same
- * count > 0 meaning for open dead letters.
- *
- * "Pull anyway" acknowledges only the shown snapshot; growth in any category
- * re-pauses. Keep paused: pull resumes automatically once pending clears.
+ * "Pull anyway" acknowledges only the shown unpushed count; more unpushed
+ * rows re-pause. Pull resumes automatically once unpushed rows clear.
  */
-
-import { shouldPauseSyncEventPullForDeadLetters } from "./replication-dead-letters";
 
 export type SyncEventPullPendingState = {
   unpushedRowCount: number;
@@ -27,11 +24,7 @@ export type SyncEventPullPendingAck = {
 export function hasSyncEventPullPendingState(
   state: SyncEventPullPendingState,
 ): boolean {
-  return (
-    state.unpushedRowCount > 0 ||
-    shouldPauseSyncEventPullForDeadLetters(state.openDeadLetterCount) ||
-    state.localOnlyRowCount > 0
-  );
+  return state.unpushedRowCount > 0;
 }
 
 export function toSyncEventPullPendingAck(
@@ -49,11 +42,7 @@ export function isSyncEventPullPendingCoveredByAck(
   ack: SyncEventPullPendingAck | null,
 ): boolean {
   if (!ack) return false;
-  return (
-    state.unpushedRowCount <= ack.unpushedRowCount &&
-    state.openDeadLetterCount <= ack.openDeadLetterCount &&
-    state.localOnlyRowCount <= ack.localOnlyRowCount
-  );
+  return state.unpushedRowCount <= ack.unpushedRowCount;
 }
 
 /** Pause ordered pull until Remon acknowledges the shown pending snapshot. */

@@ -66,6 +66,45 @@ export function documentPropertyTypeSeedId(
     .slice(0, 21);
 }
 
+/**
+ * Stable time-entry id for a timer_started activity. Both cores derive the
+ * ledger row when they apply the same activity; a random id forked it into
+ * two rows that collide on time_entries_legacy_start_activity_uidx forever.
+ */
+export function timerTimeEntryId(
+  workspaceId: string,
+  startActivityId: string,
+): string {
+  return createHash("sha256")
+    .update(`timer-time-entry:${workspaceId}:${startActivityId}`)
+    .digest("hex")
+    .slice(0, 21);
+}
+
+/**
+ * Stable email thread id for (inbox, thread key). AgentMail ingest can run
+ * on both cores for the same message; random ids forked one conversation into
+ * two rows that dead-letter on email_threads_workspace_inbox_thread_key_idx.
+ */
+export function emailThreadIdFor(
+  workspaceId: string,
+  inboxId: string,
+  threadKey: string,
+): string {
+  return createHash("sha256")
+    .update(`email-thread:${workspaceId}:${inboxId}:${threadKey}`)
+    .digest("hex")
+    .slice(0, 21);
+}
+
+/** Stable chat message id for a provider (Chatwoot) message id. */
+export function chatMessageIdFor(workspaceId: string, externalId: string): string {
+  return createHash("sha256")
+    .update(`chat-message:${workspaceId}:${externalId}`)
+    .digest("hex")
+    .slice(0, 21);
+}
+
 /** Stable id so local + cloud meeting apply insert the same CRM activity rows. */
 export function meetingCrmActivityId(
   meetingId: string,

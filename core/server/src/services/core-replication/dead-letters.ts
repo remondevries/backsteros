@@ -1,4 +1,4 @@
-import { and, asc, eq, isNull, lt, lte, sql } from "drizzle-orm";
+import { and, asc, eq, inArray, isNull, lt, lte, or, sql } from "drizzle-orm";
 
 import { db } from "../../db/index.js";
 import { replicationDeadLetters } from "../../db/schema.js";
@@ -6,10 +6,12 @@ import { newId } from "../../lib/crypto.js";
 import { appendOpsLog } from "../../lib/ops-log-buffer.js";
 import {
   DEAD_LETTER_MAX_ATTEMPTS,
+  DEAD_LETTER_RETRY_FOREVER_CODES,
   deadLetterBackoffMs,
   deadLetterMaxBackoffMs,
   errorCodeFromUnknown,
   errorMessageFromUnknown,
+  isDeadLetterRetriedForever,
 } from "./dead-letter-policy.js";
 import type { KnownTable } from "./tables.js";
 import { getTableSpec, rowIdFromPk } from "./tables.js";
@@ -192,7 +194,8 @@ async function retryOpenDeadLetterRow(
   } catch (error) {
     const code = errorCodeFromUnknown(error);
     const message = errorMessageFromUnknown(error);
-    const giveUp = nextAttempts >= DEAD_LETTER_MAX_ATTEMPTS;
+    const giveUp =
+      nextAttempts >= DEAD_LETTER_MAX_ATTEMPTS && !isDeadLetterRetriedForever(code);
     await db
       .update(replicationDeadLetters)
       .set({
@@ -232,7 +235,12 @@ export async function retryReplicationDeadLetters(
       and(
         isNull(replicationDeadLetters.resolvedAt),
         lte(replicationDeadLetters.nextRetryAt, now),
-        lt(replicationDeadLetters.attempts, DEAD_LETTER_MAX_ATTEMPTS),
+        or(
+          lt(replicationDeadLetters.attempts, DEAD_LETTER_MAX_ATTEMPTS),
+          inArray(replicationDeadLetters.errorCode, [
+            ...DEAD_LETTER_RETRY_FOREVER_CODES,
+          ]),
+        ),
       ),
     )
     .limit(50);

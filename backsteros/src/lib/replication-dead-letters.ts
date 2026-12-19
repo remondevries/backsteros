@@ -43,11 +43,6 @@ export function replicationDeadLetterAcknowledgePath(id: string): string {
   return `/api/v1/ops/replication-dead-letters/${encodeURIComponent(id)}/acknowledge`;
 }
 
-/** True when open dead letters should pause sync-event pull (OS-82). */
-export function shouldPauseSyncEventPullForDeadLetters(count: number): boolean {
-  return count > 0;
-}
-
 function asIsoString(value: unknown): string {
   return typeof value === "string" ? value : "";
 }

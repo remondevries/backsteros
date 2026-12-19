@@ -21,7 +21,7 @@ import {
   type DbChatMessage,
 } from "../db/schema.js";
 import { publishChatTyping, publishChatUpdated } from "../lib/chat-events.js";
-import { newId } from "../lib/crypto.js";
+import { chatMessageIdFor, newId } from "../lib/crypto.js";
 import {
   ChatwootApiError,
   type ChatwootContactSummary,
@@ -426,7 +426,9 @@ export async function upsertMessageFromChatwoot(
   const [created] = await db
     .insert(chatMessages)
     .values({
-      id: newId(),
+      // Stable per provider message: webhook (cloud) and sync (local) can
+      // both ingest it; random ids forked it on chat_messages_workspace_external_uidx.
+      id: chatMessageIdFor(workspaceId, summary.id),
       workspaceId,
       conversationId,
       externalId: summary.id,

@@ -3,7 +3,7 @@ import { and, asc, desc, eq, gte, inArray, isNull, lt, or, sql } from "drizzle-o
 
 import { db } from "../db/index.js";
 import { taskActivities, tasks, users, projects } from "../db/schema.js";
-import { newId } from "../lib/crypto.js";
+import { newId, timerTimeEntryId } from "../lib/crypto.js";
 import type { TaskWriteActor } from "../lib/write-actor.js";
 import { resolveWriteActorProfile } from "./task-comments.js";
 import {
@@ -271,6 +271,7 @@ export async function createClientTaskActivity(
       await timeEntryService.startOpenTimeEntry(
         workspaceId,
         {
+          id: timerTimeEntryId(workspaceId, row.id),
           entityType: "task",
           entityId: taskId,
           actor: ledgerActor,
