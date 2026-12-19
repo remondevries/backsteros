@@ -46,10 +46,7 @@ import {
 } from "../lib/google-calendar-webhook-url.js";
 import { softDeleteMeetingCrmActivities } from "./crm-activities.js";
 import { previewCursorApiKey } from "./cursor-settings.js";
-import {
-  releaseGoogleCalendarSyncLock,
-  tryAcquireGoogleCalendarSyncLock,
-} from "./google-calendar-sync-lock.js";
+import { createSyncGate } from "./integration-sync/sync-gate.js";
 
 export {
   googleCalendarWebhookUrl,
@@ -640,27 +637,22 @@ function mapEventTimes(event: GoogleCalendarEvent): {
   };
 }
 
-const SYNC_IN_PROGRESS_ERROR = "Google Calendar sync already in progress.";
+/**
+ * One Google Calendar sync per workspace at a time. A trigger that lands
+ * mid-run (webhook, scheduler, Settings → Sync) queues one rerun instead of
+ * being dropped, so a change Google reports during a sync is never lost.
+ */
+export const googleCalendarSyncGate = createSyncGate();
 
 /**
  * Rolling-window sync. Local-core pulls events but does not register watches;
- * cloud-core owns push channels + renewals. Shared lock with the scheduler.
+ * cloud-core owns push channels + renewals. Never throws.
  */
 export async function syncGoogleCalendar(
   workspaceId: string,
 ): Promise<GoogleCalendarSyncResult> {
-  if (!tryAcquireGoogleCalendarSyncLock(workspaceId)) {
-    return {
-      ok: false,
-      error: SYNC_IN_PROGRESS_ERROR,
-      upserted: 0,
-      removed: 0,
-      calendarCount: 0,
-      lastSyncedAt: null,
-    };
-  }
   try {
-    return await syncGoogleCalendarUnlocked(workspaceId);
+    return await syncGoogleCalendarOrThrow(workspaceId);
   } catch (error) {
     return {
       ok: false,
@@ -673,26 +665,19 @@ export async function syncGoogleCalendar(
       calendarCount: 0,
       lastSyncedAt: null,
     };
-  } finally {
-    releaseGoogleCalendarSyncLock(workspaceId);
   }
 }
 
 /**
  * Same as {@link syncGoogleCalendar} but rethrows Google API errors so the
- * cloud scheduler can back off on 429 / 5xx. Still uses the shared lock.
+ * safety-net scheduler can back off on 429 / 5xx.
  */
 export async function syncGoogleCalendarOrThrow(
   workspaceId: string,
 ): Promise<GoogleCalendarSyncResult> {
-  if (!tryAcquireGoogleCalendarSyncLock(workspaceId)) {
-    throw new GoogleCalendarApiError(SYNC_IN_PROGRESS_ERROR, 409, "");
-  }
-  try {
-    return await syncGoogleCalendarUnlocked(workspaceId);
-  } finally {
-    releaseGoogleCalendarSyncLock(workspaceId);
-  }
+  return googleCalendarSyncGate.run(workspaceId, () =>
+    syncGoogleCalendarUnlocked(workspaceId),
+  );
 }
 
 async function syncGoogleCalendarUnlocked(
@@ -721,7 +706,28 @@ async function syncGoogleCalendarUnlocked(
   ).toISOString();
 
   let upserted = 0;
+  let changed = 0;
   const seenIds = new Set<string>();
+  // Google bumps an event's etag on every change: an unchanged etag means
+  // nothing to write. Skipping those keeps updated_at stable, so replication
+  // only ships events that actually changed (was all ~100 every sync).
+  const knownEtags = new Map(
+    (
+      await db
+        .select({
+          id: externalCalendarEvents.id,
+          etag: externalCalendarEvents.etag,
+        })
+        .from(externalCalendarEvents)
+        .where(
+          and(
+            eq(externalCalendarEvents.workspaceId, workspaceId),
+            eq(externalCalendarEvents.provider, GOOGLE_CALENDAR_PROVIDER),
+            isNull(externalCalendarEvents.deletedAt),
+          ),
+        )
+    ).map((row) => [row.id, row.etag]),
+  );
 
   for (const calendar of effectiveTargets) {
     const events = await client.listEvents({
@@ -742,6 +748,10 @@ async function syncGoogleCalendarUnlocked(
         externalId,
       );
       seenIds.add(id);
+      upserted += 1;
+      const etag = event.etag?.trim() || null;
+      if (etag && knownEtags.get(id) === etag) continue;
+      changed += 1;
       const title = event.summary?.trim() || "(No title)";
       const location = resolveGoogleCalendarEventLocation(event);
       await db
@@ -805,7 +815,6 @@ async function syncGoogleCalendarUnlocked(
             isNull(meetings.deletedAt),
           ),
         );
-      upserted += 1;
     }
   }
 
@@ -857,6 +866,19 @@ async function syncGoogleCalendarUnlocked(
       updatedAt: lastSyncedAt,
     })
     .where(eq(workspaceIntegrationSecrets.workspaceId, workspaceId));
+
+  // One peer wake per run (not per event) so the Mac shows the change now
+  // instead of on the next replication tick.
+  if (changed > 0 || removed > 0) {
+    const { notifyPeerOfEntityWrite } = await import(
+      "./core-replication/nudge.js"
+    );
+    notifyPeerOfEntityWrite({
+      workspaceId,
+      entity: "meeting",
+      reason: "google-calendar-sync",
+    });
+  }
 
   // Cloud only: renew watches off the request path so Sync / refresh returns
   // as soon as events are written. Local-core never creates competing channels.

@@ -557,6 +557,14 @@ export function registerSettingsRoutes(app: Hono) {
     }
 
     try {
+      const { handleMoneybirdFinancialStatementWebhook } = await import(
+        "../services/finance/moneybird-statement-webhook.js"
+      );
+      const statement = await handleMoneybirdFinancialStatementWebhook(payload);
+      if (statement.handled) {
+        return c.json({ received: true, ...statement });
+      }
+
       const manual = await handleMoneybirdManualSendWebhook(payload);
       if (manual.handled) {
         return c.json({ received: true, ...manual });
@@ -699,6 +707,30 @@ export function registerSettingsRoutes(app: Hono) {
       await googleCalendarSettingsService.syncGoogleCalendar(auth.workspaceId),
     );
   });
+  /**
+   * bunq MUTATION callback → instant read-only transaction sync.
+   * Public URL: https://agent.backsteros.com/api/v1/webhooks/bunq/<BUNQ_CALLBACK_TOKEN>
+   * The path token is the auth; the body is ignored (sync re-reads the API).
+   * Always 200 so bunq never retries a callback we chose to skip.
+   */
+  app.post("/api/v1/webhooks/bunq/:token", async (c) => {
+    const { handleBunqCallback, isAuthorizedBunqCallback } = await import(
+      "../services/finance/bunq-callbacks.js"
+    );
+    if (!isAuthorizedBunqCallback(c.req.param("token"))) {
+      return c.json({ received: true, skipped: "unauthorized" });
+    }
+    try {
+      return c.json({ received: true, ...(await handleBunqCallback()) });
+    } catch (error) {
+      console.warn(
+        "[bunq-callback] failed:",
+        error instanceof Error ? error.message : error,
+      );
+      return c.json({ received: true, handled: false, skipped: "error" });
+    }
+  });
+
   app.post("/api/v1/webhooks/google-calendar", async (c) => {
     const result =
       await googleCalendarSettingsService.handleGoogleCalendarWebhook({

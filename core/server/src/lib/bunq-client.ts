@@ -549,6 +549,58 @@ function extractMonetaryAccounts(payload: unknown): BunqMonetaryAccount[] {
   return accounts;
 }
 
+export type BunqNotificationFilterUrl = {
+  category: string;
+  notificationTarget: string;
+};
+
+/** GET /user/{id}/notification-filter-url → flat list (wrapper key varies). */
+export function extractNotificationFilterUrls(
+  payload: unknown,
+): BunqNotificationFilterUrl[] {
+  const out: BunqNotificationFilterUrl[] = [];
+  const pushFilter = (raw: unknown) => {
+    const record = asRecord(raw);
+    if (!record) return;
+    const inner =
+      typeof record.category === "string"
+        ? record
+        : asRecord(Object.values(record)[0]);
+    const category = asString(inner?.category)?.trim();
+    const target = asString(inner?.notification_target)?.trim();
+    if (category && target) out.push({ category, notificationTarget: target });
+  };
+  for (const entry of responseItems(payload)) {
+    const candidates = [entry, ...Object.values(entry).map(asRecord)];
+    for (const candidate of candidates) {
+      const filters = candidate?.notification_filters;
+      if (Array.isArray(filters)) filters.forEach(pushFilter);
+    }
+  }
+  return out;
+}
+
+/**
+ * Existing filters first, untouched; then any requested filter not already
+ * present. bunq's POST replaces the whole list, so dropping one here would
+ * silently unregister someone else's callback. `null` = nothing to add.
+ */
+export function mergeNotificationFilterUrls(
+  existing: BunqNotificationFilterUrl[],
+  wanted: BunqNotificationFilterUrl[],
+): BunqNotificationFilterUrl[] | null {
+  const keyOf = (f: BunqNotificationFilterUrl) =>
+    `${f.category}\u0000${f.notificationTarget}`;
+  const known = new Set(existing.map(keyOf));
+  const additions = wanted.filter((f) => {
+    const key = keyOf(f);
+    if (known.has(key)) return false;
+    known.add(key);
+    return true;
+  });
+  return additions.length > 0 ? [...existing, ...additions] : null;
+}
+
 function extractPayments(payload: unknown): BunqPayment[] {
   const payments: BunqPayment[] = [];
   for (const entry of responseItems(payload)) {
@@ -792,6 +844,47 @@ export class BunqClient {
       { auth: "session", sign: false },
     );
     return extractMonetaryAccounts(payload);
+  }
+
+  /** URL callback filters registered for this user (read-only). */
+  async listNotificationFilterUrls(): Promise<BunqNotificationFilterUrl[]> {
+    const userId = this.requireUserId();
+    const payload = await this.requestJson(
+      "GET",
+      `/user/${encodeURIComponent(userId)}/notification-filter-url`,
+      "",
+      { auth: "session", sign: false },
+    );
+    return extractNotificationFilterUrls(payload);
+  }
+
+  /**
+   * Add URL callback filters. bunq's POST replaces the user's whole filter
+   * list, so this re-sends every existing filter plus the new ones and never
+   * drops one. Returns false when everything was already registered.
+   */
+  async addNotificationFilterUrls(
+    filters: BunqNotificationFilterUrl[],
+  ): Promise<boolean> {
+    const userId = this.requireUserId();
+    const merged = mergeNotificationFilterUrls(
+      await this.listNotificationFilterUrls(),
+      filters,
+    );
+    if (!merged) return false;
+    const body = JSON.stringify({
+      notification_filters: merged.map((f) => ({
+        category: f.category,
+        notification_target: f.notificationTarget,
+      })),
+    });
+    await this.requestJson(
+      "POST",
+      `/user/${encodeURIComponent(userId)}/notification-filter-url`,
+      body,
+      { auth: "session", sign: true },
+    );
+    return true;
   }
 
   async listPayments(

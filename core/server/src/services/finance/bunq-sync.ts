@@ -35,10 +35,7 @@ import {
   type FinancialTransactionSyncCreateInput,
 } from "./finance.js";
 import { mapBunqPaymentToLedgerRow } from "./bunq-sync-map.js";
-import {
-  releaseBunqTransactionSyncLock,
-  tryAcquireBunqTransactionSyncLock,
-} from "./bunq-transaction-sync-lock.js";
+import { bunqTransactionSyncGate } from "./transaction-sync-gates.js";
 
 export {
   bunqPaymentFingerprint,
@@ -87,23 +84,9 @@ export async function runBunqSyncLocally(
   bankAccountId: string,
   accountType: string,
 ): Promise<BunqBankAccountSyncResult> {
-  if (!tryAcquireBunqTransactionSyncLock(bankAccountId)) {
-    throw new BunqApiError(
-      409,
-      "",
-      "bunq sync already in progress for this account",
-      "sync_in_progress",
-    );
-  }
-  try {
-    return await runBunqSyncLocallyUnlocked(
-      workspaceId,
-      bankAccountId,
-      accountType,
-    );
-  } finally {
-    releaseBunqTransactionSyncLock(bankAccountId);
-  }
+  return bunqTransactionSyncGate.run(bankAccountId, () =>
+    runBunqSyncLocallyUnlocked(workspaceId, bankAccountId, accountType),
+  );
 }
 
 async function runBunqSyncLocallyUnlocked(

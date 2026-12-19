@@ -72,6 +72,56 @@ export function publishChatLiveFromNudge(input: ReplicationNudgeInput): void {
   });
 }
 
+/** Burst window: writes after the first one within it share one trailing wake. */
+export const NUDGE_COALESCE_MS = 150;
+
+/**
+ * Plain entity writes (no storage key / task / content version) are
+ * coalesced per workspace + entity: the first write wakes the peer at once,
+ * later writes inside the window collapse into one trailing wake. A peer
+ * wake pulls the whole sync_events feed and every mapped table, so a
+ * 100-row bank import used to cost 100 wakes; now it costs two. Document and
+ * comment nudges stay exact (the peer needs each storage key / task id).
+ */
+export function createNudgeCoalescer(
+  send: (input: ReplicationNudgeInput) => void,
+  windowMs = NUDGE_COALESCE_MS,
+): (input: ReplicationNudgeInput) => void {
+  const bursts = new Map<string, { trailing: ReplicationNudgeInput | null }>();
+  return (input) => {
+    const exact =
+      Boolean(input.storageKey?.trim()) ||
+      Boolean(input.taskId?.trim()) ||
+      input.contentVersion != null;
+    if (exact) {
+      send(input);
+      return;
+    }
+    const key = `${input.workspaceId.trim()}:${input.entity?.trim() || "document"}`;
+    const burst = bursts.get(key);
+    if (burst) {
+      // No entity id on the trailing wake: the peer's sync_events pull
+      // publishes SSE for every row it lands.
+      burst.trailing = {
+        ...input,
+        entityId: undefined,
+        reason: `${input.reason ?? "write"}:coalesced`,
+      };
+      return;
+    }
+    const opened = { trailing: null as ReplicationNudgeInput | null };
+    bursts.set(key, opened);
+    const timer = setTimeout(() => {
+      bursts.delete(key);
+      if (opened.trailing) send(opened.trailing);
+    }, windowMs);
+    timer.unref?.();
+    send(input);
+  };
+}
+
+const coalescedNudge = createNudgeCoalescer((input) => sendPeerNudge(input));
+
 /**
  * Fire-and-forget wake of the replication peer after an entity write on this
  * core. Also pushes mapped table twins so metadata (contacts, organizations, …)
@@ -79,11 +129,15 @@ export function publishChatLiveFromNudge(input: ReplicationNudgeInput): void {
  * is unset. Peer offline: warn only.
  */
 export function notifyPeerOfEntityWrite(input: ReplicationNudgeInput): void {
+  if (!getCoreReplicationConfig()) return;
+  if (!input.workspaceId.trim()) return;
+  coalescedNudge(input);
+}
+
+function sendPeerNudge(input: ReplicationNudgeInput): void {
   const config = getCoreReplicationConfig();
   if (!config) return;
-
   const workspaceId = input.workspaceId.trim();
-  if (!workspaceId) return;
 
   const entity = input.entity?.trim() || "document";
   const tables = replicatedTablesForEntity(entity);

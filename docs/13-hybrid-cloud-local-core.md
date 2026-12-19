@@ -297,8 +297,9 @@ Mac never dials bunq. Independent of the stuck-approved payment sweeper and all
 **Google Calendar push + schedule** (`GOOGLE_CALENDAR_WEBHOOK_BASE_URL`,
 `GOOGLE_CALENDAR_SYNC_INTERVAL_MINUTES`) is **cloud-owned**. Cloud-core
 registers watches at `https://agent.backsteros.com/api/v1/webhooks/google-calendar`
-(explicit base preferred; cloud falls back to that door). Interval default
-**15** minutes on cloud (`0` = off); the tick reuses the same window sync as
+(explicit base preferred; cloud falls back to that door). Push is the
+instant path; the interval (default **60** minutes on cloud, `0` = off) is a
+safety net that reuses the same window sync as
 Settings Sync / webhook and renews watches. Local-core still runs manual /
 calendar-open sync against Google (pull only) and never creates or renews
 watch channels — simplest way to avoid two cores competing for Google push.

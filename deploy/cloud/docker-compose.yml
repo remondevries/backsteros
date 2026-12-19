@@ -90,6 +90,7 @@ services:
       # Cloud-only read-only bunq transaction fetch schedule (minutes). Default 30
       # in code when unset on CORE_REPLICATION_ROLE=cloud; 0 = off. Never set on Mac.
       BUNQ_TRANSACTION_SYNC_INTERVAL_MINUTES: ${BUNQ_TRANSACTION_SYNC_INTERVAL_MINUTES:-}
+      BUNQ_CALLBACK_TOKEN: ${BUNQ_CALLBACK_TOKEN:-}
       # Cloud-only Moneybird financial-mutation fetch schedule (minutes). Default 30
       # in code when unset on CORE_REPLICATION_ROLE=cloud; 0 = off. Never set on Mac.
       MONEYBIRD_TRANSACTION_SYNC_INTERVAL_MINUTES: ${MONEYBIRD_TRANSACTION_SYNC_INTERVAL_MINUTES:-}

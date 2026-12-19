@@ -46,14 +46,12 @@ describe("bunq-sync ownership (OS-171)", () => {
     );
   });
 
-  it("wraps local bunq fetch in a per-account overlap lock", () => {
+  it("runs local bunq fetch through the per-account sync gate", () => {
     const src = readFileSync(
       join(dirname(fileURLToPath(import.meta.url)), "bunq-sync.ts"),
       "utf8",
     );
-    assert.match(src, /tryAcquireBunqTransactionSyncLock/);
-    assert.match(src, /releaseBunqTransactionSyncLock/);
-    assert.match(src, /sync_in_progress/);
+    assert.match(src, /bunqTransactionSyncGate\.run\(bankAccountId/);
     // Manual route entrypoint name is unchanged.
     assert.match(src, /export async function syncBankAccountFromBunq/);
   });

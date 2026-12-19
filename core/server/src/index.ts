@@ -108,6 +108,19 @@ serve(
     startSyncEventsRetentionPruner();
     startBunqPaymentSweeper();
     startBunqTransactionSyncScheduler();
+    void import("./services/finance/bunq-callbacks.js")
+      .then(({ ensureBunqMutationCallbacks }) => ensureBunqMutationCallbacks())
+      .then((result) => {
+        if (result.registered > 0) {
+          console.info(`[bunq-callback] registered MUTATION callback (${result.registered})`);
+        }
+      })
+      .catch((error) => {
+        console.warn(
+          "[bunq-callback] registration failed:",
+          error instanceof Error ? error.message : error,
+        );
+      });
     startMoneybirdTransactionSyncScheduler();
     startGoogleCalendarSyncScheduler();
   },
