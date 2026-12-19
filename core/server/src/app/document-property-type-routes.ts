@@ -8,6 +8,7 @@ import {
   updateDocumentPropertyTypeSchema,
 } from "@backsteros/contracts";
 
+import { isOwnerAccessKeyAuth } from "../lib/api-key-cross-key-policy.js";
 import { newId } from "../lib/crypto.js";
 import type { AuthContext } from "../middleware/auth.js";
 import { requireScope } from "../middleware/auth.js";
@@ -75,6 +76,9 @@ function mapError(error: unknown) {
 }
 
 async function mustPropose(auth: AuthContext): Promise<boolean> {
+  // The owner's full Access key (no contact, never expires, settings:write)
+  // manages property types directly, like the owner's own session.
+  if (isOwnerAccessKeyAuth(auth)) return false;
   const isWorkspaceOwnerKey = await apiKeyContactIsWorkspaceOwner(auth);
   return agentMustProposeDocumentPropertyTypes({
     kind: auth.kind,
