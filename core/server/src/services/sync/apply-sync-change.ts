@@ -636,6 +636,7 @@ export async function applySyncChange(
             ...(lastTrackedAt !== undefined ? { lastTrackedAt } : {}),
           },
           executor,
+          { peerReplay: Boolean(options?.peerReplay) },
         );
         return row ? documentSnapshot(row) : null;
       }

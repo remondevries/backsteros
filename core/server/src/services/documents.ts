@@ -610,13 +610,21 @@ export async function updateDocument(
   id: string,
   input: UpdateDocumentServiceInput,
   executor: DbExecutor = db,
+  options: {
+    /**
+     * Replaying the other core's write: follow its path even when another
+     * row here still holds it (that row's own change fixes it). A path move
+     * only changes the column, never the stored file.
+     */
+    peerReplay?: boolean;
+  } = {},
 ) {
   const existing = await getDocumentRow(workspaceId, id, executor);
   if (!existing) {
     return null;
   }
 
-  if (input.path && input.path !== existing.path) {
+  if (input.path && input.path !== existing.path && !options.peerReplay) {
     const conflict = await findDocumentByPath(
       workspaceId,
       existing.type as DocumentType,
