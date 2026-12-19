@@ -93,4 +93,48 @@ describe("api-key scope subset (OS-214)", () => {
       }),
     );
   });
+
+  describe("Project (Applications) marker", () => {
+    const access = {
+      kind: "api_key" as const,
+      apiKeyId: "firm",
+      contactId: null,
+      apiKeyExpiresAt: null,
+      scopes: ["tasks:read", "tasks:write", "settings:write"] as never[],
+    };
+
+    it("a full Access key may grant the marker, data scopes stay capped", () => {
+      assert.doesNotThrow(() =>
+        assertScopesWithinCaller({
+          auth: access,
+          requestedScopes: ["tasks:read", "applications"],
+        }),
+      );
+      assert.throws(
+        () =>
+          assertScopesWithinCaller({
+            auth: access,
+            requestedScopes: ["finance:write", "applications"],
+          }),
+        /SCOPE_ESCALATION: .*finance:write/,
+      );
+    });
+
+    it("other callers still need the marker themselves", () => {
+      for (const auth of [
+        { ...access, contactId: "agent-contact" },
+        { ...access, apiKeyExpiresAt: new Date(Date.now() + 86_400_000) },
+        { kind: "api_key" as const, scopes: access.scopes },
+      ]) {
+        assert.throws(
+          () =>
+            assertScopesWithinCaller({
+              auth,
+              requestedScopes: ["tasks:read", "applications"],
+            }),
+          /SCOPE_ESCALATION: .*applications/,
+        );
+      }
+    });
+  });
 });

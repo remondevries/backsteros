@@ -4,7 +4,13 @@
  * local_shell is unrestricted.
  */
 
+import { APPLICATIONS_API_KEY_MARKER_SCOPE } from "@backsteros/contracts";
+
 import type { AuthContext } from "../middleware/auth.js";
+import {
+  isOwnerAccessKeyAuth,
+  type KeyAdminPolicyAuth,
+} from "./api-key-cross-key-policy.js";
 
 export function scopesMissingFromCaller(
   callerScopes: readonly string[] | null | undefined,
@@ -26,15 +32,23 @@ export function scopesMissingFromCaller(
  * Throws SCOPE_ESCALATION when an API-key caller requests scopes it does not hold.
  * local_shell / powersync skip the check.
  */
+/** Caller fields for the scope ceiling; the Access-key fields are optional (fail closed). */
+export type ScopeCeilingAuth = Pick<AuthContext, "kind" | "scopes"> &
+  Partial<Pick<KeyAdminPolicyAuth, "apiKeyId" | "contactId" | "apiKeyExpiresAt">>;
+
 export function assertScopesWithinCaller(input: {
-  auth: Pick<AuthContext, "kind" | "scopes">;
+  auth: ScopeCeilingAuth;
   requestedScopes: readonly string[];
 }): void {
   if (input.auth.kind !== "api_key") return;
-  const missing = scopesMissingFromCaller(
-    input.auth.scopes,
-    input.requestedScopes,
-  );
+  // A full Access key may mint Project (Applications) keys: the marker only
+  // labels the key type and grants no data. Data scopes stay capped.
+  const requested = isOwnerAccessKeyAuth({ apiKeyId: null, ...input.auth })
+    ? input.requestedScopes.filter(
+        (scope) => scope.trim() !== APPLICATIONS_API_KEY_MARKER_SCOPE,
+      )
+    : input.requestedScopes;
+  const missing = scopesMissingFromCaller(input.auth.scopes, requested);
   if (missing.length === 0) return;
   throw Object.assign(
     new Error(
@@ -49,7 +63,7 @@ export function assertScopesWithinCaller(input: {
  * and must still stay within the caller's scopes.
  */
 export function assertScopePatchAllowed(input: {
-  auth: Pick<AuthContext, "kind" | "scopes">;
+  auth: ScopeCeilingAuth;
   existingScopes: readonly string[];
   nextScopes: readonly string[];
 }): void {
