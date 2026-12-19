@@ -185,12 +185,36 @@ export async function replacePreviousMeetingRecordingObject(
   }
 }
 
+/** Drive file id from a stored meeting recording link, if the URL is a Drive file. */
+export function meetingRecordingDriveFileId(value: string): string | null {
+  const text = value.trim();
+  if (!text) return null;
+  let url: URL;
+  try {
+    url = new URL(text);
+  } catch {
+    return null;
+  }
+  const host = url.hostname.replace(/^www\./, "").toLowerCase();
+  if (host !== "drive.google.com" && host !== "docs.google.com") return null;
+  const parts = url.pathname.split("/").filter(Boolean);
+  const fileIndex = parts.indexOf("file");
+  const pathId =
+    fileIndex >= 0 && parts[fileIndex + 1] === "d"
+      ? parts[fileIndex + 2]?.trim() || ""
+      : "";
+  const queryId = url.searchParams.get("id")?.trim() || "";
+  const fileId = pathId || queryId;
+  return /^[A-Za-z0-9_-]{10,}$/.test(fileId) ? fileId : null;
+}
+
 export async function streamMeetingRecording(
   workspaceId: string,
   meetingId: string,
   range?: string | null,
 ): Promise<
   | { kind: "stream"; stream: R2ObjectStream; storageKey: string }
+  | { kind: "drive"; fileId: string }
   | { kind: "missing" }
   | { kind: "not_recording" }
 > {
@@ -198,6 +222,8 @@ export async function streamMeetingRecording(
   if (!meeting) return { kind: "missing" };
   const stored = meeting.recordingUrl?.trim() || "";
   if (!stored) return { kind: "missing" };
+  const driveFileId = meetingRecordingDriveFileId(stored);
+  if (driveFileId) return { kind: "drive", fileId: driveFileId };
   if (!isMeetingRecordingStorageKey(stored)) return { kind: "not_recording" };
   assertPrivateStorageKey(workspaceId, stored);
   if (!isR2Configured()) {

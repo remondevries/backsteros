@@ -1,5 +1,6 @@
 import {
   GoogleCalendarApiError,
+  GoogleDriveApiError,
   ListQueryError,
   MEETINGS_LIST_PAGINATED_ONLY_KEYS,
   buildMeetingRestPayload,
@@ -11,6 +12,7 @@ import {
   forbidden,
   getAuth,
   googleCalendarSettingsService,
+  googleDriveSettingsService,
   ignoredLegacyListKeys,
   isForeignKeyViolation,
   isRestLeaderFirstWrite,
@@ -607,6 +609,33 @@ export function registerMeetingsRoutes(app: Hono) {
           400,
         );
       }
+      if (result.kind === "drive") {
+        const upstream = await googleDriveSettingsService.streamGoogleDriveFileContent(
+          auth.workspaceId,
+          result.fileId,
+          { range: c.req.header("Range") },
+        );
+        const headers = new Headers();
+        const passThrough = [
+          "content-type",
+          "content-length",
+          "content-range",
+          "accept-ranges",
+          "etag",
+        ] as const;
+        for (const key of passThrough) {
+          const value = upstream.headers.get(key);
+          if (value) headers.set(key, value);
+        }
+        if (!headers.has("accept-ranges")) {
+          headers.set("accept-ranges", "bytes");
+        }
+        headers.set("Cache-Control", "private, no-store");
+        return new Response(upstream.body, {
+          status: upstream.status,
+          headers,
+        });
+      }
       const { stream } = result;
       const headers = new Headers();
       headers.set("Accept-Ranges", stream.acceptRanges);
@@ -628,6 +657,18 @@ export function registerMeetingsRoutes(app: Hono) {
         const status = error.code === "R2_NOT_CONFIGURED" ? 503 : 400;
         return c.json(
           { error: { code: error.code, message: error.message } },
+          status,
+        );
+      }
+      if (error instanceof GoogleDriveApiError) {
+        const status = error.status === 404 ? 404 : 400;
+        return c.json(
+          {
+            error: {
+              code: status === 404 ? "NOT_FOUND" : "DRIVE_RECORDING_UNAVAILABLE",
+              message: error.message,
+            },
+          },
           status,
         );
       }
