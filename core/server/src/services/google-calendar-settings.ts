@@ -707,6 +707,7 @@ async function syncGoogleCalendarUnlocked(
 
   let upserted = 0;
   let changed = 0;
+  let lastChangedId: string | null = null;
   const seenIds = new Set<string>();
   // Google bumps an event's etag on every change: an unchanged etag means
   // nothing to write. Skipping those keeps updated_at stable, so replication
@@ -752,6 +753,7 @@ async function syncGoogleCalendarUnlocked(
       const etag = event.etag?.trim() || null;
       if (etag && knownEtags.get(id) === etag) continue;
       changed += 1;
+      lastChangedId = id;
       const title = event.summary?.trim() || "(No title)";
       const location = resolveGoogleCalendarEventLocation(event);
       await db
@@ -856,6 +858,7 @@ async function syncGoogleCalendarUnlocked(
       .set({ deletedAt: nowDate, updatedAt: nowDate })
       .where(eq(externalCalendarEvents.id, rowEvent.id));
     removed += 1;
+    lastChangedId = rowEvent.id;
   }
 
   const lastSyncedAt = new Date();
@@ -867,15 +870,26 @@ async function syncGoogleCalendarUnlocked(
     })
     .where(eq(workspaceIntegrationSecrets.workspaceId, workspaceId));
 
-  // One peer wake per run (not per event) so the Mac shows the change now
-  // instead of on the next replication tick.
-  if (changed > 0 || removed > 0) {
-    const { notifyPeerOfEntityWrite } = await import(
-      "./core-replication/nudge.js"
-    );
+  // One wake per run (not per event): open shells on this core get a
+  // `meeting` update now, and the peer pulls the rows and tells its shells.
+  // The entity id is what makes the peer publish SSE after its pull.
+  if (lastChangedId) {
+    const entityId = lastChangedId;
+    const [{ publishWorkspaceUpdatedFromSyncEvent }, { notifyPeerOfEntityWrite }] =
+      await Promise.all([
+        import("./core-replication/sync-event-live-publish.js"),
+        import("./core-replication/nudge.js"),
+      ]);
+    publishWorkspaceUpdatedFromSyncEvent(workspaceId, {
+      entity: "meeting",
+      entityId,
+      operation: "upsert",
+      payload: {},
+    });
     notifyPeerOfEntityWrite({
       workspaceId,
       entity: "meeting",
+      entityId,
       reason: "google-calendar-sync",
     });
   }

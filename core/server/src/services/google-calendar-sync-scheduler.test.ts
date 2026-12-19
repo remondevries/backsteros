@@ -56,7 +56,11 @@ describe("google calendar sync wiring", () => {
   it("skips unchanged events by etag and wakes the peer once per changed run", () => {
     const src = read("google-calendar-settings.ts");
     assert.match(src, /knownEtags\.get\(id\) === etag\) continue/);
-    assert.match(src, /if \(changed > 0 \|\| removed > 0\) \{[\s\S]*?notifyPeerOfEntityWrite/);
+    // Entity id is required for the peer to publish SSE after its pull.
+    assert.match(
+      src,
+      /if \(lastChangedId\) \{[\s\S]*?publishWorkspaceUpdatedFromSyncEvent[\s\S]*?notifyPeerOfEntityWrite\(\{[\s\S]*?entityId,/,
+    );
   });
 
   it("scheduler reuses syncGoogleCalendarOrThrow (no duplicated Google client logic)", () => {
