@@ -1519,6 +1519,7 @@ export async function applySyncChange(
           change.entity_id,
           parsed.data,
           executor,
+          { peerReplay: Boolean(options?.peerReplay) },
         );
         if (!updated) return null;
         const row = await meetingService.getMeetingRow(
@@ -1536,6 +1537,8 @@ export async function applySyncChange(
         parsed.data,
         change.entity_id,
         executor,
+        undefined,
+        { peerReplay: Boolean(options?.peerReplay) },
       );
       return meetingSnapshot(row);
     }

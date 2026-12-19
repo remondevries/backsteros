@@ -420,7 +420,39 @@ function scheduleFromExternalEvent(event: DbExternalCalendarEvent): {
 type MeetingWriteOptions = {
   /** Skip Google Calendar guest sync (series fan-out is Backster-only). */
   skipGoogleAttendeeSync?: boolean;
+  /**
+   * Replaying the other core's write. Each core syncs Google on its own, so
+   * the linked agenda block may be missing or soft-deleted here: keep this
+   * core's link and take the schedule from the write instead of failing.
+   */
+  peerReplay?: boolean;
 };
+
+/** Resolve a link, or `undefined` when a peer replay names an unknown block. */
+async function resolveLinkForWrite(
+  workspaceId: string,
+  input: { externalCalendarEventId?: string | null; calendarId?: string },
+  executor: DbExecutor,
+  options: MeetingWriteOptions,
+): Promise<string | null | undefined> {
+  try {
+    return await resolveExternalCalendarEventLink(
+      workspaceId,
+      input.externalCalendarEventId,
+      input.calendarId,
+      executor,
+    );
+  } catch (error) {
+    if (
+      options.peerReplay &&
+      error instanceof Error &&
+      error.message === "UNKNOWN_EXTERNAL_CALENDAR_EVENT"
+    ) {
+      return undefined;
+    }
+    throw error;
+  }
+}
 
 export async function createMeetingRow(
   workspaceId: string,
@@ -430,11 +462,11 @@ export async function createMeetingRow(
   number?: number,
   options: MeetingWriteOptions = {},
 ): Promise<DbMeeting> {
-  const externalCalendarEventId = await resolveExternalCalendarEventLink(
+  const externalCalendarEventId = await resolveLinkForWrite(
     workspaceId,
-    input.externalCalendarEventId,
-    input.calendarId,
+    input,
     executor,
+    options,
   );
   if (externalCalendarEventId) {
     await assertExternalCalendarEventAvailable(
@@ -702,11 +734,11 @@ export async function updateMeeting(
   const existing = await getMeetingRow(workspaceId, id, executor);
   if (!existing) return null;
 
-  const externalCalendarEventId = await resolveExternalCalendarEventLink(
+  const externalCalendarEventId = await resolveLinkForWrite(
     workspaceId,
-    input.externalCalendarEventId,
-    input.calendarId,
+    input,
     executor,
+    options,
   );
   if (externalCalendarEventId) {
     await assertExternalCalendarEventAvailable(
@@ -730,13 +762,14 @@ export async function updateMeeting(
   let startAt = existing.startAt;
   let endAt = existing.endAt;
 
-  if (linked && nextLinkId) {
-    const external = await loadExternalCalendarEventRow(
-      workspaceId,
-      nextLinkId,
-      executor,
-    );
-    if (!external) throw new Error("UNKNOWN_EXTERNAL_CALENDAR_EVENT");
+  const external =
+    linked && nextLinkId
+      ? await loadExternalCalendarEventRow(workspaceId, nextLinkId, executor)
+      : null;
+  if (linked && nextLinkId && !external && !options.peerReplay) {
+    throw new Error("UNKNOWN_EXTERNAL_CALENDAR_EVENT");
+  }
+  if (external) {
     const schedule = scheduleFromExternalEvent(external);
     title = schedule.title;
     location = schedule.location;
