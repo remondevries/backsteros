@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, ilike, inArray, isNull, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, ilike, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 
 import type {
   CreateDocumentInput,
@@ -386,6 +386,30 @@ export async function ensureSpacesHierarchy(
   } catch (error) {
     console.warn("[spaces] hierarchy heal failed", error);
   }
+}
+
+/**
+ * Clear `deleted_at` on a soft-deleted row. The other core may still have a
+ * document this core deleted; replaying its write must update that row, not
+ * insert a second one with the same id. Returns true when a row was revived.
+ */
+export async function reviveSoftDeletedDocument(
+  workspaceId: string,
+  id: string,
+  executor: DbExecutor = db,
+): Promise<boolean> {
+  const revived = await executor
+    .update(documents)
+    .set({ deletedAt: null })
+    .where(
+      and(
+        eq(documents.workspaceId, workspaceId),
+        eq(documents.id, id),
+        isNotNull(documents.deletedAt),
+      ),
+    )
+    .returning({ id: documents.id });
+  return revived.length > 0;
 }
 
 export async function getDocumentById(
