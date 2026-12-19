@@ -31,6 +31,7 @@ import {
   fingerprintLine,
   planReconcile,
   type RowDigestEntry,
+  digestIsContentOnly,
 } from "./reconcile-digest.js";
 
 export { isReplicationReconcileEnabled } from "./reconcile-gate.js";
@@ -89,6 +90,7 @@ export async function listReplicationRowDigests(
         const value = row[`extra_${index}`];
         return value == null ? null : String(value);
       }),
+      { contentOnly: digestIsContentOnly(spec.name) },
     ),
   }));
 }

@@ -22,13 +22,39 @@ export function digestExtraColumnsFor(table: string): readonly string[] {
   return DIGEST_EXTRA_COLUMNS[table] ?? [];
 }
 
-/** Per-row digest: normalized updated_at plus any extra content columns. */
+/**
+ * Tables whose digest is the extra columns alone. entity_counters rows are
+ * equal when next_value matches; their updated_at is bumped independently on
+ * each core and is not worth flagging (or repairing) as drift.
+ */
+const DIGEST_CONTENT_ONLY: ReadonlySet<string> = new Set(["entity_counters"]);
+
+export function digestIsContentOnly(table: string): boolean {
+  return DIGEST_CONTENT_ONLY.has(table) && digestExtraColumnsFor(table).length > 0;
+}
+
+/**
+ * Millisecond ISO time. Postgres keeps microseconds, but a row that went
+ * through JSON or a JS Date on the other core comes back with milliseconds:
+ * the same instant must give the same digest.
+ */
+export function digestTime(iso: string): string {
+  const match = iso.match(/^(.*T\d{2}:\d{2}:\d{2})(?:\.(\d+))?Z$/);
+  if (!match) return iso;
+  return `${match[1]}.${((match[2] ?? "") + "000").slice(0, 3)}Z`;
+}
+
+/** Per-row digest: updated_at (to the millisecond) plus any extra content columns. */
 export function buildRowDigest(
   updatedAtIso: string,
   extras: readonly (string | null | undefined)[] = [],
+  options: { contentOnly?: boolean } = {},
 ): string {
-  if (extras.length === 0) return updatedAtIso;
-  return [updatedAtIso, ...extras.map((value) => value ?? "")].join("|");
+  const values = extras.map((value) => value ?? "");
+  if (options.contentOnly && values.length > 0) return values.join("|");
+  const time = digestTime(updatedAtIso);
+  if (values.length === 0) return time;
+  return [time, ...values].join("|");
 }
 
 export type RowDigestEntry = { key: string; digest: string };

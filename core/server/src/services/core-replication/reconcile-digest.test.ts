@@ -4,6 +4,8 @@ import { describe, it } from "node:test";
 
 import {
   buildRowDigest,
+  digestIsContentOnly,
+  digestTime,
   digestExtraColumnsFor,
   fingerprintLine,
   planReconcile,
@@ -76,5 +78,30 @@ describe("planReconcile", () => {
     const local = new Map([["a", "t1"]]);
     const plan = planReconcile(local, new Set(["a"]), null);
     assert.deepEqual(plan.drifted, []);
+  });
+});
+
+describe("digest normalization", () => {
+  it("compares times to the millisecond (Postgres micros vs JSON millis)", () => {
+    assert.equal(
+      buildRowDigest("2026-11-17T07:39:39.038397Z"),
+      buildRowDigest("2026-11-17T07:39:39.038Z"),
+    );
+    assert.equal(digestTime("2026-11-17T07:39:39Z"), "2026-11-17T07:39:39.000Z");
+    assert.equal(digestTime("2026-11-17T07:39:39.5Z"), "2026-11-17T07:39:39.500Z");
+    assert.notEqual(
+      buildRowDigest("2026-11-17T07:39:39.038Z"),
+      buildRowDigest("2026-11-17T07:39:39.039Z"),
+    );
+  });
+
+  it("entity_counters compare next_value only", () => {
+    assert.equal(digestIsContentOnly("entity_counters"), true);
+    assert.equal(digestIsContentOnly("tasks"), false);
+    const a = buildRowDigest("2026-12-01T10:00:00.000Z", ["42"], { contentOnly: true });
+    const b = buildRowDigest("2026-12-19T18:00:00.000Z", ["42"], { contentOnly: true });
+    const c = buildRowDigest("2026-12-19T18:00:00.000Z", ["43"], { contentOnly: true });
+    assert.equal(a, b);
+    assert.notEqual(b, c);
   });
 });

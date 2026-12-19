@@ -69,7 +69,8 @@ test("entity_counters fingerprint changes when only next_value changes", async (
   const rowKey = `${workspaceId}|task|__inbox__`;
   const before = digestsBefore?.find((entry) => entry.key === rowKey);
   assert.ok(before, "counter digest listed");
-  assert.match(before.digest, /\|5$/);
+  // Counters digest next_value alone (updated_at drifts independently per core).
+  assert.equal(before.digest, "5");
 
   await db
     .update(entityCounters)
@@ -83,7 +84,7 @@ test("entity_counters fingerprint changes when only next_value changes", async (
   const after = (await listReplicationRowDigests("entity_counters"))?.find(
     (entry) => entry.key === rowKey,
   );
-  assert.match(after?.digest ?? "", /\|9$/);
+  assert.equal(after?.digest, "9");
   assert.ok(await computeTableFingerprint("entity_counters"));
 });
 
