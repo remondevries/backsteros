@@ -73,7 +73,6 @@ export {
   reorderLetterAttachmentsSchema,
   reorderTaskAttachmentsSchema,
   researchRequestSchema,
-  spellcheckRequestSchema,
   taskImageUploadInputSchema,
   updateAgentMailDraftSchema,
   updateAgentMailSettingsSchema,
@@ -360,10 +359,9 @@ export { getCursorUsageForWorkspace } from "../services/cursor-usage.js";
 export {
   listCursorModels,
   researchText,
-  SpellcheckError,
-  spellcheckText,
+  CursorAiError,
   testCursorConnection,
-} from "../services/cursor-spellcheck.js";
+} from "../services/cursor-ai.js";
 export {
   DocumentPropertyError,
   getDocumentProperties,

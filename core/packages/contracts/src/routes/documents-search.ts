@@ -381,18 +381,6 @@ export const documentsSearchRoutes: AppRouter = c.router({
     },
     summary: "Move a document or folder",
   },
-  spellcheck: {
-    method: "POST",
-    path: "/api/v1/ai/spellcheck",
-    body: s.spellcheckRequestSchema,
-    responses: {
-      200: s.spellcheckResponseSchema,
-      400: badRequestSchema,
-      401: errorSchema,
-      403: errorSchema,
-    },
-    summary: "Fix spelling and light formatting for task title/description",
-  },
   research: {
     method: "POST",
     path: "/api/v1/ai/research",

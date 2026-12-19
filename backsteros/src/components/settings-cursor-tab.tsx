@@ -36,16 +36,15 @@ function activityLabel(session: PtySessionInfo): string {
 }
 
 type CursorModelOption = { id: string; displayName?: string };
-type CursorSubTab = "api-key" | "spellcheck" | "research" | "agents";
+type CursorSubTab = "api-key" | "research" | "agents";
 
 const CURSOR_SUB_TABS: { value: CursorSubTab; label: string }[] = [
   { value: "api-key", label: "API key" },
-  { value: "spellcheck", label: "Spellcheck" },
   { value: "research", label: "Research" },
   { value: "agents", label: "Agents" },
 ];
 
-/** Always offered in spellcheck/research model pickers (catalog may omit it). */
+/** Always offered in the research model picker (catalog may omit it). */
 const COMPOSER_2_5_FAST: CursorModelOption = {
   id: "composer-2.5-fast",
   displayName: "Composer 2.5 Fast",
@@ -78,11 +77,9 @@ export function SettingsCursorTab() {
   const [models, setModels] = useState<CursorModelOption[]>(() =>
     withPinnedCursorModels([]),
   );
-  const [instructionsDraft, setInstructionsDraft] = useState("");
   const [researchInstructionsDraft, setResearchInstructionsDraft] = useState("");
   const [settingsError, setSettingsError] = useState<string | null>(null);
   const [savingSettings, setSavingSettings] = useState(false);
-  const [savingInstructions, setSavingInstructions] = useState(false);
   const [savingResearchInstructions, setSavingResearchInstructions] =
     useState(false);
   const [sessions, setSessions] = useState<PtySessionInfo[]>([]);
@@ -96,7 +93,6 @@ export function SettingsCursorTab() {
         "/api/v1/settings/cursor",
       );
       setCursorSettings(body);
-      setInstructionsDraft(body.spellcheckInstructions);
       setResearchInstructionsDraft(body.researchInstructions);
       setSettingsError(null);
       return body;
@@ -150,9 +146,6 @@ export function SettingsCursorTab() {
         },
       );
       setCursorSettings(body);
-      if (patch.spellcheckInstructions !== undefined) {
-        setInstructionsDraft(body.spellcheckInstructions);
-      }
       if (patch.researchInstructions !== undefined) {
         setResearchInstructionsDraft(body.researchInstructions);
       }
@@ -175,32 +168,6 @@ export function SettingsCursorTab() {
       throw new Error(settingsError ?? "Could not save Cursor API key.");
     }
     await loadModels(body.apiKeyConfigured);
-  };
-
-  const instructionsDirty =
-    Boolean(cursorSettings) &&
-    instructionsDraft !== (cursorSettings?.spellcheckInstructions ?? "");
-
-  const onSaveInstructions = async () => {
-    setSavingInstructions(true);
-    const body = await patchCursorSettings({
-      spellcheckInstructions: instructionsDraft,
-    });
-    setSavingInstructions(false);
-    if (body) {
-      setInstructionsDraft(body.spellcheckInstructions);
-    }
-  };
-
-  const onResetInstructions = async () => {
-    setSavingInstructions(true);
-    const body = await patchCursorSettings({
-      spellcheckInstructions: "",
-    });
-    setSavingInstructions(false);
-    if (body) {
-      setInstructionsDraft(body.spellcheckInstructions);
-    }
   };
 
   const researchInstructionsDirty =
@@ -272,9 +239,6 @@ export function SettingsCursorTab() {
     }
     return models;
   };
-  const spellcheckModelOptions = withSelectedModel(
-    cursorSettings?.spellcheckModel,
-  );
   const researchModelOptions = withSelectedModel(cursorSettings?.researchModel);
 
   const headerTrailing = useMemo(
@@ -297,7 +261,7 @@ export function SettingsCursorTab() {
           <h2>API key</h2>
           <p>
             Create an API key in the Cursor dashboard and store it here (kept in
-            core, not synced via PowerSync). Used for spellcheck and other
+            core, not synced via PowerSync). Used for research and other
             Cursor SDK features.
           </p>
 
@@ -331,89 +295,10 @@ export function SettingsCursorTab() {
           </label>
           {cursorSettings?.apiKeyConfigured ? null : (
             <p className="settings-hint">
-              No API key stored. Spellcheck stays unavailable until you save
+              No API key stored. Research stays unavailable until you save
               one.
             </p>
           )}
-          {settingsError ? (
-            <p className="settings-cursor-error">{settingsError}</p>
-          ) : null}
-        </section>
-      ) : null}
-
-      {subTab === "spellcheck" ? (
-        <section className="settings-card settings-card--bare">
-          <h2>Spellcheck</h2>
-          <p>
-            Use the Cursor SDK to fix spelling and light formatting on task
-            titles and descriptions.
-          </p>
-
-          <label className="settings-field settings-cursor-toggle-row">
-            <span>Enable spellcheck</span>
-            <input
-              type="checkbox"
-              checked={cursorSettings?.spellcheckEnabled ?? false}
-              disabled={!cursorSettings || savingSettings}
-              onChange={(event) => {
-                void patchCursorSettings({
-                  spellcheckEnabled: event.target.checked,
-                });
-              }}
-            />
-          </label>
-
-          <label className="settings-field">
-            Model
-            <select
-              value={cursorSettings?.spellcheckModel ?? "auto"}
-              disabled={!cursorSettings || savingSettings}
-              onChange={(event) => {
-                void patchCursorSettings({
-                  spellcheckModel: event.target.value,
-                });
-              }}
-            >
-              {spellcheckModelOptions.map((model) => (
-                <option key={model.id} value={model.id}>
-                  {model.displayName || model.id}
-                </option>
-              ))}
-            </select>
-          </label>
-
-          <label className="settings-field">
-            Spellcheck instructions
-            <textarea
-              value={instructionsDraft}
-              disabled={!cursorSettings || savingInstructions}
-              spellCheck={false}
-              rows={8}
-              onChange={(event) => setInstructionsDraft(event.target.value)}
-            />
-          </label>
-          <p className="settings-hint">
-            Sent to the Cursor agent before the task title and description. Keep
-            the JSON response shape requirement so results can be applied.
-          </p>
-          <div className="settings-cursor-key-actions">
-            <button
-              type="button"
-              disabled={
-                savingInstructions || !cursorSettings || !instructionsDirty
-              }
-              onClick={() => void onSaveInstructions()}
-            >
-              {savingInstructions ? "Saving…" : "Save instructions"}
-            </button>
-            <button
-              type="button"
-              disabled={savingInstructions || !cursorSettings}
-              onClick={() => void onResetInstructions()}
-            >
-              Reset to default
-            </button>
-          </div>
           {settingsError ? (
             <p className="settings-cursor-error">{settingsError}</p>
           ) : null}

@@ -6,10 +6,7 @@ import type {
 } from "@backsteros/contracts";
 
 import { previewSecret } from "../lib/secret-preview.js";
-import {
-  normalizeResearchInstructions,
-  normalizeSpellcheckInstructions,
-} from "../lib/spellcheck-parse.js";
+import { normalizeResearchInstructions } from "../lib/cursor-ai-parse.js";
 import { db } from "../db/index.js";
 import { workspaceIntegrationSecrets } from "../db/schema.js";
 import * as circleService from "./crm-domain.js";
@@ -42,10 +39,14 @@ export function sanitizeWorkspaceSettings(
   return changed ? { ...settings, cursor } : settings;
 }
 
+/** Keys the removed spellcheck feature left in workspace settings. */
+const RETIRED_CURSOR_KEYS = [
+  "spellcheckEnabled",
+  "spellcheckModel",
+  "spellcheckInstructions",
+] as const;
+
 type CursorPrefs = {
-  spellcheckEnabled: boolean;
-  spellcheckModel: string;
-  spellcheckInstructions: string;
   researchEnabled: boolean;
   researchModel: string;
   researchInstructions: string;
@@ -53,7 +54,7 @@ type CursorPrefs = {
 
 function readModel(
   cursor: Record<string, unknown>,
-  key: "spellcheckModel" | "researchModel",
+  key: "researchModel",
 ): string {
   const value = cursor[key];
   return typeof value === "string" && value.trim()
@@ -67,18 +68,11 @@ function readCursorPrefs(settings: Record<string, unknown>): CursorPrefs {
     raw && typeof raw === "object" && !Array.isArray(raw)
       ? (raw as Record<string, unknown>)
       : {};
-  const customSpellcheck =
-    typeof cursor.spellcheckInstructions === "string"
-      ? cursor.spellcheckInstructions.trim()
-      : "";
   const customResearch =
     typeof cursor.researchInstructions === "string"
       ? cursor.researchInstructions.trim()
       : "";
   return {
-    spellcheckEnabled: cursor.spellcheckEnabled === true,
-    spellcheckModel: readModel(cursor, "spellcheckModel"),
-    spellcheckInstructions: normalizeSpellcheckInstructions(customSpellcheck),
     researchEnabled: cursor.researchEnabled === true,
     researchModel: readModel(cursor, "researchModel"),
     researchInstructions: normalizeResearchInstructions(customResearch),
@@ -87,7 +81,7 @@ function readCursorPrefs(settings: Record<string, unknown>): CursorPrefs {
 
 function readStoredInstruction(
   cursor: Record<string, unknown>,
-  key: "spellcheckInstructions" | "researchInstructions",
+  key: "researchInstructions",
 ): string | undefined {
   return typeof cursor[key] === "string" ? (cursor[key] as string) : undefined;
 }
@@ -129,9 +123,6 @@ export async function getCursorSettings(
   return {
     apiKeyConfigured: Boolean(apiKey),
     apiKeyPreview: apiKey ? previewCursorApiKey(apiKey) : null,
-    spellcheckEnabled: prefs.spellcheckEnabled,
-    spellcheckModel: prefs.spellcheckModel,
-    spellcheckInstructions: prefs.spellcheckInstructions,
     researchEnabled: prefs.researchEnabled,
     researchModel: prefs.researchModel,
     researchInstructions: prefs.researchInstructions,
@@ -147,9 +138,6 @@ export function buildCursorWorkspaceSettingsPatch(
   patch: UpdateCursorSettingsInput,
 ): { cursor: Record<string, unknown> } | null {
   const touchesPrefs =
-    patch.spellcheckEnabled !== undefined ||
-    patch.spellcheckModel !== undefined ||
-    patch.spellcheckInstructions !== undefined ||
     patch.researchEnabled !== undefined ||
     patch.researchModel !== undefined ||
     patch.researchInstructions !== undefined;
@@ -163,10 +151,6 @@ export function buildCursorWorkspaceSettingsPatch(
       ? { ...(currentSettings.cursor as Record<string, unknown>) }
       : {};
 
-  const nextSpellcheckInstructions = applyInstructionPatch(
-    readStoredInstruction(rawCursor, "spellcheckInstructions"),
-    patch.spellcheckInstructions,
-  );
   const nextResearchInstructions = applyInstructionPatch(
     readStoredInstruction(rawCursor, "researchInstructions"),
     patch.researchInstructions,
@@ -174,14 +158,6 @@ export function buildCursorWorkspaceSettingsPatch(
 
   const nextCursor: Record<string, unknown> = {
     ...rawCursor,
-    spellcheckEnabled:
-      patch.spellcheckEnabled !== undefined
-        ? patch.spellcheckEnabled
-        : prefs.spellcheckEnabled,
-    spellcheckModel:
-      patch.spellcheckModel !== undefined
-        ? patch.spellcheckModel.trim() || DEFAULT_MODEL
-        : prefs.spellcheckModel,
     researchEnabled:
       patch.researchEnabled !== undefined
         ? patch.researchEnabled
@@ -192,11 +168,8 @@ export function buildCursorWorkspaceSettingsPatch(
         : prefs.researchModel,
   };
 
-  delete nextCursor.spellcheckInstructions;
+  for (const key of RETIRED_CURSOR_KEYS) delete nextCursor[key];
   delete nextCursor.researchInstructions;
-  if (nextSpellcheckInstructions !== undefined) {
-    nextCursor.spellcheckInstructions = nextSpellcheckInstructions;
-  }
   if (nextResearchInstructions !== undefined) {
     nextCursor.researchInstructions = nextResearchInstructions;
   }
@@ -241,25 +214,6 @@ export async function updateCursorSettings(
   }
 
   return getCursorSettings(workspaceId);
-}
-
-export async function getCursorSpellcheckConfig(workspaceId: string): Promise<{
-  apiKey: string | null;
-  spellcheckEnabled: boolean;
-  spellcheckModel: string;
-  spellcheckInstructions: string;
-}> {
-  const [settings, apiKey] = await Promise.all([
-    circleService.getSettings(workspaceId),
-    getCursorApiKey(workspaceId),
-  ]);
-  const prefs = readCursorPrefs(settings as Record<string, unknown>);
-  return {
-    apiKey,
-    spellcheckEnabled: prefs.spellcheckEnabled,
-    spellcheckModel: prefs.spellcheckModel,
-    spellcheckInstructions: prefs.spellcheckInstructions,
-  };
 }
 
 export async function getCursorResearchConfig(workspaceId: string): Promise<{

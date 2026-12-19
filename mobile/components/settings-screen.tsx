@@ -68,11 +68,10 @@ const STORAGE_NOT_CONFIGURED_REASON =
 type ContactRow = { id: string; name: string | null };
 
 type CursorModelOption = { id: string; displayName?: string };
-type CursorSubTab = "api-key" | "spellcheck" | "research" | "agents";
+type CursorSubTab = "api-key" | "research" | "agents";
 
 const CURSOR_SUB_TABS: { value: CursorSubTab; label: string }[] = [
   { value: "api-key", label: "API key" },
-  { value: "spellcheck", label: "Spellcheck" },
   { value: "research", label: "Research" },
   { value: "agents", label: "Agents" },
 ];
@@ -469,18 +468,14 @@ function CursorTab() {
   );
   const [models, setModels] = useState<CursorModelOption[]>([]);
   const [apiKeyDraft, setApiKeyDraft] = useState("");
-  const [instructionsDraft, setInstructionsDraft] = useState("");
   const [researchInstructionsDraft, setResearchInstructionsDraft] =
     useState("");
   const [settingsError, setSettingsError] = useState<string | null>(null);
   const [savingSettings, setSavingSettings] = useState(false);
   const [savingKey, setSavingKey] = useState(false);
-  const [savingInstructions, setSavingInstructions] = useState(false);
   const [savingResearchInstructions, setSavingResearchInstructions] =
     useState(false);
-  const [modelPicker, setModelPicker] = useState<
-    "spellcheck" | "research" | null
-  >(null);
+  const [modelPicker, setModelPicker] = useState<"research" | null>(null);
 
   const loadCursorSettings = useCallback(async () => {
     try {
@@ -488,7 +483,6 @@ function CursorTab() {
         "/api/v1/settings/cursor",
       );
       setCursorSettings(body);
-      setInstructionsDraft(body.spellcheckInstructions);
       setResearchInstructionsDraft(body.researchInstructions);
       setSettingsError(null);
       return body;
@@ -546,9 +540,6 @@ function CursorTab() {
         },
       );
       setCursorSettings(body);
-      if (patch.spellcheckInstructions !== undefined) {
-        setInstructionsDraft(body.spellcheckInstructions);
-      }
       if (patch.researchInstructions !== undefined) {
         setResearchInstructionsDraft(body.researchInstructions);
       }
@@ -569,14 +560,8 @@ function CursorTab() {
     }
     return models;
   };
-  const spellcheckModelOptions = withSelectedModel(
-    cursorSettings?.spellcheckModel,
-  );
   const researchModelOptions = withSelectedModel(cursorSettings?.researchModel);
 
-  const instructionsDirty =
-    Boolean(cursorSettings) &&
-    instructionsDraft !== (cursorSettings?.spellcheckInstructions ?? "");
   const researchInstructionsDirty =
     Boolean(cursorSettings) &&
     researchInstructionsDraft !==
@@ -596,7 +581,7 @@ function CursorTab() {
       {subTab === "api-key" ? (
         <SettingsCard
           title="API key"
-          description="Create an API key in the Cursor dashboard and store it here (kept in core, not synced via PowerSync). Used for spellcheck and other Cursor SDK features."
+          description="Create an API key in the Cursor dashboard and store it here (kept in core, not synced via PowerSync). Used for research and other Cursor SDK features."
         >
           <TextInput
             value={apiKeyDraft}
@@ -670,101 +655,10 @@ function CursorTab() {
             </Text>
           ) : (
             <Text style={styles.hint}>
-              No API key stored. Spellcheck stays unavailable until you save
+              No API key stored. Research stays unavailable until you save
               one.
             </Text>
           )}
-          {settingsError ? (
-            <Text style={styles.errorText}>{settingsError}</Text>
-          ) : null}
-        </SettingsCard>
-      ) : null}
-
-      {subTab === "spellcheck" ? (
-        <SettingsCard
-          title="Spellcheck"
-          description="Use the Cursor SDK to fix spelling and light formatting on task titles and descriptions."
-        >
-          <View style={styles.toggleRow}>
-            <Text style={styles.toggleLabel}>Enable spellcheck</Text>
-            <Switch
-              value={cursorSettings?.spellcheckEnabled ?? false}
-              disabled={!cursorSettings || savingSettings}
-              onValueChange={(checked) => {
-                void patchCursorSettings({ spellcheckEnabled: checked });
-              }}
-            />
-          </View>
-          <SettingsFieldRow
-            label="Model"
-            value={
-              spellcheckModelOptions.find(
-                (m) => m.id === (cursorSettings?.spellcheckModel ?? "auto"),
-              )?.displayName ||
-              cursorSettings?.spellcheckModel ||
-              "auto"
-            }
-            onPress={
-              !cursorSettings || savingSettings
-                ? undefined
-                : () => setModelPicker("spellcheck")
-            }
-          />
-          <Text style={styles.fieldCaption}>Spellcheck instructions</Text>
-          <TextInput
-            value={instructionsDraft}
-            onChangeText={setInstructionsDraft}
-            editable={Boolean(cursorSettings) && !savingInstructions}
-            multiline
-            style={[ui.input, styles.instructionsInput]}
-            textAlignVertical="top"
-          />
-          <Text style={styles.hint}>
-            Sent to the Cursor agent before the task title and description. Keep
-            the JSON response shape requirement so results can be applied.
-          </Text>
-          <View style={styles.actionRow}>
-            <Pressable
-              onPress={() => {
-                setSavingInstructions(true);
-                void patchCursorSettings({
-                  spellcheckInstructions: instructionsDraft,
-                }).then(() => setSavingInstructions(false));
-              }}
-              disabled={
-                savingInstructions || !cursorSettings || !instructionsDirty
-              }
-              style={({ pressed }) => [
-                styles.primaryButtonCompact,
-                savingInstructions || !cursorSettings || !instructionsDirty
-                  ? { opacity: 0.45 }
-                  : null,
-                pressed ? { opacity: 0.9 } : null,
-              ]}
-              accessibilityRole="button"
-            >
-              <Text style={styles.primaryButtonLabel}>
-                {savingInstructions ? "Saving…" : "Save instructions"}
-              </Text>
-            </Pressable>
-            <Pressable
-              onPress={() => {
-                setSavingInstructions(true);
-                void patchCursorSettings({ spellcheckInstructions: "" }).then(
-                  () => setSavingInstructions(false),
-                );
-              }}
-              disabled={savingInstructions || !cursorSettings}
-              style={({ pressed }) => [
-                styles.secondaryButtonInline,
-                savingInstructions || !cursorSettings ? { opacity: 0.45 } : null,
-                pressed ? { opacity: 0.85 } : null,
-              ]}
-              accessibilityRole="button"
-            >
-              <Text style={styles.secondaryButtonLabel}>Reset to default</Text>
-            </Pressable>
-          </View>
           {settingsError ? (
             <Text style={styles.errorText}>{settingsError}</Text>
           ) : null}
@@ -884,25 +778,14 @@ function CursorTab() {
       <PropertyOptionSheet
         visible={modelPicker !== null}
         title="Model"
-        options={(modelPicker === "research"
-          ? researchModelOptions
-          : spellcheckModelOptions
-        ).map((model) => ({
+        options={researchModelOptions.map((model) => ({
           value: model.id,
           label: model.displayName || model.id,
         }))}
-        selected={
-          modelPicker === "research"
-            ? (cursorSettings?.researchModel ?? "auto")
-            : (cursorSettings?.spellcheckModel ?? "auto")
-        }
+        selected={cursorSettings?.researchModel ?? "auto"}
         onSelect={(value) => {
           if (!value || !modelPicker) return;
-          if (modelPicker === "research") {
-            void patchCursorSettings({ researchModel: value });
-          } else {
-            void patchCursorSettings({ spellcheckModel: value });
-          }
+          void patchCursorSettings({ researchModel: value });
         }}
         onClose={() => setModelPicker(null)}
       />

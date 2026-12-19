@@ -16,7 +16,7 @@ export const COMPOSER_2_5_FAST_DISPLAY_NAME = "Composer 2.5 Fast";
 const COMPOSER_2_5_ID = "composer-2.5";
 
 /**
- * Encode a model + optional params into the string stored as spellcheck/research
+ * Encode a model + optional params into the string stored as the research
  * model preference. Base ids stay unchanged; params use `id:key=value;…`.
  */
 export function encodeModelSelection(selection: ModelSelection): string {

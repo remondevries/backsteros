@@ -9,7 +9,7 @@ import {
   GoogleDriveApiError,
   MapboxApiError,
   MoneybirdApiError,
-  SpellcheckError,
+  CursorAiError,
   agentmailSettingsService,
   apiKeyService,
   autoReviewWebhookService,
@@ -209,9 +209,6 @@ export function registerSettingsRoutes(app: Hono) {
     }
     const patch = parsed.data;
     const touchesWorkspaceSettings =
-      patch.spellcheckEnabled !== undefined ||
-      patch.spellcheckModel !== undefined ||
-      patch.spellcheckInstructions !== undefined ||
       patch.researchEnabled !== undefined ||
       patch.researchModel !== undefined ||
       patch.researchInstructions !== undefined;
@@ -272,7 +269,7 @@ export function registerSettingsRoutes(app: Hono) {
       const models = await listCursorModels(auth.workspaceId);
       return c.json({ models });
     } catch (error) {
-      if (error instanceof SpellcheckError && error.code === "missing_key") {
+      if (error instanceof CursorAiError && error.code === "missing_key") {
         return c.json({ error: error.message, code: "bad_request" }, 400);
       }
       return c.json(

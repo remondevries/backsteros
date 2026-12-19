@@ -72,7 +72,7 @@ export const integrationsRoutes: AppRouter = c.router({
       401: errorSchema,
       403: errorSchema,
     },
-    summary: "Update Cursor API key and spellcheck preferences",
+    summary: "Update Cursor API key and research preferences",
   },
   testCursorConnection: {
     method: "GET",

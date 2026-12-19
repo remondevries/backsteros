@@ -2,17 +2,15 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import {
-  extractSpellcheckJson,
-  SpellcheckError,
-  buildSpellcheckPrompt,
+  extractTaskRewriteJson,
+  CursorAiError,
   buildResearchPrompt,
-  DEFAULT_SPELLCHECK_INSTRUCTIONS,
   DEFAULT_RESEARCH_INSTRUCTIONS,
-} from "../lib/spellcheck-parse.js";
+} from "../lib/cursor-ai-parse.js";
 
-describe("extractSpellcheckJson", () => {
+describe("extractTaskRewriteJson", () => {
   it("parses raw JSON", () => {
-    const result = extractSpellcheckJson(
+    const result = extractTaskRewriteJson(
       '{"title":"Hello","description":"World"}',
     );
     assert.equal(result.title, "Hello");
@@ -20,7 +18,7 @@ describe("extractSpellcheckJson", () => {
   });
 
   it("parses fenced JSON", () => {
-    const result = extractSpellcheckJson(
+    const result = extractTaskRewriteJson(
       'Here you go:\n```json\n{"title":"A","description":"B"}\n```\n',
     );
     assert.equal(result.title, "A");
@@ -29,25 +27,10 @@ describe("extractSpellcheckJson", () => {
 
   it("rejects missing JSON", () => {
     assert.throws(
-      () => extractSpellcheckJson("no json here"),
+      () => extractTaskRewriteJson("no json here"),
       (err: unknown) =>
-        err instanceof SpellcheckError && err.code === "bad_response",
+        err instanceof CursorAiError && err.code === "bad_response",
     );
-  });
-});
-
-describe("buildSpellcheckPrompt", () => {
-  it("uses default instructions and appends title/description", () => {
-    const prompt = buildSpellcheckPrompt("T", "D");
-    assert.ok(prompt.startsWith(DEFAULT_SPELLCHECK_INSTRUCTIONS));
-    assert.ok(prompt.includes("Title:\nT"));
-    assert.ok(prompt.includes("Description:\nD"));
-  });
-
-  it("uses custom instructions when provided", () => {
-    const prompt = buildSpellcheckPrompt("T", "D", "Be brief.");
-    assert.ok(prompt.startsWith("Be brief."));
-    assert.ok(!prompt.includes("careful copy editor"));
   });
 });
 

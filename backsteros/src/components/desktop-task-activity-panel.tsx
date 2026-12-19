@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type {
   CursorSettings,
   ResearchResponse,
-  SpellcheckResponse,
   TaskActivity,
 } from "@backsteros/contracts";
 import { splitTaskActivityFeed } from "@backsteros/contracts";
@@ -116,8 +115,6 @@ export function DesktopTaskActivityPanel({
   const [cursorSettings, setCursorSettings] = useState<CursorSettings | null>(
     null,
   );
-  const [spellchecking, setSpellchecking] = useState(false);
-  const [spellcheckError, setSpellcheckError] = useState<string | null>(null);
   const [researching, setResearching] = useState(false);
   const [researchError, setResearchError] = useState<string | null>(null);
   const [feedRevision, setFeedRevision] = useState(0);
@@ -312,57 +309,10 @@ export function DesktopTaskActivityPanel({
     };
   }, [client]);
 
-  const onSpellcheckClick = useCallback(async () => {
-    if (spellchecking || researching) return;
-    setSpellchecking(true);
-    setSpellcheckError(null);
-    setResearchError(null);
-    const beforeTitle = taskSummary.title;
-    const beforeDescription = taskSummary.description ?? "";
-    try {
-      const body = await client.requestJson<SpellcheckResponse>(
-        "/api/v1/ai/spellcheck",
-        {
-          method: "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            title: beforeTitle,
-            description: beforeDescription,
-          }),
-        },
-      );
-      await patchTask({
-        title: body.title,
-        description: body.description,
-      });
-      onSpellcheckApplied?.({
-        beforeTitle,
-        beforeDescription,
-        afterTitle: body.title,
-        afterDescription: body.description,
-      });
-    } catch (err) {
-      setSpellcheckError(
-        err instanceof Error ? err.message : "Spellcheck failed.",
-      );
-    } finally {
-      setSpellchecking(false);
-    }
-  }, [
-    client,
-    onSpellcheckApplied,
-    patchTask,
-    researching,
-    spellchecking,
-    taskSummary.description,
-    taskSummary.title,
-  ]);
-
   const onResearchClick = useCallback(async () => {
-    if (researching || spellchecking) return;
+    if (researching) return;
     setResearching(true);
     setResearchError(null);
-    setSpellcheckError(null);
     setTaskResearchWorking(taskId, true);
     const beforeTitle = taskSummary.title;
     const beforeDescription = taskSummary.description ?? "";
@@ -420,16 +370,13 @@ export function DesktopTaskActivityPanel({
     patchTask,
     researching,
     setTaskResearchWorking,
-    spellchecking,
     taskId,
     taskSummary.description,
     taskSummary.title,
   ]);
 
-  const rewriteBusy = spellchecking || researching;
+  const rewriteBusy = researching;
   const apiReady = Boolean(cursorSettings?.apiKeyConfigured);
-  const spellcheckEnabled =
-    spellcheckControlsVisible && cursorSettings?.spellcheckEnabled === true;
   const researchEnabled =
     spellcheckControlsVisible && cursorSettings?.researchEnabled === true;
 
@@ -457,31 +404,6 @@ export function DesktopTaskActivityPanel({
           onClick={() => onSpellcheckConfirm?.()}
         >
           <span className="task-activity__agent-btn-label">Confirm</span>
-        </button>
-      ) : null}
-      {spellcheckEnabled && !spellcheckPending ? (
-        <button
-          type="button"
-          className={[
-            "task-activity__agent-btn",
-            "task-activity__spellcheck-btn",
-            spellchecking ? "is-creating" : "",
-          ]
-            .filter(Boolean)
-            .join(" ")}
-          disabled={rewriteBusy || !apiReady}
-          aria-busy={spellchecking || undefined}
-          aria-label={spellchecking ? "Running spellcheck" : "Spellcheck"}
-          title={
-            !apiReady
-              ? "Add a Cursor API key in Settings → Cursor"
-              : "Fix spelling and light formatting"
-          }
-          onClick={() => void onSpellcheckClick()}
-        >
-          <span className="task-activity__agent-btn-label">
-            {spellchecking ? "Checking…" : "Spellcheck"}
-          </span>
         </button>
       ) : null}
       {researchEnabled && !spellcheckPending ? (
@@ -558,11 +480,6 @@ export function DesktopTaskActivityPanel({
         resolveImageSrc={resolveImageSrc}
         onUploadImages={onUploadImages}
       />
-      {spellcheckError ? (
-        <p className="task-activity__error" role="alert">
-          {spellcheckError}
-        </p>
-      ) : null}
       {researchError ? (
         <p className="task-activity__error" role="alert">
           {researchError}

@@ -66,10 +66,6 @@ export function normalizeFirmUiSettings(value: unknown): FirmUiSettings | undefi
 export const cursorSettingsSchema = z.object({
   apiKeyConfigured: z.boolean(),
   apiKeyPreview: z.string().nullable(),
-  spellcheckEnabled: z.boolean(),
-  spellcheckModel: z.string(),
-  /** Editable agent preamble; empty/null means use the built-in default. */
-  spellcheckInstructions: z.string(),
   researchEnabled: z.boolean(),
   researchModel: z.string(),
   /** Editable research preamble; empty/null means use the built-in default. */
@@ -86,10 +82,6 @@ export const agentPtyConnectionSchema = z.object({
 export const updateCursorSettingsSchema = z.object({
   /** Set to a new key, or empty string to clear. Omit to leave unchanged. */
   apiKey: z.string().optional(),
-  spellcheckEnabled: z.boolean().optional(),
-  spellcheckModel: z.string().min(1).max(128).optional(),
-  /** Full instruction text. Empty string resets to the built-in default. */
-  spellcheckInstructions: z.string().max(20_000).optional(),
   researchEnabled: z.boolean().optional(),
   researchModel: z.string().min(1).max(128).optional(),
   /** Full instruction text. Empty string resets to the built-in default. */
@@ -1357,20 +1349,16 @@ export const cursorModelsResponseSchema = z.object({
   models: z.array(cursorModelSchema),
 });
 
-export const spellcheckRequestSchema = z.object({
+/** Research rewrites a task's title and description. */
+export const researchRequestSchema = z.object({
   title: z.string(),
   description: z.string().nullable().optional(),
 });
 
-export const spellcheckResponseSchema = z.object({
+export const researchResponseSchema = z.object({
   title: z.string(),
   description: z.string(),
 });
-
-/** Same request/response shape as spellcheck — title/description rewrite. */
-export const researchRequestSchema = spellcheckRequestSchema;
-
-export const researchResponseSchema = spellcheckResponseSchema;
 
 export const opsSyncDeviceSchema = z.object({
   deviceId: z.string(),
@@ -1828,10 +1816,6 @@ export type UpdateVaultStorageSettingsInput = z.infer<
 >;
 
 export type CursorModel = z.infer<typeof cursorModelSchema>;
-
-export type SpellcheckRequest = z.infer<typeof spellcheckRequestSchema>;
-
-export type SpellcheckResponse = z.infer<typeof spellcheckResponseSchema>;
 
 export type ResearchRequest = z.infer<typeof researchRequestSchema>;
 

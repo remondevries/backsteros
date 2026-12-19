@@ -39,7 +39,6 @@ import {
   projectFsWriteFileSchema,
   reorderLetterAttachmentsSchema,
   reorderTaskAttachmentsSchema,
-  spellcheckRequestSchema,
   updateApiKeySchema,
   updateBankAccountSchema,
   updateCursorSettingsSchema,
@@ -265,9 +264,8 @@ import {
 import {
   listCursorModels,
   researchText,
-  SpellcheckError,
-  spellcheckText,
-} from "../services/cursor-spellcheck.js";
+  CursorAiError,
+} from "../services/cursor-ai.js";
 import * as habitService from "../services/habits.js";
 import * as meetingService from "../services/meetings.js";
 import * as meetingSchedulingService from "../services/meeting-scheduling.js";

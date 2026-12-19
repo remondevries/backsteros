@@ -5,7 +5,6 @@ import type { Hono } from "hono";
 import { z } from "zod";
 
 import {
-  spellcheckRequestSchema,
   researchRequestSchema,
   normalizeFirmUiSettings,
 } from "@backsteros/contracts";
@@ -13,11 +12,7 @@ import {
   AgentPtyUnavailableError,
   getAgentPtyConnection,
 } from "../services/agent-pty.js";
-import {
-  researchText,
-  SpellcheckError,
-  spellcheckText,
-} from "../services/cursor-spellcheck.js";
+import { CursorAiError, researchText } from "../services/cursor-ai.js";
 import * as circleService from "../services/crm-domain.js";
 import * as cursorSettingsService from "../services/cursor-settings.js";
 import { newId } from "../lib/crypto.js";
@@ -65,39 +60,6 @@ export function registerAgentAiRoutes(app: Hono) {
       );
     }
   });
-  app.post("/api/v1/ai/spellcheck", async (c) => {
-    const auth = getAuth(c);
-    if (!can(auth, "tasks:write")) return c.json(forbidden(), 403);
-    const parsed = spellcheckRequestSchema.safeParse(await c.req.json());
-    if (!parsed.success) {
-      return c.json({ error: "Invalid spellcheck request", code: "bad_request" }, 400);
-    }
-    try {
-      return c.json(await spellcheckText(auth.workspaceId, parsed.data));
-    } catch (error) {
-      if (error instanceof SpellcheckError) {
-        const status =
-          error.code === "disabled" || error.code === "missing_key" ? 400 : 502;
-        return c.json(
-          {
-            error: error.message,
-            code: error.code === "upstream" ? "upstream_error" : "bad_request",
-          },
-          status,
-        );
-      }
-      return c.json(
-        {
-          error:
-            error instanceof Error
-              ? error.message
-              : "Spellcheck failed",
-          code: "upstream_error",
-        },
-        502,
-      );
-    }
-  });
   app.post("/api/v1/ai/research", async (c) => {
     const auth = getAuth(c);
     if (!can(auth, "tasks:write")) return c.json(forbidden(), 403);
@@ -108,7 +70,7 @@ export function registerAgentAiRoutes(app: Hono) {
     try {
       return c.json(await researchText(auth.workspaceId, parsed.data));
     } catch (error) {
-      if (error instanceof SpellcheckError) {
+      if (error instanceof CursorAiError) {
         const status =
           error.code === "disabled" || error.code === "missing_key" ? 400 : 502;
         return c.json(

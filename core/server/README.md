@@ -49,11 +49,11 @@ curl -X POST http://localhost:8788/api/v1/tasks \
 | Agents / automation | `Authorization: Bearer sk_live_...` |
 | Desktop / mobile (local-core) | `Authorization: Bearer <LOCAL_SHELL_TOKEN>` — required; there is no default token outside tests |
 
-## Cursor spellcheck
+## Cursor research
 
 Workspace Cursor API keys live in `workspace_integration_secrets` (not PowerSync).
-Configure via `GET`/`PATCH /api/v1/settings/cursor` and run rewrite with
-`POST /api/v1/ai/spellcheck` (uses `@cursor/sdk` on the server).
+Configure via `GET`/`PATCH /api/v1/settings/cursor` and run a task rewrite with
+`POST /api/v1/ai/research` (uses `@cursor/sdk` on the server).
 
 ## Core replication (local ↔ cloud)
 
