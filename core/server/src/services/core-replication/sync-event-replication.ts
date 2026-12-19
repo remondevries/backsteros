@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, sql } from "drizzle-orm";
 
 import { db } from "../../db/index.js";
 import {
@@ -15,6 +15,8 @@ import {
 } from "../../lib/sync-constants.js";
 import { appendOpsLog } from "../../lib/ops-log-buffer.js";
 import { applySyncChange, type SyncChange } from "../sync.js";
+import { isSoftDeletePayload } from "../sync/payload-mappers.js";
+import { replicatedTablesForEntity } from "./entity-tables.js";
 import {
   getWorkspaceLastSyncId,
   listSyncEventsAfter,
@@ -345,6 +347,62 @@ async function stampPeerEntityUpdatedAt(
   }
 }
 
+/** The entity's own table among its replication tables (meeting → meetings). */
+function primaryTableForEntity(entity: string): string | null {
+  const plural = entity.endsWith("y")
+    ? `${entity.slice(0, -1)}ies`
+    : `${entity}s`;
+  const tables = replicatedTablesForEntity(entity) as readonly string[];
+  return tables.find((table) => table === plural || table === entity) ?? null;
+}
+
+const softDeleteTables = new Map<string, boolean>();
+
+type SqlExecutor = Pick<typeof db, "execute">;
+
+async function tableHasSoftDelete(
+  table: string,
+  executor: SqlExecutor,
+): Promise<boolean> {
+  const known = softDeleteTables.get(table);
+  if (known !== undefined) return known;
+  const rows = await executor.execute(
+    sql`SELECT 1 FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = ${table} AND column_name IN ('deleted_at', 'workspace_id') HAVING count(*) = 2`,
+  );
+  const has = (rows as unknown as unknown[]).length > 0;
+  softDeleteTables.set(table, has);
+  return has;
+}
+
+/**
+ * The peer still has a row this core soft-deleted, and its write is newer
+ * than that delete: clear deleted_at so the apply updates the row instead of
+ * inserting a second one with the same id (primary key clash that stalls the
+ * ordered feed). A local delete newer than the peer's write stays deleted.
+ */
+async function revivePeerTargetRow(
+  workspaceId: string,
+  entity: string,
+  entityId: string,
+  eventUpdatedAt: Date,
+  executor: SqlExecutor,
+): Promise<"revived" | "deleted_later_here" | "none"> {
+  const table = primaryTableForEntity(entity);
+  if (!table || !(await tableHasSoftDelete(table, executor))) return "none";
+  const rows = (await executor.execute(
+    sql`SELECT deleted_at FROM ${sql.identifier(table)} WHERE workspace_id = ${workspaceId} AND id = ${entityId} AND deleted_at IS NOT NULL LIMIT 1`,
+  )) as unknown as { deleted_at: Date | string }[];
+  const deletedAt = rows[0]?.deleted_at;
+  if (!deletedAt) return "none";
+  if (new Date(deletedAt).getTime() > eventUpdatedAt.getTime()) {
+    return "deleted_later_here";
+  }
+  await executor.execute(
+    sql`UPDATE ${sql.identifier(table)} SET deleted_at = NULL WHERE workspace_id = ${workspaceId} AND id = ${entityId}`,
+  );
+  return "revived";
+}
+
 /**
  * Apply one peer sync_event locally without appending to this core's
  * sync_events (avoids forking the serial clock). Same mutation_id claims a
@@ -419,6 +477,36 @@ export async function applyPeerSyncEvent(
           ),
         );
       return "skipped";
+    }
+
+    if (operation !== "delete" && !isSoftDeletePayload(event.payload ?? {})) {
+      const revive = await revivePeerTargetRow(
+        workspaceId,
+        entity,
+        event.entityId,
+        eventUpdatedAt,
+        tx,
+      );
+      if (revive === "deleted_later_here") {
+        await tx
+          .update(mutationReceipts)
+          .set({
+            result: {
+              accepted: true,
+              skipped: "deleted_later_here",
+              source: "peer_sync_event",
+              peer_cursor: event.cursor,
+              event_updated_at: eventUpdatedAt.toISOString(),
+            },
+          })
+          .where(
+            and(
+              eq(mutationReceipts.workspaceId, workspaceId),
+              eq(mutationReceipts.mutationId, event.mutationId),
+            ),
+          );
+        return "skipped";
+      }
     }
 
     await applySyncChange(workspaceId, change, tx, {

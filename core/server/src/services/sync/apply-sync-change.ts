@@ -515,16 +515,6 @@ export async function applySyncChange(
       const sortOrder = asNumber(change.payload.sort_order ?? change.payload.sortOrder);
       const journalDate = asString(change.payload.journal_date ?? change.payload.journalDate);
 
-      // A peer upsert for a document this core soft-deleted revives that row;
-      // the create path below would collide on the primary key.
-      if (options?.peerReplay) {
-        await documentService.reviveSoftDeletedDocument(
-          workspaceId,
-          change.entity_id,
-          executor,
-        );
-      }
-
       const existing = await documentService.getDocumentById(
         workspaceId,
         change.entity_id,
