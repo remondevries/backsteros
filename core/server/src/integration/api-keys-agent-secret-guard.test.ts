@@ -29,7 +29,7 @@ after(async () => {
   await sqlClient.end();
 });
 
-test("C1: Access keys cannot reveal or rotate agent / payment-agent keys", async (context) => {
+test("C1: Access keys may reveal / rotate agent keys, never the payment-agent key", async (context) => {
   const app = createApp();
   const userId = id("user");
   const workspaceId = id("workspace");
@@ -113,24 +113,32 @@ test("C1: Access keys cannot reveal or rotate agent / payment-agent keys", async
   });
 
   const auth = { authorization: `Bearer ${ownerSecret}` };
-  for (const keyId of [agentKeyId, paymentKeyId]) {
-    const reveal = await app.request(
-      `/api/v1/api-keys/${encodeURIComponent(keyId)}/secret`,
-      { headers: auth },
-    );
-    assert.equal(reveal.status, 403, `reveal ${keyId}`);
-    const rotate = await app.request(
-      `/api/v1/api-keys/${encodeURIComponent(keyId)}/rotate`,
-      { method: "POST", headers: auth },
-    );
-    assert.equal(rotate.status, 403, `rotate ${keyId}`);
-  }
+
+  // A full (never-expiring, unbound, settings:write) Access key manages agent
+  // keys: the policy lets reveal through (404 here: no stored ciphertext).
+  const revealAgent = await app.request(
+    `/api/v1/api-keys/${encodeURIComponent(agentKeyId)}/secret`,
+    { headers: auth },
+  );
+  assert.equal(revealAgent.status, 404, "reveal agent key");
+
+  // The payment-proposal agent key stays local-shell only.
+  const revealPayment = await app.request(
+    `/api/v1/api-keys/${encodeURIComponent(paymentKeyId)}/secret`,
+    { headers: auth },
+  );
+  assert.equal(revealPayment.status, 403, "reveal payment key");
+  const rotatePayment = await app.request(
+    `/api/v1/api-keys/${encodeURIComponent(paymentKeyId)}/rotate`,
+    { method: "POST", headers: auth },
+  );
+  assert.equal(rotatePayment.status, 403, "rotate payment key");
 
   // Hash must be untouched after the refused rotate.
   const [still] = await db
     .select({ keyHash: apiKeys.keyHash })
     .from(apiKeys)
-    .where(eq(apiKeys.id, agentKeyId))
+    .where(eq(apiKeys.id, paymentKeyId))
     .limit(1);
-  assert.equal(still?.keyHash, hashApiKey(agentSecret));
+  assert.equal(still?.keyHash, hashApiKey(paymentSecret));
 });

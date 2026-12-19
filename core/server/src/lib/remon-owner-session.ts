@@ -16,9 +16,18 @@ function normalizeEmail(value: string | null | undefined): string | null {
   return trimmed || null;
 }
 
+/** Caller fields the Remon checks read (also built for cloud key-admin forwards). */
+export type RemonOwnerCheckAuth = Pick<
+  AuthContext,
+  "kind" | "userId" | "workspaceId" | "apiKeyId"
+> & {
+  apiKeyName?: string | null;
+  contactId?: string | null;
+};
+
 /** True when the caller is Remon (local shell owner, session key, or owner-contact Access). */
 export async function isRemonOwnerSession(
-  auth: AuthContext,
+  auth: RemonOwnerCheckAuth,
 ): Promise<boolean> {
   if (auth.kind === "local_shell") {
     return isWorkspaceOwnerUserId(auth.workspaceId, auth.userId);
@@ -27,12 +36,12 @@ export async function isRemonOwnerSession(
   if (
     isRemonSessionApiKey({
       apiKeyId: auth.apiKeyId,
-      apiKeyName: auth.apiKeyName,
+      apiKeyName: auth.apiKeyName ?? null,
     })
   ) {
     return true;
   }
-  return apiKeyContactIsWorkspaceOwner(auth);
+  return apiKeyContactIsWorkspaceOwner({ ...auth, contactId: auth.contactId ?? null });
 }
 
 /** Contact id for the workspace owner's personal contact (email match), if any. */
@@ -66,14 +75,37 @@ export async function workspaceOwnerContactId(
   return null;
 }
 
+/**
+ * Binding a key to Remon's own contact would let that key act as Remon, so
+ * only Remon's own sessions may do it — even callers that may otherwise set
+ * contacts (owner Access keys). Run alongside `assertMaySetApiKeyContactBinding`.
+ */
+/**
+ * True when this contact carries the workspace owner's email. Any such
+ * contact counts (duplicates included), not just the first match.
+ */
+export async function isWorkspaceOwnerContact(
+  workspaceId: string,
+  contactId: string,
+): Promise<boolean> {
+  const [row] = await db
+    .select({ contactEmail: contacts.email, ownerEmail: users.email })
+    .from(contacts)
+    .innerJoin(workspaces, eq(workspaces.id, contacts.workspaceId))
+    .innerJoin(users, eq(users.id, workspaces.ownerUserId))
+    .where(and(eq(contacts.id, contactId), eq(contacts.workspaceId, workspaceId)))
+    .limit(1);
+  const ownerEmail = normalizeEmail(row?.ownerEmail);
+  return Boolean(ownerEmail) && ownerEmail === normalizeEmail(row?.contactEmail);
+}
+
 export async function assertMayBindOwnerContact(input: {
-  auth: AuthContext;
+  auth: RemonOwnerCheckAuth;
   contactId: string | null | undefined;
 }): Promise<void> {
   const contactId = input.contactId?.trim() || "";
   if (!contactId) return;
-  const ownerContactId = await workspaceOwnerContactId(input.auth.workspaceId);
-  if (!ownerContactId || ownerContactId !== contactId) return;
+  if (!(await isWorkspaceOwnerContact(input.auth.workspaceId, contactId))) return;
   if (await isRemonOwnerSession(input.auth)) return;
   throw Object.assign(new Error("OWNER_CONTACT_BIND_FORBIDDEN"), {
     status: 403,

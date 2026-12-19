@@ -147,6 +147,8 @@ export type AuthContext = {
   apiKeyId: string | null;
   /** API key label (never the secret) — used for per-request audit logs. */
   apiKeyName?: string | null;
+  /** The calling API key's expiry (null = never); unset for other auth kinds. */
+  apiKeyExpiresAt?: Date | null;
   contactId: string | null;
   workspaceId: string;
   membershipRole: string | null;
@@ -206,6 +208,7 @@ export async function authenticateApiKey(secret: string): Promise<AuthContext | 
     clerkUserId: null,
     apiKeyId: row.id,
     apiKeyName: row.name,
+    apiKeyExpiresAt: row.expiresAt ?? null,
     contactId: row.contactId,
     workspaceId: row.workspaceId,
     membershipRole: null,

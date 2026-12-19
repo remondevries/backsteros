@@ -110,13 +110,17 @@ test("API keys: expiry, last-used, rotate, and audit log", async (context) => {
     [...AGENT_API_KEY_SCOPES].sort(),
   );
 
-  // Reveal: API keys cannot read another key's secret (OS-214). Self-reveal
-  // is allowed for unbound Access keys.
+  // Reveal: an owner Access key (no contact, settings:write) may read another
+  // key's secret; self-reveal is allowed for unbound Access keys too.
   const crossReveal = await app.request(
     `/api/v1/api-keys/${encodeURIComponent(createdBody.apiKey.id)}/secret`,
     { headers: auth },
   );
-  assert.equal(crossReveal.status, 403);
+  assert.equal(crossReveal.status, 200);
+  assert.equal(
+    ((await crossReveal.json()) as { secret: string }).secret,
+    createdBody.secret,
+  );
   const revealed = await app.request(
     `/api/v1/api-keys/${encodeURIComponent(createdBody.apiKey.id)}/secret`,
     { headers: { authorization: `Bearer ${createdBody.secret}` } },
@@ -355,12 +359,12 @@ test("API keys: expiry, last-used, rotate, and audit log", async (context) => {
       ?.hasRecoverableSecret,
     false,
   );
-  // Admin API keys cannot read another key (403) even when ciphertext is missing.
+  // Owner Access key reading another key with no ciphertext → 404.
   const revealLegacy = await app.request(
     `/api/v1/api-keys/${encodeURIComponent(legacyId)}/secret`,
     { headers: auth },
   );
-  assert.equal(revealLegacy.status, 403);
+  assert.equal(revealLegacy.status, 404);
   // Self-reveal of a legacy key with no ciphertext → 404.
   const revealLegacySelf = await app.request(
     `/api/v1/api-keys/${encodeURIComponent(legacyId)}/secret`,
@@ -386,15 +390,16 @@ test("API keys: expiry, last-used, rotate, and audit log", async (context) => {
   });
   assert.equal(expiredRes.status, 401);
 
-  // Cross-key rotate is forbidden (OS-214); expired self-auth is also 401.
+  // A full Access key may rotate other keys, but not an expired one (400);
+  // expired self-auth is 401.
   const rotateExpiredCross = await app.request(
     `/api/v1/api-keys/${encodeURIComponent(expiredId)}/rotate`,
     { method: "POST", headers: auth },
   );
-  assert.equal(rotateExpiredCross.status, 403);
+  assert.equal(rotateExpiredCross.status, 400);
 
   // Expired keys cannot self-auth; clear expiry in DB then self-rotate.
-  // Cross-key PATCH by the admin API key is refused (OS-214).
+  // A full (never-expiring) Access key may revive another key.
   const reviveDenied = await app.request(
     `/api/v1/api-keys/${encodeURIComponent(expiredId)}`,
     {
@@ -403,7 +408,7 @@ test("API keys: expiry, last-used, rotate, and audit log", async (context) => {
       body: JSON.stringify({ expiresAt: null }),
     },
   );
-  assert.equal(reviveDenied.status, 403);
+  assert.equal(reviveDenied.status, 200, await reviveDenied.clone().text());
   await db
     .update(apiKeys)
     .set({ expiresAt: null, updatedAt: new Date() })
@@ -428,20 +433,17 @@ test("API keys: expiry, last-used, rotate, and audit log", async (context) => {
   );
   assert.equal(rotateAfterRevive.status, 200);
 
-  // Cross-key revoke is forbidden; self-revoke writes audit.
+  // A full Access key may revoke another key; the revoke writes audit and the
+  // revoked secret stops authenticating.
   const crossRevoke = await app.request(
     `/api/v1/api-keys/${encodeURIComponent(createdBody.apiKey.id)}`,
     { method: "DELETE", headers: auth },
   );
-  assert.equal(crossRevoke.status, 403);
-  const revoked = await app.request(
-    `/api/v1/api-keys/${encodeURIComponent(createdBody.apiKey.id)}`,
-    {
-      method: "DELETE",
-      headers: { authorization: `Bearer ${rotatedBody.secret}` },
-    },
-  );
-  assert.equal(revoked.status, 204);
+  assert.equal(crossRevoke.status, 204);
+  const afterRevoke = await app.request("/api/v1/tasks", {
+    headers: { authorization: `Bearer ${rotatedBody.secret}` },
+  });
+  assert.equal(afterRevoke.status, 401);
 
   const auditFinal = await app.request("/api/v1/api-keys/audit-logs?limit=40", {
     headers: auth,

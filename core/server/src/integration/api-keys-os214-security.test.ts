@@ -204,7 +204,7 @@ test("OS-214: create/update cannot escalate scopes beyond caller", async (contex
   const lesserBody = (await lesserCreate.json()) as { apiKey: { id: string } };
   minted.push(lesserBody.apiKey.id);
 
-  // Cross-key scope PATCH is forbidden (even equal scopes).
+  // A full Access key may narrow another key's scopes (still never widen).
   const crossNarrow = await app.request(
     `/api/v1/api-keys/${encodeURIComponent(narrowId)}`,
     {
@@ -213,7 +213,7 @@ test("OS-214: create/update cannot escalate scopes beyond caller", async (contex
       body: JSON.stringify({ scopes: ["tasks:read", "settings:write"] }),
     },
   );
-  assert.equal(crossNarrow.status, 403);
+  assert.equal(crossNarrow.status, 200, await crossNarrow.clone().text());
 
   // Self escalate denied; self narrow allowed.
   const escalateUpdate = await app.request(
@@ -252,7 +252,7 @@ test("OS-214: create/update cannot escalate scopes beyond caller", async (contex
   );
 });
 
-test("OS-214: cloud-only rotate/reveal by settings:write key is 403 with no forward", async (context) => {
+test("OS-214: cloud-only reveal by a full Access key is a local 404, never forwarded", async (context) => {
   const app = createApp();
   const owner = await resolveLocalShellOwner();
   const previous = {
@@ -301,9 +301,13 @@ test("OS-214: cloud-only rotate/reveal by settings:write key is 403 with no forw
     scopes: [...AGENT_API_KEY_SCOPES],
   });
 
-  globalThis.fetch = (async () => {
+  const forwardedActorKinds: Array<string | null> = [];
+  globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
     fetchCalls += 1;
-    return new Response(JSON.stringify({ error: "should not forward" }), {
+    forwardedActorKinds.push(
+      new Headers(init?.headers).get("x-backsteros-key-admin-actor-kind"),
+    );
+    return new Response(JSON.stringify({ error: "cloud unavailable" }), {
       status: 500,
     });
   }) as typeof fetch;
@@ -313,16 +317,21 @@ test("OS-214: cloud-only rotate/reveal by settings:write key is 403 with no forw
     `/api/v1/api-keys/${encodeURIComponent(cloudOnlyId)}/secret`,
     { headers: auth },
   );
-  assert.equal(reveal.status, 403);
+  // Reveal reads this core only: the key is not here.
+  assert.equal(reveal.status, 404);
+  assert.equal(fetchCalls, 0, "reveal never forwards");
   const rotate = await app.request(
     `/api/v1/api-keys/${encodeURIComponent(cloudOnlyId)}/rotate`,
     { method: "POST", headers: auth },
   );
-  assert.equal(rotate.status, 403);
-  assert.equal(fetchCalls, 0, "must not forward cloud-only cross-key rotate");
+  // Rotate goes to the cloud as the real API-key caller (the cloud re-checks
+  // its contact and expiry); never as the owner shell.
+  assert.equal(fetchCalls, 1);
+  assert.deepEqual(forwardedActorKinds, ["api_key"]);
+  assert.equal(rotate.status, 500);
 });
 
-test("OS-214: only owner session may bind contact; API keys get 403", async (context) => {
+test("OS-214: Access keys may bind agent contacts, never Remon's own contact", async (context) => {
   const app = createApp();
   const owner = await resolveLocalShellOwner();
   const previousRole = process.env.CORE_REPLICATION_ROLE;
@@ -340,6 +349,8 @@ test("OS-214: only owner session may bind contact; API keys get 403", async (con
     else process.env.CORE_REPLICATION_ROLE = previousRole;
     await db.delete(apiKeyAuditLogs).where(eq(apiKeyAuditLogs.apiKeyId, adminId));
     await db.delete(apiKeys).where(eq(apiKeys.id, adminId));
+    // Keys minted against the agent contact (Access-key and shell creates).
+    await db.delete(apiKeys).where(eq(apiKeys.contactId, agentContactId));
     await db.delete(contacts).where(eq(contacts.id, agentContactId));
     await db.delete(contacts).where(eq(contacts.id, remonContactId));
   });
@@ -385,29 +396,41 @@ test("OS-214: only owner session may bind contact; API keys get 403", async (con
     authorization: `Bearer ${adminSecret}`,
     "content-type": "application/json",
   };
-  for (const contactId of [agentContactId, remonContactId]) {
-    const created = await app.request("/api/v1/api-keys", {
-      method: "POST",
+  // Remon's own contact: owner sessions only (would let the key act as Remon).
+  const createRemon = await app.request("/api/v1/api-keys", {
+    method: "POST",
+    headers: auth,
+    body: JSON.stringify({
+      name: `bind-${randomUUID().slice(0, 8)}`,
+      kind: "agent",
+      contactId: remonContactId,
+      scopes: ["tasks:write", "chat:write"],
+    }),
+  });
+  assert.equal(createRemon.status, 403, "create bind Remon");
+  const patchRemon = await app.request(
+    `/api/v1/api-keys/${encodeURIComponent(adminId)}`,
+    {
+      method: "PATCH",
       headers: auth,
-      body: JSON.stringify({
-        name: `bind-${randomUUID().slice(0, 8)}`,
-        kind: "agent",
-        contactId,
-        scopes: ["tasks:write", "chat:write"],
-      }),
-    });
-    assert.equal(created.status, 403, `create bind ${contactId}`);
+      body: JSON.stringify({ contactId: remonContactId }),
+    },
+  );
+  assert.equal(patchRemon.status, 403, "patch bind Remon");
 
-    const patched = await app.request(
-      `/api/v1/api-keys/${encodeURIComponent(adminId)}`,
-      {
-        method: "PATCH",
-        headers: auth,
-        body: JSON.stringify({ contactId }),
-      },
-    );
-    assert.equal(patched.status, 403, `patch bind ${contactId}`);
-  }
+  // An ordinary agent contact: a full Access key may bind it.
+  const createAgent = await app.request("/api/v1/api-keys", {
+    method: "POST",
+    headers: auth,
+    body: JSON.stringify({
+      name: `bind-${randomUUID().slice(0, 8)}`,
+      kind: "agent",
+      contactId: agentContactId,
+      scopes: ["tasks:write", "chat:write"],
+    }),
+  });
+  assert.equal(createAgent.status, 201, await createAgent.clone().text());
+  minted.push(((await createAgent.json()) as { apiKey: { id: string } }).apiKey.id);
 
   const shellCreate = await app.request("/api/v1/api-keys", {
     method: "POST",

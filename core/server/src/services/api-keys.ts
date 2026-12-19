@@ -616,9 +616,17 @@ export async function getActiveApiKeyScopes(
 export async function getActiveApiKeyAdminRow(
   workspaceId: string,
   id: string,
-): Promise<{ scopes: ApiKeyScope[]; contactId: string | null } | null> {
+): Promise<{
+  scopes: ApiKeyScope[];
+  contactId: string | null;
+  expiresAt: Date | null;
+} | null> {
   const [row] = await db
-    .select({ scopes: apiKeys.scopes, contactId: apiKeys.contactId })
+    .select({
+      scopes: apiKeys.scopes,
+      contactId: apiKeys.contactId,
+      expiresAt: apiKeys.expiresAt,
+    })
     .from(apiKeys)
     .where(
       and(
@@ -632,6 +640,7 @@ export async function getActiveApiKeyAdminRow(
   return {
     scopes: row.scopes as ApiKeyScope[],
     contactId: row.contactId,
+    expiresAt: row.expiresAt ?? null,
   };
 }
 

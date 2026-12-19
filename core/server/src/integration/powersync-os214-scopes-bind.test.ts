@@ -192,6 +192,32 @@ test("OS-214 Firm-named key not in id list is not Remon / no owner override", as
   });
   assert.equal(bind.status, 403, await bind.text());
 
+  // The same Access key may bind an ordinary (non-owner) contact.
+  const plainContactId = rowId();
+  await db.insert(contacts).values({
+    id: plainContactId,
+    workspaceId: ws.workspaceId,
+    key: `AG${rowId().slice(0, 6)}`,
+    name: "Agent",
+    firstName: "Agent",
+    lastName: "Contact",
+    email: `agent-${randomUUID()}@example.test`,
+  });
+  const bindAgent = await app.request("/api/v1/api-keys", {
+    method: "POST",
+    headers: {
+      authorization: `Bearer ${serviceSecret}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({
+      name: "Agent",
+      kind: "agent",
+      contactId: plainContactId,
+      scopes: ["tasks:read"],
+    }),
+  });
+  assert.equal(bindAgent.status, 201, await bindAgent.text());
+
   // Sanity: empty scopes batch still works via applyPowerSyncBatch helper.
   const ok = await applyPowerSyncBatch({
     workspaceId: ws.workspaceId,

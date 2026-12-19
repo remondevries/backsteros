@@ -25,6 +25,7 @@ import {
   isOwnerShellAuth,
 } from "../lib/api-key-cross-key-policy.js";
 import { evaluateApiKeySecretAccess } from "../lib/api-key-secret-access.js";
+import { assertMayBindOwnerContact } from "../lib/remon-owner-session.js";
 import {
   assertScopePatchAllowed,
   assertScopesWithinCaller,
@@ -46,6 +47,9 @@ export type KeyAdminForwardActor = {
   kind: KeyAdminActorKind;
   apiKeyId: string | null;
   scopes: string[];
+  /** Set by `withCallerContact` from this core's row; never from headers. */
+  contactId?: string | null;
+  apiKeyExpiresAt?: Date | null;
 };
 
 function unauthorized(message = "Unauthorized") {
@@ -204,15 +208,38 @@ function policyAuth(actor: KeyAdminForwardActor) {
   return {
     kind: actor.kind,
     apiKeyId: actor.apiKeyId,
+    // Resolved from this core's own row; undefined (unknown) fails closed.
+    contactId: actor.contactId,
+    apiKeyExpiresAt: actor.apiKeyExpiresAt,
     scopes: actor.scopes as ApiKeyScope[],
     workspaceId: actor.workspaceId,
     userId: actor.userId,
   };
 }
 
+/**
+ * The signed headers carry the caller's key id but not its contact. Look the
+ * calling key up here so Access-key powers only apply to a live, unbound key
+ * this core knows about.
+ */
+async function withCallerContact(
+  actor: KeyAdminForwardActor,
+): Promise<KeyAdminForwardActor> {
+  if (actor.kind !== "api_key" || !actor.apiKeyId) return actor;
+  const row = await apiKeyService.getActiveApiKeyAdminRow(
+    actor.workspaceId,
+    actor.apiKeyId,
+  );
+  // A missing / revoked / expired-unknown row leaves both undefined → fail closed.
+  return row
+    ? { ...actor, contactId: row.contactId, apiKeyExpiresAt: row.expiresAt }
+    : { ...actor, contactId: undefined, apiKeyExpiresAt: undefined };
+}
+
 function policyError(error: unknown): ApiKeyAdminCloudHandlerResult | null {
   if (!(error instanceof Error)) return null;
   if (
+    error.message === "OWNER_CONTACT_BIND_FORBIDDEN" ||
     error.message.startsWith("CROSS_KEY_FORBIDDEN") ||
     error.message.startsWith("CONTACT_BIND_FORBIDDEN") ||
     error.message.startsWith("SCOPE_ESCALATION") ||
@@ -230,15 +257,21 @@ export async function handleCloudApiKeyCreate(input: {
 }): Promise<ApiKeyAdminCloudHandlerResult> {
   const denied = await requireForwardCaller(input.actor);
   if (denied) return denied;
+  input = { ...input, actor: await withCallerContact(input.actor) };
   const parsed = createApiKeySchema.safeParse(input.json);
   if (!parsed.success) {
     return badRequest(parsed.error.issues[0]?.message ?? "Invalid body");
   }
   try {
+    const createContactId =
+      parsed.data.kind === "agent" ? (parsed.data.contactId ?? null) : null;
     assertMaySetApiKeyContactBinding({
       auth: policyAuth(input.actor),
-      contactId:
-        parsed.data.kind === "agent" ? (parsed.data.contactId ?? null) : null,
+      contactId: createContactId,
+    });
+    await assertMayBindOwnerContact({
+      auth: policyAuth(input.actor),
+      contactId: createContactId,
     });
     const resolved = resolveCreateApiKeyFields({
       kind: parsed.data.kind,
@@ -274,6 +307,7 @@ export async function handleCloudApiKeyUpdate(input: {
 }): Promise<ApiKeyAdminCloudHandlerResult> {
   const denied = await requireForwardCaller(input.actor);
   if (denied) return denied;
+  input = { ...input, actor: await withCallerContact(input.actor) };
   const parsed = updateApiKeySchema.safeParse(input.json);
   if (!parsed.success) {
     return badRequest(parsed.error.issues[0]?.message ?? "Invalid body");
@@ -285,6 +319,10 @@ export async function handleCloudApiKeyUpdate(input: {
     });
     if ("contactId" in parsed.data) {
       assertMaySetApiKeyContactBinding({
+        auth: policyAuth(input.actor),
+        contactId: parsed.data.contactId ?? null,
+      });
+      await assertMayBindOwnerContact({
         auth: policyAuth(input.actor),
         contactId: parsed.data.contactId ?? null,
       });
@@ -331,6 +369,7 @@ export async function handleCloudApiKeyRotate(input: {
 }): Promise<ApiKeyAdminCloudHandlerResult> {
   const denied = await requireForwardCaller(input.actor);
   if (denied) return denied;
+  input = { ...input, actor: await withCallerContact(input.actor) };
   try {
     assertOwnerOrSelfKeyTarget({
       auth: policyAuth(input.actor),
@@ -372,6 +411,7 @@ export async function handleCloudApiKeyRevoke(input: {
 }): Promise<ApiKeyAdminCloudHandlerResult> {
   const denied = await requireForwardCaller(input.actor);
   if (denied) return denied;
+  input = { ...input, actor: await withCallerContact(input.actor) };
   try {
     assertOwnerOrSelfKeyTarget({
       auth: policyAuth(input.actor),

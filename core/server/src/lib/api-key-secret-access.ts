@@ -5,12 +5,17 @@
  * - local_shell (Remon owner session) may reveal/rotate any workspace key.
  * - Remon session/device keys are never revealable/rotatable via an API key
  *   (even the key itself) — owner session only.
- * - An API key may never reveal or rotate **another** key's secret.
+ * - An owner Access key (no contact, settings:write) may reveal/rotate other
+ *   keys, except the payment-proposal agent key.
+ * - Any other API key may never reveal or rotate **another** key's secret.
  * - An API key may reveal/rotate **itself** only when it is a non-agent,
  *   non-payment Access key (unbound contactId).
  */
 
-import type { AuthContext } from "../middleware/auth.js";
+import {
+  isOwnerAccessKeyAuth,
+  type KeyAdminPolicyAuth,
+} from "./api-key-cross-key-policy.js";
 
 export type ApiKeySecretAccessTarget = {
   apiKeyId: string;
@@ -26,7 +31,7 @@ export type ApiKeySecretAccessDecision =
   | { allowed: false; reason: string };
 
 export function evaluateApiKeySecretAccess(
-  auth: Pick<AuthContext, "kind" | "apiKeyId">,
+  auth: KeyAdminPolicyAuth,
   target: ApiKeySecretAccessTarget,
 ): ApiKeySecretAccessDecision {
   if (auth.kind === "local_shell") return { allowed: true };
@@ -37,6 +42,17 @@ export function evaluateApiKeySecretAccess(
       reason:
         "Remon device/session key secrets can only be revealed or rotated from the owner session",
     };
+  }
+
+  if (isOwnerAccessKeyAuth(auth)) {
+    if (target.isPaymentProposalAgentKey) {
+      return {
+        allowed: false,
+        reason:
+          "The payment-proposal agent key can only be revealed or rotated from the local shell",
+      };
+    }
+    return { allowed: true };
   }
 
   if (auth.kind === "api_key") {

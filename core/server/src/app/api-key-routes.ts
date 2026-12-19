@@ -39,7 +39,10 @@ import { toApiKey } from "../lib/mappers.js";
 import { requestClientAddress } from "../lib/request-address.js";
 import type { AuthContext } from "../middleware/auth.js";
 import { canManageApiKeys } from "../lib/powersync-auth.js";
-import { assertMayMutateRemonSessionKey } from "../lib/remon-owner-session.js";
+import {
+  assertMayBindOwnerContact,
+  assertMayMutateRemonSessionKey,
+} from "../lib/remon-owner-session.js";
 import { mirrorCloudMintedApiKeyLocally } from "../services/api-key-admin-local-mirror.js";
 import * as apiKeyService from "../services/api-keys.js";
 import type { DbApiKeyAuditLog, DbApiKeyRequestLog } from "../db/schema.js";
@@ -391,11 +394,10 @@ export function registerApiKeyRoutes(app: Hono) {
 
       const createBody = c.req.valid("json");
       try {
-        assertMaySetApiKeyContactBinding({
-          auth,
-          contactId:
-            createBody.kind === "agent" ? (createBody.contactId ?? null) : null,
-        });
+        const createContactId =
+          createBody.kind === "agent" ? (createBody.contactId ?? null) : null;
+        assertMaySetApiKeyContactBinding({ auth, contactId: createContactId });
+        await assertMayBindOwnerContact({ auth, contactId: createContactId });
         assertCreateScopesWithinCaller(auth, createBody);
       } catch (error) {
         const ownerGate = remonOwnerGateBody(error);
@@ -571,6 +573,10 @@ export function registerApiKeyRoutes(app: Hono) {
         await assertMayMutateRemonSessionKey({ auth, apiKeyId: keyId });
         if ("contactId" in body) {
           assertMaySetApiKeyContactBinding({
+            auth,
+            contactId: body.contactId ?? null,
+          });
+          await assertMayBindOwnerContact({
             auth,
             contactId: body.contactId ?? null,
           });
