@@ -12,7 +12,7 @@ import { AGENT_API_KEY_SCOPES } from "@backsteros/contracts";
 
 import { createApp } from "../app.js";
 import { db, sqlClient } from "../db/index.js";
-import { apiKeyAuditLogs, apiKeys, contacts } from "../db/schema.js";
+import { apiKeyAuditLogs, apiKeys, contacts, syncEvents } from "../db/schema.js";
 import { apiKeyLookupPrefix, hashApiKey } from "../lib/crypto.js";
 import { resolveLocalShellOwner } from "../services/local-shell-auth.js";
 
@@ -77,4 +77,58 @@ test("ops sync-health: owner Access key reads it; agent, expiring and settings-l
   assert.equal((await read(keys.agent.secret)).status, 401, "agent key");
   assert.equal((await read(keys.expiring.secret)).status, 401, "expiring Access key");
   assert.equal((await read(keys.noSettings.secret)).status, 401, "Access key without settings");
+});
+
+test("ops changes: newest-first list without payloads, detail with payload, paging and filters", async (context) => {
+  const app = createApp();
+  const owner = await resolveLocalShellOwner();
+  const entity = `ops_test_${randomUUID().slice(0, 8)}`;
+  const mutationIds = [id("ops-m1"), id("ops-m2"), id("ops-m3")];
+
+  context.after(async () => {
+    for (const mutationId of mutationIds) {
+      await db.delete(syncEvents).where(eq(syncEvents.mutationId, mutationId));
+    }
+  });
+
+  await db.insert(syncEvents).values(
+    mutationIds.map((mutationId, index) => ({
+      workspaceId: owner.workspaceId,
+      mutationId,
+      deviceId: null,
+      entity,
+      entityId: `row-${index}`,
+      operation: index === 2 ? "delete" : "upsert",
+      payload: { title: `Row ${index}`, secretBody: "not in the list" },
+    })),
+  );
+
+  const shell = { authorization: "Bearer local" };
+  const list = await app.request(`/api/v1/ops/changes?entity=${entity}&limit=2`, { headers: shell });
+  assert.equal(list.status, 200);
+  const body = (await list.json()) as {
+    events: Array<{ cursor: number; entityId: string; label: string | null; operation: string }>;
+    nextBefore: number | null;
+  };
+  assert.deepEqual(body.events.map((event) => event.entityId), ["row-2", "row-1"]);
+  assert.equal(body.events[0]?.label, "Row 2");
+  assert.ok(!JSON.stringify(body).includes("not in the list"), "list carries no payloads");
+  assert.ok(body.nextBefore);
+
+  const next = await app.request(`/api/v1/ops/changes?entity=${entity}&before=${body.nextBefore}`, { headers: shell });
+  const nextBody = (await next.json()) as { events: Array<{ entityId: string }>; nextBefore: number | null };
+  assert.deepEqual(nextBody.events.map((event) => event.entityId), ["row-0"]);
+  assert.equal(nextBody.nextBefore, null);
+
+  const deletes = await app.request(`/api/v1/ops/changes?entity=${entity}&operation=delete`, { headers: shell });
+  const deleteBody = (await deletes.json()) as { events: Array<{ entityId: string }> };
+  assert.deepEqual(deleteBody.events.map((event) => event.entityId), ["row-2"]);
+
+  const detail = await app.request(`/api/v1/ops/changes/${body.events[0]?.cursor}`, { headers: shell });
+  assert.equal(detail.status, 200);
+  const detailBody = (await detail.json()) as { event: { payload: { secretBody?: string } } };
+  assert.equal(detailBody.event.payload.secretBody, "not in the list");
+
+  assert.equal((await app.request("/api/v1/ops/changes/999999999", { headers: shell })).status, 404);
+  assert.equal((await app.request("/api/v1/ops/changes")).status, 401, "no auth");
 });

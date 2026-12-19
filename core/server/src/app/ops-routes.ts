@@ -195,6 +195,41 @@ export function registerOpsRoutes(app: Hono) {
     },
   );
 
+  /** Data changes, newest first: ?limit=&before=<cursor>&entity=&operation= (no payloads). */
+  app.get("/api/v1/ops/changes", async (c) => {
+    const denied = await requireOwner(c);
+    if (denied) return denied;
+
+    const num = (value: string | undefined) => {
+      const parsed = Number(value);
+      return Number.isFinite(parsed) && parsed > 0 ? parsed : undefined;
+    };
+    const text = (value: string | undefined) => value?.trim().slice(0, 64) || undefined;
+    const result = await opsService.listOpsChangeEvents(getAuth(c).workspaceId, {
+      limit: num(c.req.query("limit")),
+      before: num(c.req.query("before")),
+      entity: text(c.req.query("entity")),
+      operation: text(c.req.query("operation")),
+    });
+    return c.json(result);
+  });
+
+  /** One data change with its payload. */
+  app.get("/api/v1/ops/changes/:cursor", async (c) => {
+    const denied = await requireOwner(c);
+    if (denied) return denied;
+
+    const cursor = Number(c.req.param("cursor"));
+    if (!Number.isInteger(cursor) || cursor <= 0) {
+      return c.json({ error: "Change not found", code: "not_found" as const }, 404);
+    }
+    const event = await opsService.getOpsChangeEvent(getAuth(c).workspaceId, cursor);
+    if (!event) {
+      return c.json({ error: "Change not found", code: "not_found" as const }, 404);
+    }
+    return c.json({ event });
+  });
+
   app.get("/api/v1/ops/logs", async (c) => {
     const denied = await requireOwner(c);
     if (denied) return denied;
