@@ -8,6 +8,7 @@ import {
 
 import type { AuthContext } from "../middleware/auth.js";
 import { isOwnerShellAuth, resolveAuth } from "../middleware/auth.js";
+import { isOwnerAccessKeyAuth } from "../lib/api-key-cross-key-policy.js";
 import { isSpacesConfigured } from "../lib/storage.js";
 import { newId } from "../lib/crypto.js";
 import { appendOpsLog } from "../lib/ops-log-buffer.js";
@@ -37,7 +38,8 @@ async function requireOwner(c: Context): Promise<Response | null> {
   if (!auth) {
     return c.json({ error: "Unauthorized", code: "unauthorized" as const }, 401);
   }
-  if (!isOwnerShellAuth(auth)) {
+  // Owner shell or a full owner Access key (Firm): Access keys have full access.
+  if (!isOwnerShellAuth(auth) && !isOwnerAccessKeyAuth(auth)) {
     return c.json(
       { error: "Owner shell session required", code: "unauthorized" as const },
       401,
@@ -55,6 +57,41 @@ async function requireOwner(c: Context): Promise<Response | null> {
 
   c.set("auth", auth);
   return null;
+}
+
+/**
+ * Cloud → local ordered feed facts for sync health (the same facts as the
+ * token-guarded internal sync-event-pull status, minus its controls).
+ */
+async function readReplicationPullFacts(): Promise<{
+  role: string | null;
+  enabled: boolean;
+  pausedForPending: boolean;
+  unpushedRowCount: number;
+  unpushedTables: string[];
+} | null> {
+  const config = await import("../services/core-replication/config.js");
+  const replication = config.getCoreReplicationConfig();
+  if (!replication) return null;
+  try {
+    const { getPendingUnpushedState } = await import(
+      "../services/core-replication/pending-unpushed-state.js"
+    );
+    const { shouldPauseSyncEventPull } = await import(
+      "../services/core-replication/pending-unpushed-policy.js"
+    );
+    const pending = await getPendingUnpushedState();
+    config.syncPendingAckWithState(pending);
+    return {
+      role: replication.role ?? null,
+      enabled: config.isSyncEventPullEnabled(),
+      pausedForPending: shouldPauseSyncEventPull(pending, config.getPendingSyncEventPullAck()),
+      unpushedRowCount: pending.unpushedRowCount,
+      unpushedTables: pending.unpushedTables.slice(0, 10),
+    };
+  } catch {
+    return null;
+  }
 }
 
 export function registerOpsRoutes(app: Hono) {
@@ -83,8 +120,10 @@ export function registerOpsRoutes(app: Hono) {
     const syncEventResync =
       getAnySyncEventResyncState([...new Set(workspaceIds)]) ??
       getSyncEventResyncState(getAuth(c).workspaceId);
+    const replicationPull = await readReplicationPullFacts();
     return c.json({
       ...payload,
+      replicationPull,
       replicationDeadLetterCount,
       replicationDeadLetters,
       replicationMismatches,
