@@ -656,6 +656,8 @@ export const apiKeyAuditLogSchema = z.object({
 
 export const listApiKeyAuditLogsQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(200).optional(),
+  /** Only this key's rows. */
+  apiKeyId: z.string().min(1).max(128).optional(),
 });
 
 export const apiKeyRequestLogSchema = z.object({
@@ -671,6 +673,8 @@ export const apiKeyRequestLogSchema = z.object({
 
 export const listApiKeyRequestLogsQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(200).optional(),
+  /** Only this key's rows. */
+  apiKeyId: z.string().min(1).max(128).optional(),
 });
 
 /** Max page size for GET /api/v1/documents (same band as activities / ops logs). */

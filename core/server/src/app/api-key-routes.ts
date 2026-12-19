@@ -352,9 +352,10 @@ export function registerApiKeyRoutes(app: Hono) {
         );
       }
 
-      const { limit } = c.req.valid("query");
+      const { limit, apiKeyId } = c.req.valid("query");
       const rows = await apiKeyService.listApiKeyAuditLogs(auth.workspaceId, {
         limit,
+        apiKeyId,
       });
       return c.json({ auditLogs: rows.map(toApiKeyAuditLog) });
     },
@@ -372,9 +373,10 @@ export function registerApiKeyRoutes(app: Hono) {
         );
       }
 
-      const { limit } = c.req.valid("query");
+      const { limit, apiKeyId } = c.req.valid("query");
       const rows = await apiKeyService.listApiKeyRequestLogs(auth.workspaceId, {
         limit,
+        apiKeyId,
       });
       return c.json({ requestLogs: rows.map(toApiKeyRequestLog) });
     },

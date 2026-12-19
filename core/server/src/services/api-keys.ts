@@ -62,13 +62,20 @@ export async function listApiKeys(workspaceId: string) {
 
 export async function listApiKeyAuditLogs(
   workspaceId: string,
-  options?: { limit?: number },
+  options?: { limit?: number; apiKeyId?: string },
 ): Promise<DbApiKeyAuditLog[]> {
   const limit = Math.min(Math.max(options?.limit ?? 50, 1), 200);
   return db
     .select()
     .from(apiKeyAuditLogs)
-    .where(eq(apiKeyAuditLogs.workspaceId, workspaceId))
+    .where(
+      options?.apiKeyId
+        ? and(
+            eq(apiKeyAuditLogs.workspaceId, workspaceId),
+            eq(apiKeyAuditLogs.apiKeyId, options.apiKeyId),
+          )
+        : eq(apiKeyAuditLogs.workspaceId, workspaceId),
+    )
     .orderBy(desc(apiKeyAuditLogs.createdAt))
     .limit(limit);
 }
@@ -78,13 +85,20 @@ export const API_KEY_REQUEST_LOG_RETENTION = 2_000;
 
 export async function listApiKeyRequestLogs(
   workspaceId: string,
-  options?: { limit?: number },
+  options?: { limit?: number; apiKeyId?: string },
 ): Promise<DbApiKeyRequestLog[]> {
   const limit = Math.min(Math.max(options?.limit ?? 100, 1), 200);
   return db
     .select()
     .from(apiKeyRequestLogs)
-    .where(eq(apiKeyRequestLogs.workspaceId, workspaceId))
+    .where(
+      options?.apiKeyId
+        ? and(
+            eq(apiKeyRequestLogs.workspaceId, workspaceId),
+            eq(apiKeyRequestLogs.apiKeyId, options.apiKeyId),
+          )
+        : eq(apiKeyRequestLogs.workspaceId, workspaceId),
+    )
     .orderBy(desc(apiKeyRequestLogs.createdAt))
     .limit(limit);
 }
