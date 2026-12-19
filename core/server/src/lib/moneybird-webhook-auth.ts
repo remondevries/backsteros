@@ -1,40 +1,70 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 
-export function getMoneybirdWebhookToken(): string | null {
-  const value = process.env.MONEYBIRD_WEBHOOK_TOKEN?.trim();
-  return value || null;
+/**
+ * Moneybird webhooks we accept, each with its own token / secret pair:
+ * - `invoice` — MONEYBIRD_WEBHOOK_TOKEN / _SECRET (portal emails + reminders)
+ * - `finance` — MONEYBIRD_FINANCE_WEBHOOK_TOKEN / _SECRET
+ *   (`financial_statement_*` → instant ledger sync)
+ * Separate webhooks so the finance one can be recreated without touching the
+ * invoice flow.
+ */
+export type MoneybirdWebhookKind = "invoice" | "finance";
+
+type WebhookCredentials = {
+  kind: MoneybirdWebhookKind;
+  token: string | null;
+  secret: string | null;
+};
+
+const ENV_BY_KIND: Record<MoneybirdWebhookKind, { token: string; secret: string }> = {
+  invoice: { token: "MONEYBIRD_WEBHOOK_TOKEN", secret: "MONEYBIRD_WEBHOOK_SECRET" },
+  finance: {
+    token: "MONEYBIRD_FINANCE_WEBHOOK_TOKEN",
+    secret: "MONEYBIRD_FINANCE_WEBHOOK_SECRET",
+  },
+};
+
+function credentials(
+  env: NodeJS.ProcessEnv = process.env,
+): WebhookCredentials[] {
+  return (Object.keys(ENV_BY_KIND) as MoneybirdWebhookKind[])
+    .map((kind) => ({
+      kind,
+      token: env[ENV_BY_KIND[kind].token]?.trim() || null,
+      secret: env[ENV_BY_KIND[kind].secret]?.trim() || null,
+    }))
+    .filter((entry) => entry.token || entry.secret);
 }
 
-export function getMoneybirdWebhookSecret(): string | null {
-  const value = process.env.MONEYBIRD_WEBHOOK_SECRET?.trim();
-  return value || null;
+export function isMoneybirdWebhookAuthConfigured(
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  return credentials(env).length > 0;
 }
 
-export function isMoneybirdWebhookAuthConfigured(): boolean {
-  return Boolean(getMoneybirdWebhookToken() || getMoneybirdWebhookSecret());
+function safeEqual(a: string, b: string): boolean {
+  const left = Buffer.from(a);
+  const right = Buffer.from(b);
+  return left.length === right.length && timingSafeEqual(left, right);
 }
 
 export function verifyMoneybirdWebhookToken(
   requestToken: string | null | undefined,
+  expected: string | null = process.env.MONEYBIRD_WEBHOOK_TOKEN?.trim() || null,
 ): boolean {
-  const expected = getMoneybirdWebhookToken();
-  if (!expected) return false;
-  if (!requestToken) return false;
-  const a = Buffer.from(requestToken);
-  const b = Buffer.from(expected);
-  if (a.length !== b.length) return false;
-  return timingSafeEqual(a, b);
+  if (!expected || !requestToken) return false;
+  return safeEqual(requestToken, expected);
 }
 
 /**
- * Verify `Moneybird-Signature: t=…,v1=…` when MONEYBIRD_WEBHOOK_SECRET is set.
- * Returns true when secret is unset (token-only mode) or signature matches.
+ * Verify `Moneybird-Signature: t=…,v1=…` (HMAC-SHA256 of `t.body`, ≤5 min
+ * old). Returns true when no secret is given (token-only mode).
  */
 export function verifyMoneybirdWebhookSignature(
   rawBody: string,
   signatureHeader: string | null | undefined,
+  secret: string | null = process.env.MONEYBIRD_WEBHOOK_SECRET?.trim() || null,
 ): boolean {
-  const secret = getMoneybirdWebhookSecret();
   if (!secret) return true;
   if (!signatureHeader?.trim()) return false;
 
@@ -51,46 +81,48 @@ export function verifyMoneybirdWebhookSignature(
   const ageSeconds = Math.abs(Date.now() / 1000 - Number(timestamp));
   if (!Number.isFinite(ageSeconds) || ageSeconds > 5 * 60) return false;
 
-  const signedPayload = `${timestamp}.${rawBody}`;
   const expected = createHmac("sha256", secret)
-    .update(signedPayload)
+    .update(`${timestamp}.${rawBody}`)
     .digest("hex");
-  const expectedBuf = Buffer.from(expected);
-
-  return digests.some((digest) => {
-    const got = Buffer.from(digest);
-    return (
-      got.length === expectedBuf.length && timingSafeEqual(got, expectedBuf)
-    );
-  });
+  return digests.some((digest) => safeEqual(digest, expected));
 }
 
 /**
- * Accept when at least one configured auth method succeeds.
- * - Secret set → signature must verify.
- * - Token set (and secret unset) → payload webhook_token must match.
- * - Both set → signature must verify; token also checked when payload includes one.
+ * Which configured webhook signed this request, or null.
+ * Per pair: secret set → signature must verify (and the payload token too
+ * when both are set and one is sent); token only → payload token must match.
  */
-export function authorizeMoneybirdWebhook(input: {
-  rawBody: string;
-  signatureHeader: string | null | undefined;
-  payloadToken: string | null | undefined;
-}): boolean {
-  const secret = getMoneybirdWebhookSecret();
-  const token = getMoneybirdWebhookToken();
-  if (!secret && !token) return false;
-
-  if (secret) {
-    if (
-      !verifyMoneybirdWebhookSignature(input.rawBody, input.signatureHeader)
-    ) {
-      return false;
+export function matchMoneybirdWebhook(
+  input: {
+    rawBody: string;
+    signatureHeader: string | null | undefined;
+    payloadToken: string | null | undefined;
+  },
+  env: NodeJS.ProcessEnv = process.env,
+): MoneybirdWebhookKind | null {
+  for (const entry of credentials(env)) {
+    if (entry.secret) {
+      if (!verifyMoneybirdWebhookSignature(input.rawBody, input.signatureHeader, entry.secret)) {
+        continue;
+      }
+      if (entry.token && input.payloadToken) {
+        if (verifyMoneybirdWebhookToken(input.payloadToken, entry.token)) return entry.kind;
+        continue;
+      }
+      return entry.kind;
     }
-    if (token && input.payloadToken) {
-      return verifyMoneybirdWebhookToken(input.payloadToken);
-    }
-    return true;
+    if (verifyMoneybirdWebhookToken(input.payloadToken, entry.token)) return entry.kind;
   }
+  return null;
+}
 
-  return verifyMoneybirdWebhookToken(input.payloadToken);
+export function authorizeMoneybirdWebhook(
+  input: {
+    rawBody: string;
+    signatureHeader: string | null | undefined;
+    payloadToken: string | null | undefined;
+  },
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  return matchMoneybirdWebhook(input, env) !== null;
 }

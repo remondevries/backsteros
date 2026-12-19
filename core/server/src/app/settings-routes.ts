@@ -513,8 +513,8 @@ export function registerSettingsRoutes(app: Hono) {
    */
   app.post("/api/v1/webhooks/moneybird", async (c) => {
     const {
-      authorizeMoneybirdWebhook,
       isMoneybirdWebhookAuthConfigured,
+      matchMoneybirdWebhook,
     } = await import("../lib/moneybird-webhook-auth.js");
     const { handleMoneybirdManualSendWebhook } = await import(
       "../lib/moneybird-manual-send.js"
@@ -546,13 +546,13 @@ export function registerSettingsRoutes(app: Hono) {
       });
     }
 
-    const authorized = authorizeMoneybirdWebhook({
+    const webhook = matchMoneybirdWebhook({
       rawBody,
       signatureHeader: c.req.header("moneybird-signature"),
       payloadToken:
         typeof payload.webhook_token === "string" ? payload.webhook_token : null,
     });
-    if (!authorized) {
+    if (!webhook) {
       return c.json({ received: true, skipped: "unauthorized" });
     }
 
@@ -563,6 +563,10 @@ export function registerSettingsRoutes(app: Hono) {
       const statement = await handleMoneybirdFinancialStatementWebhook(payload);
       if (statement.handled) {
         return c.json({ received: true, ...statement });
+      }
+      // The finance webhook only ever starts a read-only ledger sync.
+      if (webhook === "finance") {
+        return c.json({ received: true, handled: false, skipped: statement.skipped });
       }
 
       const manual = await handleMoneybirdManualSendWebhook(payload);

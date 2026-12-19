@@ -79,6 +79,9 @@ services:
       # Moneybird Manual send → portal invoice email webhook auth.
       MONEYBIRD_WEBHOOK_TOKEN: ${MONEYBIRD_WEBHOOK_TOKEN:-}
       MONEYBIRD_WEBHOOK_SECRET: ${MONEYBIRD_WEBHOOK_SECRET:-}
+      # Second Moneybird webhook (financial_statement_* → instant ledger sync).
+      MONEYBIRD_FINANCE_WEBHOOK_TOKEN: ${MONEYBIRD_FINANCE_WEBHOOK_TOKEN:-}
+      MONEYBIRD_FINANCE_WEBHOOK_SECRET: ${MONEYBIRD_FINANCE_WEBHOOK_SECRET:-}
       # Public agents door for AgentMail inbound webhooks (OS-188). Cloud-only;
       # code falls back to https://agent.backsteros.com when unset. Do not set on local-core.
       AGENTS_PUBLIC_URL: ${AGENTS_PUBLIC_URL:-}
@@ -90,13 +93,14 @@ services:
       # Cloud-only read-only bunq transaction fetch schedule (minutes). Default 30
       # in code when unset on CORE_REPLICATION_ROLE=cloud; 0 = off. Never set on Mac.
       BUNQ_TRANSACTION_SYNC_INTERVAL_MINUTES: ${BUNQ_TRANSACTION_SYNC_INTERVAL_MINUTES:-}
+      # Opt-in instant bunq MUTATION callbacks (secret path token, ≥32 chars).
       BUNQ_CALLBACK_TOKEN: ${BUNQ_CALLBACK_TOKEN:-}
       # Cloud-only Moneybird financial-mutation fetch schedule (minutes). Default 30
       # in code when unset on CORE_REPLICATION_ROLE=cloud; 0 = off. Never set on Mac.
       MONEYBIRD_TRANSACTION_SYNC_INTERVAL_MINUTES: ${MONEYBIRD_TRANSACTION_SYNC_INTERVAL_MINUTES:-}
       # Google Calendar push + backup sync (cloud-only). Prefer agents door.
       # WEBHOOK_BASE_URL falls back to https://agent.backsteros.com when unset on cloud.
-      # SYNC_INTERVAL_MINUTES defaults to 15 on cloud; 0 = off. Never set on Mac.
+      # SYNC_INTERVAL_MINUTES defaults to 60 on cloud (safety net behind push); 0 = off. Never set on Mac.
       GOOGLE_CALENDAR_WEBHOOK_BASE_URL: ${GOOGLE_CALENDAR_WEBHOOK_BASE_URL:-}
       GOOGLE_CALENDAR_SYNC_INTERVAL_MINUTES: ${GOOGLE_CALENDAR_SYNC_INTERVAL_MINUTES:-}
       # Secrets-at-rest keys. BUNQ key is cloud-only (never synced to the Mac):
