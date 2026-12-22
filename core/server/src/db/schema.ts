@@ -1056,6 +1056,8 @@ export const projects = pgTable(
     }),
     /** `simple` | `advanced` — codebase status probes (portal / Prometheus). */
     healthCheckMode: text("health_check_mode"),
+    /** `wordpress` | `nextjs` | `astro` | `ios` | `android` — codebase projects only. */
+    platform: text("platform"),
     /** Hostname for simple probes (no scheme), e.g. quarrymill.com. */
     healthCheckDomain: text("health_check_domain"),
     /** Billable hourly rate in euro cents. */

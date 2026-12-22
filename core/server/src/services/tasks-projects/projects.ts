@@ -672,6 +672,7 @@ export async function createProject(
         : null,
       healthCheckMode: input.healthCheckMode ?? null,
       healthCheckDomain: input.healthCheckDomain ?? null,
+      platform: type === "codebase" ? (input.platform ?? null) : null,
       hourlyRateCents: input.hourlyRateCents ?? null,
       budgets: input.budgets ?? [],
       labelIds,
@@ -817,6 +818,14 @@ export async function updateProject(
     input.type !== undefined && input.type !== "codebase"
       ? null
       : input.healthCheckDomain;
+  // Platform only applies to codebase projects: leaving codebase clears it,
+  // and a platform write on any other type stores null.
+  const platform =
+    nextType !== "codebase"
+      ? input.type !== undefined || input.platform !== undefined
+        ? null
+        : undefined
+      : input.platform;
   const leavingCodebase =
     input.type !== undefined && input.type !== "codebase";
   const nextChannel = carryProjectChannelMembers(
@@ -998,6 +1007,7 @@ export async function updateProject(
           : {}),
         healthCheckMode,
         healthCheckDomain,
+        platform,
         hourlyRateCents: input.hourlyRateCents,
         budgets: input.budgets,
         ...(nextLabelIds !== undefined ? { labelIds: nextLabelIds } : {}),

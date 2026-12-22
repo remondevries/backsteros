@@ -72,6 +72,17 @@ export {
   type ParsedProjectChannelPendingLink,
 } from "./project-locations.js";
 /** Project short ID — 2–3 alphanumeric characters (any case; stored uppercase). */
+/** Build platform for codebase projects. */
+export const PROJECT_PLATFORMS = [
+  "wordpress",
+  "nextjs",
+  "astro",
+  "ios",
+  "android",
+] as const;
+export const projectPlatformSchema = z.enum(PROJECT_PLATFORMS);
+export type ProjectPlatform = z.infer<typeof projectPlatformSchema>;
+
 export const projectKeySchema = z
   .string()
   .regex(/^[A-Za-z0-9]{2,3}$/, "Use 2–3 letters or numbers");
@@ -187,6 +198,8 @@ export const projectSchema = z.object({
    * `simple` = HTTPS ping of `healthCheckDomain`; `advanced` = `/healthz` later.
    */
   healthCheckMode: z.enum(["simple", "advanced"]).nullable(),
+  /** Build platform for codebase projects; null for other types or unset. */
+  platform: projectPlatformSchema.nullable(),
   /** Hostname for simple health checks (no scheme/path), e.g. `quarrymill.com`. */
   healthCheckDomain: z.string().max(253).nullable(),
   /** Billable hourly rate in euro cents. Null means unset. */
@@ -273,6 +286,7 @@ export const createProjectSchema = z.object({
   developmentSetupError: z.string().max(2000).nullable().optional(),
   developmentSetupUpdatedAt: z.string().datetime().nullable().optional(),
   healthCheckMode: z.enum(["simple", "advanced"]).nullable().optional(),
+  platform: projectPlatformSchema.nullable().optional(),
   healthCheckDomain: z.string().max(253).nullable().optional(),
   hourlyRateCents: z.number().int().nonnegative().nullable().optional(),
   budgets: z

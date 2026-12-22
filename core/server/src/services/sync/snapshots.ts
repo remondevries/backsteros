@@ -70,6 +70,7 @@ export function projectSnapshot(row: typeof projects.$inferSelect) {
       row.developmentSetupUpdatedAt?.toISOString() ?? null,
     health_check_mode: row.healthCheckMode,
     health_check_domain: row.healthCheckDomain,
+    platform: row.platform,
     hourly_rate_cents: row.hourlyRateCents,
     budgets: JSON.stringify(row.budgets ?? []),
     label_ids: JSON.stringify(

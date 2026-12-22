@@ -69,6 +69,7 @@ export type CodebaseWorkbenchProject = {
   githubRepository?: string | null;
   healthCheckMode?: "simple" | "advanced" | null;
   healthCheckDomain?: string | null;
+  platform?: ApiProject["platform"];
   hourlyRateCents?: number | null;
   budgets?: Array<{
     period: "monthly" | "weekly" | "quarterly";
@@ -164,6 +165,7 @@ function toApiProject(project: CodebaseWorkbenchProject): ApiProject {
     developmentSetupUpdatedAt: project.developmentSetupUpdatedAt ?? null,
     healthCheckMode: project.healthCheckMode ?? null,
     healthCheckDomain: project.healthCheckDomain ?? null,
+    platform: project.platform ?? null,
     hourlyRateCents: project.hourlyRateCents ?? null,
     budgets: Array.isArray(project.budgets) ? project.budgets : [],
     labelIds: Array.isArray((project as { labelIds?: string[] }).labelIds)

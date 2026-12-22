@@ -98,6 +98,11 @@ describe("mapProjectUpsert null clears", () => {
       camel: "healthCheckDomain",
       mapped: "healthCheckDomain",
     },
+    {
+      snake: "platform",
+      camel: "platform",
+      mapped: "platform",
+    },
   ];
 
   for (const field of nullableStringFields) {

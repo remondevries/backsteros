@@ -248,6 +248,7 @@ export async function applySyncChange(
           localLocation: input.localLocation,
           healthCheckMode: input.healthCheckMode,
           healthCheckDomain: input.healthCheckDomain,
+          platform: input.platform,
           status: input.status,
           priority: input.priority,
           sortOrder: input.sortOrder,

@@ -19,6 +19,7 @@ const PROJECT_PATCH_KEYS = [
   "localWorkingDirectory",
   "healthCheckMode",
   "healthCheckDomain",
+  "platform",
   "hourlyRateCents",
   "budgets",
   "startDate",

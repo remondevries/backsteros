@@ -1604,6 +1604,13 @@
       "when": 1796630000000,
       "tag": "0227_project_canonical_paths",
       "breakpoints": true
+    },
+    {
+      "idx": 229,
+      "version": "7",
+      "when": 1796640000000,
+      "tag": "0228_project_platform",
+      "breakpoints": true
     }
   ]
 }
