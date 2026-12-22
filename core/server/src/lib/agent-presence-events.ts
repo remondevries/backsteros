@@ -28,7 +28,7 @@ export function subscribeAgentPresence(
   set.add(listener);
   return () => {
     set!.delete(listener);
-    if (set!.size === 0) listenersByWorkspace.delete(id);
+    if (set!.size === 0 && listenersByWorkspace.get(id) === set) listenersByWorkspace.delete(id);
   };
 }
 

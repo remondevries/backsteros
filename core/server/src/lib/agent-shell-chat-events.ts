@@ -211,7 +211,7 @@ export function subscribeAgentShellChatMessage(
   set.add(listener);
   return () => {
     set!.delete(listener);
-    if (set!.size === 0) messageListenersByWorkspace.delete(id);
+    if (set!.size === 0 && messageListenersByWorkspace.get(id) === set) messageListenersByWorkspace.delete(id);
   };
 }
 
@@ -243,7 +243,7 @@ export function subscribeAgentShellChatStatus(
   set.add(listener);
   return () => {
     set!.delete(listener);
-    if (set!.size === 0) statusListenersByWorkspace.delete(id);
+    if (set!.size === 0 && statusListenersByWorkspace.get(id) === set) statusListenersByWorkspace.delete(id);
   };
 }
 

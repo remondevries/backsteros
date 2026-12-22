@@ -36,7 +36,7 @@ export function subscribeChatUpdated(
   set.add(listener);
   return () => {
     set!.delete(listener);
-    if (set!.size === 0) listenersByWorkspace.delete(id);
+    if (set!.size === 0 && listenersByWorkspace.get(id) === set) listenersByWorkspace.delete(id);
   };
 }
 
@@ -66,7 +66,7 @@ export function subscribeChatTyping(
   set.add(listener);
   return () => {
     set!.delete(listener);
-    if (set!.size === 0) typingListenersByWorkspace.delete(id);
+    if (set!.size === 0 && typingListenersByWorkspace.get(id) === set) typingListenersByWorkspace.delete(id);
   };
 }
 

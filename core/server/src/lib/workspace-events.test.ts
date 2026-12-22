@@ -13,6 +13,23 @@ describe("workspace-events", () => {
     clearWorkspaceUpdatedListeners();
   });
 
+  it("keeps a newer subscriber when an old stream unsubscribes twice", () => {
+    // SSE routes call unsubscribe on abort and again after the ping loop
+    // wakes. The late second call must not drop a reconnect's listener set.
+    const stale = subscribeWorkspaceUpdated("ws_1", () => {});
+    stale();
+    const received: WorkspaceUpdatedEvent[] = [];
+    subscribeWorkspaceUpdated("ws_1", (event) => {
+      received.push(event);
+    });
+    stale();
+    publishDocumentWorkspaceUpdated("ws_1", "doc_1", {
+      projectId: null,
+      contentVersion: 1,
+    });
+    assert.equal(received.length, 1);
+  });
+
   it("publishes document updates to workspace subscribers", () => {
     const received: WorkspaceUpdatedEvent[] = [];
     subscribeWorkspaceUpdated("ws_1", (event) => {
