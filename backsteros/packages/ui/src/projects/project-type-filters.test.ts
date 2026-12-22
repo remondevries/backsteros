@@ -68,6 +68,7 @@ describe("project-type-filters", () => {
       "webhosting",
       "domeinname",
       "email",
+      "newsletter",
     ]);
     assert.equal(CATALOG_DEFAULT_PROJECT_TYPE, "codebase");
   });
@@ -138,6 +139,7 @@ describe("project-type-filters", () => {
       "webhosting",
       "domeinname",
       "email",
+      "newsletter",
     ]);
   });
 

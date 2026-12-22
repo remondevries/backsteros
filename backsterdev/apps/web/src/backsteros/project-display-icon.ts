@@ -14,6 +14,7 @@ const PROJECT_TYPES = [
   "webhosting",
   "domeinname",
   "email",
+  "newsletter",
 ] as const;
 
 type ProjectType = (typeof PROJECT_TYPES)[number];

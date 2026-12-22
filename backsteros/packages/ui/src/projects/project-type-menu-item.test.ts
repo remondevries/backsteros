@@ -13,7 +13,7 @@ test("buildProjectTypeExtraMenuItem marks the current type selected", () => {
   assert.equal(item.label, "Type");
   assert.equal(item.trailingLabel, "Codebase");
   assert.ok(item.submenu);
-  assert.equal(item.submenu!.length, 6);
+  assert.equal(item.submenu!.length, 7);
 
   const codebase = item.submenu!.find((entry) => entry.id === "project-type-codebase");
   const general = item.submenu!.find((entry) => entry.id === "project-type-general");

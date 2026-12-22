@@ -5,6 +5,7 @@ export const PROJECT_TYPES = [
   "webhosting",
   "domeinname",
   "email",
+  "newsletter",
 ] as const;
 
 export type ProjectType = (typeof PROJECT_TYPES)[number];
@@ -17,6 +18,7 @@ export const PROJECT_TYPE_LABELS: Record<ProjectType, string> = {
   webhosting: "Webhosting",
   domeinname: "Domains",
   email: "E-mail",
+  newsletter: "Newsletter",
 };
 
 export const PROJECT_TYPE_ORDER: ProjectType[] = [...PROJECT_TYPES];

@@ -28,6 +28,7 @@ export const PROJECT_TYPES = [
   "webhosting",
   "domeinname",
   "email",
+  "newsletter",
 ] as const;
 
 /** Registrar / hosting providers (Catalog Domains; extensible). */
