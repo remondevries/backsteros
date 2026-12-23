@@ -20,6 +20,7 @@ const PROJECT_PATCH_KEYS = [
   "healthCheckMode",
   "healthCheckDomain",
   "platform",
+  "service",
   "hourlyRateCents",
   "budgets",
   "startDate",

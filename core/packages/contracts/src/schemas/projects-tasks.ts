@@ -83,6 +83,11 @@ export const PROJECT_PLATFORMS = [
 export const projectPlatformSchema = z.enum(PROJECT_PLATFORMS);
 export type ProjectPlatform = z.infer<typeof projectPlatformSchema>;
 
+/** Service kind for it_service projects. */
+export const PROJECT_SERVICES = ["file_storage"] as const;
+export const projectServiceSchema = z.enum(PROJECT_SERVICES);
+export type ProjectService = z.infer<typeof projectServiceSchema>;
+
 export const projectKeySchema = z
   .string()
   .regex(/^[A-Za-z0-9]{2,3}$/, "Use 2–3 letters or numbers");
@@ -200,6 +205,8 @@ export const projectSchema = z.object({
   healthCheckMode: z.enum(["simple", "advanced"]).nullable(),
   /** Build platform for codebase projects; null for other types or unset. */
   platform: projectPlatformSchema.nullable(),
+  /** Service kind for it_service projects; null for other types or unset. */
+  service: projectServiceSchema.nullable(),
   /** Hostname for simple health checks (no scheme/path), e.g. `quarrymill.com`. */
   healthCheckDomain: z.string().max(253).nullable(),
   /** Billable hourly rate in euro cents. Null means unset. */
@@ -287,6 +294,7 @@ export const createProjectSchema = z.object({
   developmentSetupUpdatedAt: z.string().datetime().nullable().optional(),
   healthCheckMode: z.enum(["simple", "advanced"]).nullable().optional(),
   platform: projectPlatformSchema.nullable().optional(),
+  service: projectServiceSchema.nullable().optional(),
   healthCheckDomain: z.string().max(253).nullable().optional(),
   hourlyRateCents: z.number().int().nonnegative().nullable().optional(),
   budgets: z

@@ -96,6 +96,7 @@ export const PROJECT_LIST_COLUMNS = [
   "health_check_mode",
   "health_check_domain",
   "platform",
+  "service",
   "hourly_rate_cents",
   "budgets",
   "status",

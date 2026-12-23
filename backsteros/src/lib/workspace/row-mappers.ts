@@ -264,6 +264,7 @@ export function mapProject(project: ApiProject): ProjectOverviewRowProject & {
   healthCheckMode?: "simple" | "advanced" | null;
   healthCheckDomain?: string | null;
   platform?: string | null;
+  service?: string | null;
   hourlyRateCents?: number | null;
   budgets?: Array<{
     period: "monthly" | "weekly" | "quarterly";
@@ -506,6 +507,7 @@ export function mapProject(project: ApiProject): ProjectOverviewRowProject & {
     healthCheckMode: project.healthCheckMode ?? null,
     healthCheckDomain: project.healthCheckDomain ?? null,
     platform: project.platform ?? null,
+    service: project.service ?? null,
     hourlyRateCents,
     budgets,
     startDate: asEpoch(project.startDate),

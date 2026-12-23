@@ -1611,6 +1611,13 @@
       "when": 1796640000000,
       "tag": "0228_project_platform",
       "breakpoints": true
+    },
+    {
+      "idx": 230,
+      "version": "7",
+      "when": 1796650000000,
+      "tag": "0229_project_service",
+      "breakpoints": true
     }
   ]
 }

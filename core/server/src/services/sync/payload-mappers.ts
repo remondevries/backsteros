@@ -799,6 +799,9 @@ export function mapProjectUpsert(
     platform: asNullableString(
       payloadValue(payload, "platform", "platform"),
     ) as Project["platform"] | null | undefined,
+    service: asNullableString(
+      payloadValue(payload, "service", "service"),
+    ) as Project["service"] | null | undefined,
     hourlyRateCents: asNullableNumber(
       payloadValue(payload, "hourly_rate_cents", "hourlyRateCents"),
     ),

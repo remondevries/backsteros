@@ -71,6 +71,7 @@ export function projectSnapshot(row: typeof projects.$inferSelect) {
     health_check_mode: row.healthCheckMode,
     health_check_domain: row.healthCheckDomain,
     platform: row.platform,
+    service: row.service,
     hourly_rate_cents: row.hourlyRateCents,
     budgets: JSON.stringify(row.budgets ?? []),
     label_ids: JSON.stringify(

@@ -140,6 +140,7 @@ export function toProject(row: DbProject): Project {
       (row.healthCheckMode as Project["healthCheckMode"]) ?? null,
     healthCheckDomain: row.healthCheckDomain ?? null,
     platform: (row.platform as Project["platform"]) ?? null,
+    service: (row.service as Project["service"]) ?? null,
     hourlyRateCents:
       row.hourlyRateCents == null || !Number.isFinite(row.hourlyRateCents)
         ? null

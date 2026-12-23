@@ -673,6 +673,7 @@ export async function createProject(
       healthCheckMode: input.healthCheckMode ?? null,
       healthCheckDomain: input.healthCheckDomain ?? null,
       platform: type === "codebase" ? (input.platform ?? null) : null,
+      service: type === "it_service" ? (input.service ?? null) : null,
       hourlyRateCents: input.hourlyRateCents ?? null,
       budgets: input.budgets ?? [],
       labelIds,
@@ -826,6 +827,13 @@ export async function updateProject(
         ? null
         : undefined
       : input.platform;
+  // Service only applies to it_service projects, with the same clearing rule.
+  const service =
+    nextType !== "it_service"
+      ? input.type !== undefined || input.service !== undefined
+        ? null
+        : undefined
+      : input.service;
   const leavingCodebase =
     input.type !== undefined && input.type !== "codebase";
   const nextChannel = carryProjectChannelMembers(
@@ -1008,6 +1016,7 @@ export async function updateProject(
         healthCheckMode,
         healthCheckDomain,
         platform,
+        service,
         hourlyRateCents: input.hourlyRateCents,
         budgets: input.budgets,
         ...(nextLabelIds !== undefined ? { labelIds: nextLabelIds } : {}),

@@ -52,6 +52,7 @@ const projects = new Table(
     health_check_mode: column.text,
     health_check_domain: column.text,
     platform: column.text,
+    service: column.text,
     hourly_rate_cents: column.integer,
     budgets: column.text,
     label_ids: column.text,

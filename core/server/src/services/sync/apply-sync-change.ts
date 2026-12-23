@@ -249,6 +249,7 @@ export async function applySyncChange(
           healthCheckMode: input.healthCheckMode,
           healthCheckDomain: input.healthCheckDomain,
           platform: input.platform,
+          service: input.service,
           status: input.status,
           priority: input.priority,
           sortOrder: input.sortOrder,
