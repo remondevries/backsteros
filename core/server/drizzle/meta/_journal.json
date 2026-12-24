@@ -1625,6 +1625,13 @@
       "when": 1796660000000,
       "tag": "0230_project_storage",
       "breakpoints": true
+    },
+    {
+      "idx": 232,
+      "version": "7",
+      "when": 1796670000000,
+      "tag": "0231_project_storage_proxy",
+      "breakpoints": true
     }
   ]
 }

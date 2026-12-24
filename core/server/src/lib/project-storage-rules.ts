@@ -146,3 +146,97 @@ export function summarizeUsage(
     windowDays: STORAGE_USAGE_WINDOW_DAYS,
   };
 }
+
+/* Custom domains --------------------------------------------------------- */
+
+/**
+ * A full hostname as typed (`https://Files.Client.nl/`) → `files.client.nl`,
+ * or null when it is not a hostname with at least one dot.
+ */
+export function normalizeCustomHostname(value: string): string | null {
+  const host = value
+    .trim()
+    .toLowerCase()
+    .replace(/^[a-z]+:\/\//, "")
+    .replace(/[/?#].*$/, "")
+    .replace(/\.+$/, "");
+  const labels = host.split(".");
+  if (labels.length < 2 || !/^[a-z]{2,63}$/.test(labels.at(-1) ?? "")) return null;
+  return labels.every((label) => DNS_LABEL.test(label)) ? host : null;
+}
+
+/** `files.client.nl` → `files-client-nl`: one DNS label, ≤63 characters. */
+export function hostnameSlug(hostname: string): string {
+  return hostname.replace(/\./g, "-").slice(0, 63).replace(/-+$/g, "");
+}
+
+/** The hidden Cloudflare hostname the bucket is attached to for a custom domain. */
+export function originHostnameFor(customHostname: string, zoneName: string): string {
+  return buildStorageHostname(hostnameSlug(customHostname), zoneName);
+}
+
+/** The zone a custom hostname belongs to, when it is one of `zoneNames`. */
+export function matchingZone(hostname: string, zoneNames: string[]): string | null {
+  const matches = zoneNames
+    .map((zone) => zone.toLowerCase())
+    .filter((zone) => hostname === zone || hostname.endsWith(`.${zone}`))
+    .sort((a, b) => b.length - a.length);
+  return matches[0] ?? null;
+}
+
+/**
+ * Shell for the production server: a small nginx site on the `kamal` network
+ * that forwards the custom hostname to the bucket's origin hostname, routed
+ * (with a Let's Encrypt certificate) by kamal-proxy. Same layout as the other
+ * sites in /home/deploy/sites.
+ */
+export function buildProxySetupScript(input: { hostname: string; originHostname: string }): string {
+  const slug = `storage-${hostnameSlug(input.hostname)}`;
+  const container = `${slug}-nginx`;
+  const dir = `/home/deploy/sites/${slug}`;
+  const origin = input.originHostname;
+  return `# ${input.hostname} → R2 bucket via ${origin}
+# Run on the production server as deploy once the A record resolves.
+set -euo pipefail
+mkdir -p ${dir}/nginx
+cat > ${dir}/docker-compose.yml <<'YAML'
+# ${input.hostname}: File Storage proxy to Cloudflare R2 (${origin})
+services:
+  nginx:
+    image: nginx:1.27-alpine
+    container_name: ${container}
+    restart: unless-stopped
+    volumes:
+      - ./nginx/default.conf:/etc/nginx/conf.d/default.conf:ro
+    networks: [kamal]
+networks:
+  kamal:
+    external: true
+    name: kamal
+YAML
+cat > ${dir}/nginx/default.conf <<'NGINX'
+server {
+    listen 80 default_server;
+    server_name _;
+    server_tokens off;
+    client_max_body_size 0;
+    resolver 1.1.1.1 1.0.0.1 valid=300s ipv6=off;
+    set $origin ${origin};
+    location = /up { access_log off; add_header Content-Type text/plain; return 200 "OK\\n"; }
+    location / {
+        limit_except GET HEAD OPTIONS { deny all; }
+        proxy_pass https://$origin;
+        proxy_set_header Host $origin;
+        proxy_ssl_server_name on;
+        proxy_ssl_name $origin;
+        proxy_http_version 1.1;
+        proxy_buffering off;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto https;
+    }
+}
+NGINX
+cd ${dir} && docker compose up -d
+docker exec kamal-proxy kamal-proxy deploy ${slug} --target=${container}:80 --host=${input.hostname} --tls --health-check-path=/up --forward-headers
+`;
+}

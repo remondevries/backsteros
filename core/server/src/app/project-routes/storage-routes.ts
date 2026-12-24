@@ -13,8 +13,10 @@ import { R2_LOCATIONS } from "../../lib/cloudflare-r2.js";
 import * as projectStorageService from "../../services/project-storage.js";
 
 const setupSchema = z.object({
+  source: z.enum(["cloudflare", "custom"]).default("cloudflare"),
   zoneId: z.string().trim().min(1),
   subdomain: z.string().max(200).default(""),
+  customHostname: z.string().max(253).default(""),
   bucket: z.string().trim().min(1).max(63),
   location: z.enum(R2_LOCATIONS as [string, ...string[]]).nullable().default(null),
 });

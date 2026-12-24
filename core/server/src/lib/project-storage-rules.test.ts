@@ -126,3 +126,32 @@ test("usage summary reports the latest size, growth and request mix", () => {
   assert.equal(summary.windowDays, 30);
   assert.equal(summarizeUsage([], []).bytes, 0);
 });
+
+test("custom hostnames are normalized and validated", async () => {
+  const { normalizeCustomHostname } = await import("./project-storage-rules.js");
+  assert.equal(normalizeCustomHostname(" https://Files.Client.nl/path "), "files.client.nl");
+  assert.equal(normalizeCustomHostname("client.nl."), "client.nl");
+  assert.equal(normalizeCustomHostname("localhost"), null);
+  assert.equal(normalizeCustomHostname("files.client.1"), null);
+  assert.equal(normalizeCustomHostname("bad_host.nl"), null);
+});
+
+test("origin hostnames fold the custom hostname into one label", async () => {
+  const { originHostnameFor, matchingZone } = await import("./project-storage-rules.js");
+  assert.equal(originHostnameFor("files.client.nl", "lemo-design.com"), "files-client-nl.lemo-design.com");
+  assert.equal(matchingZone("files.client.nl", ["client.nl", "other.nl"]), "client.nl");
+  assert.equal(matchingZone("files.client.nl", ["lient.nl"]), null);
+  assert.equal(matchingZone("a.b.client.nl", ["client.nl", "b.client.nl"]), "b.client.nl");
+});
+
+test("the proxy script routes the hostname to the origin through kamal-proxy", async () => {
+  const { buildProxySetupScript } = await import("./project-storage-rules.js");
+  const script = buildProxySetupScript({
+    hostname: "files.client.nl",
+    originHostname: "files-client-nl.lemo-design.com",
+  });
+  assert.match(script, /mkdir -p \/home\/deploy\/sites\/storage-files-client-nl\/nginx/);
+  assert.match(script, /set \$origin files-client-nl\.lemo-design\.com;/);
+  assert.match(script, /--target=storage-files-client-nl-nginx:80 --host=files\.client\.nl --tls/);
+  assert.match(script, /return 200 "OK\\n";/);
+});

@@ -1125,8 +1125,17 @@ export const projectStorage = pgTable(
     bucket: text("bucket").notNull(),
     /** R2 location hint used at creation (e.g. `weur`), when known. */
     location: text("location"),
-    /** Public hostname serving the bucket (an R2 custom domain). */
+    /**
+     * `cloudflare`: `hostname` is the bucket's R2 custom domain.
+     * `proxy`: `hostname` is a custom domain with DNS elsewhere, pointed at the
+     * production server, which forwards to `originHostname` (the R2 custom domain).
+     */
+    mode: text("mode").notNull().default("cloudflare"),
+    /** Public hostname clients use. */
     hostname: text("hostname").notNull(),
+    /** Proxy mode: the R2 custom domain on `zoneName` the server forwards to. */
+    originHostname: text("origin_hostname"),
+    /** Zone holding the R2 custom domain (`hostname`, or `originHostname` in proxy mode). */
     zoneId: text("zone_id").notNull(),
     zoneName: text("zone_name").notNull(),
     /** Optional client quota in bytes, for the usage meter. */

@@ -7,6 +7,8 @@
  * bucket (or reuses an unlinked one), attaches the custom domain and stores
  * the link in `project_storage`.
  */
+import { resolve4 } from "node:dns/promises";
+
 import { and, eq } from "drizzle-orm";
 
 import { db } from "../db/index.js";
@@ -20,9 +22,13 @@ import {
   type R2Location,
 } from "../lib/cloudflare-r2.js";
 import {
+  buildProxySetupScript,
   buildStorageHostname,
   isValidBucketName,
+  matchingZone,
+  normalizeCustomHostname,
   normalizeStorageSubdomain,
+  originHostnameFor,
   STORAGE_USAGE_WINDOW_DAYS,
   suggestBucketName,
   summarizeUsage,
@@ -43,9 +49,16 @@ export type StorageZone = {
 };
 
 export type StorageSetupInput = {
+  /**
+   * `cloudflare`: serve on `subdomain`.`zone`. `custom`: serve on
+   * `customHostname` (DNS elsewhere) through the production server, with the
+   * bucket attached to an origin hostname on `zone`.
+   */
+  source: "cloudflare" | "custom";
   zoneId: string;
   /** Label(s) before the zone, e.g. `files`; empty for the zone apex. */
   subdomain: string;
+  customHostname: string;
   bucket: string;
   location: R2Location | null;
 };
@@ -53,7 +66,7 @@ export type StorageSetupInput = {
 export type StorageCheckStatus = "ok" | "warning" | "error";
 
 export type StorageCheck = {
-  id: "token" | "zone" | "hostname" | "r2" | "bucket" | "analytics" | "project";
+  id: "token" | "zone" | "hostname" | "origin" | "dns" | "r2" | "bucket" | "analytics" | "project";
   status: StorageCheckStatus;
   label: string;
   detail: string;
@@ -62,8 +75,13 @@ export type StorageCheck = {
 export type StorageSetupPlan = {
   ready: boolean;
   checks: StorageCheck[];
+  mode: "cloudflare" | "proxy";
   hostname: string | null;
+  /** Proxy mode: the R2 custom domain the server forwards to. */
+  originHostname: string | null;
   publicUrl: string | null;
+  /** Proxy mode: the DNS record to add at the domain's DNS host. */
+  dnsRecord: { type: "A"; name: string; value: string } | null;
   zone: StorageZone | null;
   bucket: string;
   /** True when the bucket already exists and will be reused, not created. */
@@ -82,7 +100,41 @@ export type ProjectStorageOverview = {
   usage: StorageUsageSummary | null;
   /** Usage could not be read (usually Account Analytics: Read missing). */
   usageError: string | null;
+  /** Proxy mode: is the custom domain reaching the bucket yet? */
+  proxy: {
+    dnsRecord: { type: "A"; name: string; value: string };
+    resolved: string[];
+    dnsOk: boolean;
+    /** The server answers on https://hostname/up (nginx site routed). */
+    serverOk: boolean;
+    setupScript: string;
+  } | null;
 };
+
+/** Production server that fronts custom domains (kamal-proxy + nginx sites). */
+export function storageProxyIpv4(): string {
+  return process.env.BACKSTEROS_STORAGE_PROXY_IPV4?.trim() || "46.225.171.3";
+}
+
+async function resolveIpv4(hostname: string): Promise<string[]> {
+  try {
+    return await resolve4(hostname);
+  } catch {
+    return [];
+  }
+}
+
+async function serverAnswers(hostname: string): Promise<boolean> {
+  try {
+    const response = await fetch(`https://${hostname}/up`, {
+      signal: AbortSignal.timeout(6000),
+      redirect: "manual",
+    });
+    return response.ok;
+  } catch {
+    return false;
+  }
+}
 
 
 
@@ -159,8 +211,11 @@ export async function checkProjectStorageSetup(
   const plan: StorageSetupPlan = {
     ready: false,
     checks,
+    mode: input.source === "custom" ? "proxy" : "cloudflare",
     hostname: null,
+    originHostname: null,
     publicUrl: null,
+    dnsRecord: null,
     zone: null,
     bucket,
     bucketExists: false,
@@ -190,62 +245,113 @@ export async function checkProjectStorageSetup(
   }
   checks.push({ id: "token", status: "ok", label: "Cloudflare", detail: "API token configured." });
 
-  // Zone and hostname.
+  // Zone and hostname. In proxy mode the zone only holds the origin hostname.
+  const zoneLabel = plan.mode === "proxy" ? "Origin domain" : "Domain";
   let zones: CloudflareZone[];
   try {
     zones = await new CloudflareClient({ apiToken: token }).listZones();
   } catch (error) {
-    checks.push({ id: "zone", status: "error", label: "Domain", detail: errorMessage(error) });
+    checks.push({ id: "zone", status: "error", label: zoneLabel, detail: errorMessage(error) });
     return plan;
   }
   const zone = zones.find((entry) => entry.id === input.zoneId.trim());
   if (!zone) {
-    checks.push({ id: "zone", status: "error", label: "Domain", detail: "Choose a domain on your Cloudflare account." });
+    checks.push({ id: "zone", status: "error", label: zoneLabel, detail: "Choose a domain on your Cloudflare account." });
     return plan;
   }
   plan.zone = toStorageZone(zone);
   if (!zone.accountId) {
-    checks.push({ id: "zone", status: "error", label: "Domain", detail: "Cloudflare did not return the zone's account." });
+    checks.push({ id: "zone", status: "error", label: zoneLabel, detail: "Cloudflare did not return the zone's account." });
     return plan;
   }
   checks.push(
     zone.status === "active"
-      ? { id: "zone", status: "ok", label: "Domain", detail: `${zone.name} is active on Cloudflare.` }
+      ? { id: "zone", status: "ok", label: zoneLabel, detail: `${zone.name} is active on Cloudflare.` }
       : {
           id: "zone",
           status: "warning",
-          label: "Domain",
+          label: zoneLabel,
           detail: `${zone.name} is ${zone.status ?? "not active"}; the hostname works once the zone is active.`,
         },
   );
 
-  const subdomain = normalizeStorageSubdomain(input.subdomain);
-  if (subdomain === null) {
-    checks.push({
-      id: "hostname",
-      status: "error",
-      label: "Hostname",
-      detail: "Use letters, digits and hyphens, e.g. files or assets.",
-    });
-  } else {
-    const hostname = buildStorageHostname(subdomain, zone.name);
-    plan.hostname = hostname;
-    plan.publicUrl = `https://${hostname}`;
+  const dns = new CloudflareClient({ apiToken: token });
+  const hostnameIsFree = async (id: "hostname" | "origin", label: string, hostname: string) => {
     try {
-      const records = await new CloudflareClient({ apiToken: token }).listDnsRecords(zone.id);
+      const records = await dns.listDnsRecords(zone.id);
       const taken = records.find((record) => record.name.toLowerCase() === hostname);
       checks.push(
         taken
-          ? {
-              id: "hostname",
-              status: "error",
-              label: "Hostname",
-              detail: `${hostname} already has a ${taken.type} record. Pick another subdomain.`,
-            }
-          : { id: "hostname", status: "ok", label: "Hostname", detail: `${hostname} is free.` },
+          ? { id, status: "error", label, detail: `${hostname} already has a ${taken.type} record on Cloudflare.` }
+          : { id, status: "ok", label, detail: `${hostname} is free.` },
       );
     } catch (error) {
-      checks.push({ id: "hostname", status: "error", label: "Hostname", detail: errorMessage(error) });
+      checks.push({ id, status: "error", label, detail: errorMessage(error) });
+    }
+  };
+  const hostnameUnused = async (hostname: string) => {
+    const [other] = await db
+      .select({ projectId: projectStorage.projectId })
+      .from(projectStorage)
+      .where(eq(projectStorage.hostname, hostname))
+      .limit(1);
+    if (other) {
+      checks.push({ id: "hostname", status: "error", label: "Hostname", detail: `${hostname} already serves another project.` });
+    }
+  };
+
+  if (plan.mode === "proxy") {
+    const custom = normalizeCustomHostname(input.customHostname);
+    if (!custom) {
+      checks.push({ id: "hostname", status: "error", label: "Domain", detail: "Enter a hostname such as files.client.nl." });
+    } else {
+      const onCloudflare = matchingZone(custom, zones.map((entry) => entry.name));
+      const ip = storageProxyIpv4();
+      plan.hostname = custom;
+      plan.publicUrl = `https://${custom}`;
+      plan.originHostname = originHostnameFor(custom, zone.name);
+      plan.dnsRecord = { type: "A", name: custom, value: ip };
+      checks.push(
+        onCloudflare
+          ? {
+              id: "hostname",
+              status: "warning",
+              label: "Domain",
+              detail: `${onCloudflare} is on your Cloudflare account; Cloudflare mode serves it without the server in between.`,
+            }
+          : { id: "hostname", status: "ok", label: "Domain", detail: `${custom} is served through the production server.` },
+      );
+      await hostnameUnused(custom);
+      await hostnameIsFree("origin", "Origin", plan.originHostname);
+      const resolved = await resolveIpv4(custom);
+      checks.push(
+        resolved.includes(ip)
+          ? { id: "dns", status: "ok", label: "DNS", detail: `${custom} points to ${ip}.` }
+          : {
+              id: "dns",
+              status: "warning",
+              label: "DNS",
+              detail: resolved.length
+                ? `${custom} points to ${resolved.join(", ")}. Change its A record to ${ip}.`
+                : `Add an A record for ${custom} → ${ip} at the domain's DNS host. Setup can go ahead first.`,
+            },
+      );
+    }
+  } else {
+    const subdomain = normalizeStorageSubdomain(input.subdomain);
+    if (subdomain === null) {
+      checks.push({
+        id: "hostname",
+        status: "error",
+        label: "Hostname",
+        detail: "Use letters, digits and hyphens, e.g. files or assets.",
+      });
+    } else {
+      const hostname = buildStorageHostname(subdomain, zone.name);
+      plan.hostname = hostname;
+      plan.publicUrl = `https://${hostname}`;
+      await hostnameUnused(hostname);
+      await hostnameIsFree("hostname", "Hostname", hostname);
     }
   }
 
@@ -335,9 +441,11 @@ export async function completeProjectStorageSetup(
     ? await r2.getBucket(accountId, plan.bucket)
     : await r2.createBucket(accountId, plan.bucket, plan.location);
 
-  const domain = await r2.getCustomDomain(accountId, plan.bucket, plan.hostname);
+  /* The R2 custom domain: the public hostname, or the origin in proxy mode. */
+  const r2Hostname = plan.originHostname ?? plan.hostname;
+  const domain = await r2.getCustomDomain(accountId, plan.bucket, r2Hostname);
   if (!domain) {
-    await r2.attachCustomDomain(accountId, plan.bucket, plan.hostname, plan.zone.id);
+    await r2.attachCustomDomain(accountId, plan.bucket, r2Hostname, plan.zone.id);
   }
 
   const [row] = await db
@@ -349,7 +457,9 @@ export async function completeProjectStorageSetup(
       accountId,
       bucket: plan.bucket,
       location: bucket?.location ?? plan.location,
+      mode: plan.mode,
       hostname: plan.hostname,
+      originHostname: plan.originHostname,
       zoneId: plan.zone.id,
       zoneName: plan.zone.name,
     })
@@ -407,7 +517,26 @@ export async function getProjectStorageOverview(
     liveError: null,
     usage: null,
     usageError: null,
+    proxy: null,
   };
+
+  if (storage.mode === "proxy" && storage.originHostname) {
+    const ip = storageProxyIpv4();
+    const [resolved, serverOk] = await Promise.all([
+      resolveIpv4(storage.hostname),
+      serverAnswers(storage.hostname),
+    ]);
+    overview.proxy = {
+      dnsRecord: { type: "A", name: storage.hostname, value: ip },
+      resolved,
+      dnsOk: resolved.includes(ip),
+      serverOk,
+      setupScript: buildProxySetupScript({
+        hostname: storage.hostname,
+        originHostname: storage.originHostname,
+      }),
+    };
+  }
 
   const token = await getWorkspaceOrEnvCloudflareToken(workspaceId);
   if (!token) {
@@ -419,7 +548,7 @@ export async function getProjectStorageOverview(
 
   const [bucketResult, domainResult, usageResult] = await Promise.allSettled([
     r2.getBucket(storage.accountId, storage.bucket),
-    r2.getCustomDomain(storage.accountId, storage.bucket, storage.hostname),
+    r2.getCustomDomain(storage.accountId, storage.bucket, storage.originHostname ?? storage.hostname),
     r2.getUsage(
       storage.accountId,
       storage.bucket,
