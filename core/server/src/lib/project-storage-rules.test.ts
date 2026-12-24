@@ -155,3 +155,16 @@ test("the proxy script routes the hostname to the origin through kamal-proxy", a
   assert.match(script, /--target=storage-files-client-nl-nginx:80 --host=files\.client\.nl --tls/);
   assert.match(script, /return 200 "OK\\n";/);
 });
+
+test("the proxy script refuses a hostname another site already serves", async () => {
+  const { buildProxySetupScript } = await import("./project-storage-rules.js");
+  const script = buildProxySetupScript({
+    hostname: "assets.schotpoort.nl",
+    originHostname: "assets-schotpoort-nl.lemo-design.com",
+  });
+  const guard = script.indexOf("kamal-proxy list");
+  assert.ok(guard > 0 && guard < script.indexOf("mkdir -p"), "guard runs before any change");
+  assert.match(script, /awk -v host='assets\.schotpoort\.nl'/);
+  assert.match(script, /"\$existing" != "storage-assets-schotpoort-nl"/);
+  assert.match(script, /exit 3/);
+});

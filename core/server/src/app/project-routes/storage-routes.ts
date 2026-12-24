@@ -21,6 +21,11 @@ const setupSchema = z.object({
   location: z.enum(R2_LOCATIONS as [string, ...string[]]).nullable().default(null),
 });
 
+const serverSchema = z.object({
+  hostname: z.string().trim().min(1).max(253),
+  originHostname: z.string().trim().min(1).max(253),
+});
+
 const quotaSchema = z.object({
   quotaBytes: z.number().int().positive().max(Number.MAX_SAFE_INTEGER).nullable(),
 });
@@ -142,6 +147,26 @@ export function registerProjectStorageRoutes(app: Hono) {
       if (error instanceof CloudflareApiError) {
         const { body, status } = cloudflareErrorResponse(error);
         return c.json(body, status);
+      }
+      throw error;
+    }
+  });
+
+  /** Custom domains: set up the proxy site on the production server. Runs over SSH, so call the local core. */
+  app.post("/api/v1/storage/server", async (c) => {
+    const auth = getAuth(c);
+    if (!requireScope("projects:write")(auth)) {
+      return c.json(auth ? forbidden() : unauthorized(), auth ? 403 : 401);
+    }
+    const parsed = serverSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) {
+      return c.json({ error: "Invalid server setup", code: "bad_request" }, 400);
+    }
+    try {
+      return c.json(await projectStorageService.setUpStorageServer(parsed.data));
+    } catch (error) {
+      if (error instanceof projectStorageService.StorageServerError) {
+        return c.json({ error: error.message, code: error.code }, error.status);
       }
       throw error;
     }

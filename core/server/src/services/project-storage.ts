@@ -7,6 +7,7 @@
  * bucket (or reuses an unlinked one), attaches the custom domain and stores
  * the link in `project_storage`.
  */
+import { spawn } from "node:child_process";
 import { resolve4 } from "node:dns/promises";
 
 import { and, eq } from "drizzle-orm";
@@ -23,6 +24,8 @@ import {
 } from "../lib/cloudflare-r2.js";
 import {
   buildProxySetupScript,
+  hostnameSlug,
+  PROXY_HOST_TAKEN_EXIT,
   buildStorageHostname,
   isValidBucketName,
   matchingZone,
@@ -36,6 +39,7 @@ import {
 } from "../lib/project-storage-rules.js";
 import { getWorkspaceOrEnvCloudflareToken } from "./cloudflare-settings.js";
 import { patchProject } from "./cloudflare-zones-sync.js";
+import { resolveLocationFsSshHost, resolveSshBinary } from "./location-fs.js";
 import * as taskProjectService from "./tasks-projects.js";
 
 export type ProjectStorageRow = typeof projectStorage.$inferSelect;
@@ -568,4 +572,118 @@ export async function getProjectStorageOverview(
     overview.usageError = errorMessage(usageResult.reason);
   }
   return overview;
+}
+
+/* Server setup for custom domains ---------------------------------------- */
+
+export class StorageServerError extends Error {
+  readonly status: 400 | 404 | 409 | 502;
+  readonly code: string;
+  constructor(status: 400 | 404 | 409 | 502, code: string, message: string) {
+    super(message);
+    this.name = "StorageServerError";
+    this.status = status;
+    this.code = code;
+  }
+}
+
+const SERVER_SETUP_TIMEOUT_MS = 180_000;
+
+/** Run a script on the production server over SSH (stdin → `bash -s`), like location-fs does. */
+function runOnProductionServer(script: string): Promise<{ code: number | null; stdout: string; stderr: string }> {
+  return new Promise((resolve, reject) => {
+    const child = spawn(
+      resolveSshBinary(),
+      [
+        "-o",
+        "BatchMode=yes",
+        "-o",
+        "StrictHostKeyChecking=accept-new",
+        "-o",
+        "ConnectTimeout=15",
+        resolveLocationFsSshHost("production"),
+        "bash -s",
+      ],
+      { stdio: ["pipe", "pipe", "pipe"] },
+    );
+    let stdout = "";
+    let stderr = "";
+    const timer = setTimeout(() => {
+      child.kill("SIGTERM");
+      reject(new StorageServerError(502, "server_setup_timeout", "The server setup took too long."));
+    }, SERVER_SETUP_TIMEOUT_MS);
+    child.stdout.on("data", (chunk) => (stdout += String(chunk)));
+    child.stderr.on("data", (chunk) => (stderr += String(chunk)));
+    child.on("error", (error) => {
+      clearTimeout(timer);
+      reject(
+        new StorageServerError(
+          502,
+          "server_ssh_unavailable",
+          `Could not start ssh (${error.message}). Server setup runs from the local core on your Mac.`,
+        ),
+      );
+    });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      resolve({ code, stdout, stderr });
+    });
+    child.stdin.end(script);
+  });
+}
+
+/**
+ * Custom domains: create the nginx site + kamal-proxy route on the production
+ * server. Takes the hostname pair from the caller (the panel has it) so it runs
+ * on the local core, which has SSH, whichever core holds the storage row.
+ * Needs the A record in place (kamal-proxy issues the certificate over HTTP)
+ * and refuses hostnames another site already serves.
+ */
+export async function setUpStorageServer(input: {
+  hostname: string;
+  originHostname: string;
+}): Promise<{ hostname: string; serverOk: boolean }> {
+  const hostname = normalizeCustomHostname(input.hostname);
+  const origin = normalizeCustomHostname(input.originHostname);
+  if (!hostname || !origin) {
+    throw new StorageServerError(400, "bad_request", "A hostname and origin hostname are required.");
+  }
+  /* The origin is always `<hostname as one label>.<zone>`; nothing else is proxied. */
+  if (!origin.startsWith(`${hostnameSlug(hostname)}.`)) {
+    throw new StorageServerError(400, "origin_mismatch", "The origin does not belong to this hostname.");
+  }
+  const ip = storageProxyIpv4();
+  const resolved = await resolveIpv4(hostname);
+  if (!resolved.includes(ip)) {
+    throw new StorageServerError(
+      409,
+      "dns_not_ready",
+      resolved.length
+        ? `${hostname} points to ${resolved.join(", ")}, not ${ip}. Update the A record first.`
+        : `${hostname} has no A record yet. Add ${ip} at the domain's DNS host first.`,
+    );
+  }
+
+  const result = await runOnProductionServer(
+    buildProxySetupScript({ hostname, originHostname: origin }),
+  );
+  if (result.code === PROXY_HOST_TAKEN_EXIT) {
+    throw new StorageServerError(
+      409,
+      "host_taken",
+      result.stderr.trim() || `${hostname} is already served by another site on the server.`,
+    );
+  }
+  if (result.code !== 0) {
+    const tail = (result.stderr.trim() || result.stdout.trim()).split("\n").slice(-6).join("\n");
+    throw new StorageServerError(502, "server_setup_failed", tail.slice(0, 800) || "Server setup failed.");
+  }
+
+  /* kamal-proxy fetches the certificate on first use; give it a few tries. */
+  let serverOk = await serverAnswers(hostname);
+  for (let attempt = 0; attempt < 5 && !serverOk; attempt += 1) {
+    await new Promise((done) => setTimeout(done, 2000));
+    serverOk = await serverAnswers(hostname);
+  }
+  return { hostname, serverOk };
 }

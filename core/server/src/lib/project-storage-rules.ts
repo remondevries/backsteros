@@ -190,14 +190,28 @@ export function matchingZone(hostname: string, zoneNames: string[]): string | nu
  * (with a Let's Encrypt certificate) by kamal-proxy. Same layout as the other
  * sites in /home/deploy/sites.
  */
+/** kamal-proxy service name for a custom domain's proxy site. */
+export function proxySiteSlug(hostname: string): string {
+  return `storage-${hostnameSlug(hostname)}`;
+}
+
+/** Exit code the setup script uses when another site already serves the hostname. */
+export const PROXY_HOST_TAKEN_EXIT = 3;
+
 export function buildProxySetupScript(input: { hostname: string; originHostname: string }): string {
-  const slug = `storage-${hostnameSlug(input.hostname)}`;
+  const slug = proxySiteSlug(input.hostname);
   const container = `${slug}-nginx`;
   const dir = `/home/deploy/sites/${slug}`;
   const origin = input.originHostname;
   return `# ${input.hostname} → R2 bucket via ${origin}
 # Run on the production server as deploy once the A record resolves.
 set -euo pipefail
+# Never take over a hostname another site on this server already serves.
+existing="$(docker exec kamal-proxy kamal-proxy list 2>/dev/null | sed 's/\x1b\[[0-9;]*m//g' | awk -v host='${input.hostname}' '{ n = split($2, hosts, ","); for (i = 1; i <= n; i++) if (hosts[i] == host) { print $1; exit } }')"
+if [ -n "$existing" ] && [ "$existing" != "${slug}" ]; then
+  echo "${input.hostname} is already served by '$existing' on this server; not replacing it." >&2
+  exit 3
+fi
 mkdir -p ${dir}/nginx
 cat > ${dir}/docker-compose.yml <<'YAML'
 # ${input.hostname}: File Storage proxy to Cloudflare R2 (${origin})
