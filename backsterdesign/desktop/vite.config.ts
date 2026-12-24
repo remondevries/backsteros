@@ -55,7 +55,7 @@ export default defineConfig({
     exclude: ["@backsteros/ui", "@backsteros/ui/shell"],
   },
   server: {
-    // 1440 avoids BacksterOS (1420) and BacksterMeet (1430)
+    // 1440 avoids BacksterOS (1420) and Meet (1430)
     port: 1440,
     strictPort: true,
     host: host || "127.0.0.1",

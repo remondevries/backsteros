@@ -149,7 +149,8 @@ services:
 
   powersync:
     profiles: ["powersync"]
-    image: journeyapps/powersync-service:latest
+    # PowerSync 1.27.0, pinned 2026-12-22. Must stay compatible with the BacksterOS sync client.
+    image: journeyapps/powersync-service@sha256:15b8e4dbbab17ba45d3abfef29df29b21489266e55ff9aa95bbfd56d9548c00f
     restart: unless-stopped
     depends_on:
       postgres:

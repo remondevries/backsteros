@@ -520,8 +520,9 @@ export function MeetingDetailView({
         type="button"
         className="meeting-detail-view__start-room"
         onClick={onStartRoom}
+        title="Host this meeting in the Meet app"
       >
-        Start room
+        Open in Meet
       </button>
     ) : null;
 

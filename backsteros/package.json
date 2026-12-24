@@ -32,7 +32,6 @@
   "dependencies": {
     "@backsteros/api-client": "workspace:*",
     "@backsteros/contracts": "workspace:*",
-    "@backsteros/meetings": "workspace:*",
     "@backsteros/powersync-schema": "workspace:*",
     "@backsteros/ui": "workspace:*",
     "livekit-client": "^2.22.3",

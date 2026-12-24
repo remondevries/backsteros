@@ -2,14 +2,13 @@
 # Workspace: ~/BacksterOS/Projects/OS/Codebase/
 # For AI agents: load AGENTS.md first, then fetch only the docs relevant to your task.
 
-> Code: core/, mobile/, backsteros/, agents/, backsterdev/, backstermeet/, backsterdesign/
+> Code: core/, mobile/, backsteros/, agents/, backsterdev/, backsterdesign/
 
 ## Entry points
 
 - [STRUCTURE.md](../STRUCTURE.md): Folder map
 - [AGENTS.md](../AGENTS.md): Primary agent entry — rules, task→doc map, phase gate
 - [README.md](../README.md): Human overview
-- [backstermeet/AGENTS.md](../backstermeet/AGENTS.md): BacksterMeet — Tauri 2 Director (host) app for live meetings; LiveKit, meetings API, secrets, open gaps
 
 ## Specifications
 
@@ -50,7 +49,7 @@
 | PDFs / markdown / search | 06-storage-and-search, 10-decisions-log (ADR-035), 03-data-model |
 | Changing stack choices | 10-decisions-log, 02-tech-stack |
 | BacksterDESIGN / Penpot fork | **19-penpot-integration**, `backsterdesign/BACKSTER.md`, `tooling/design/` |
-| BacksterMeet / live meetings / LiveKit Director | `backstermeet/AGENTS.md`, 05-clients (portal), **20-repo-structure** §8 (open gaps) |
+| Meet / live meetings | Separate repo `~/BacksterOS/Projects/BMT/Codebase` (AGENTS.md there); 05-clients (portal) |
 | Social / Zernio / owned accounts | 03-data-model (Social entities), 10-decisions-log (ADR-036), `core/server/src/social/` |
 
 ## Conventions

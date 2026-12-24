@@ -18,7 +18,6 @@ import {
 } from "@backsteros/ui";
 
 import { AppShell } from "../shell/app-shell";
-import { RoomSessionKeepAlive } from "../shell/room-session-keep-alive";
 import {
   resolvePendingPageSurface,
   type PendingPageSurface,
@@ -53,7 +52,6 @@ import {
   knowledgePage,
   lettersPage,
   meetingDetailPage,
-  meetingRoomPage,
   navigationTrailPage,
   notFoundPage,
   organizationsPage,
@@ -93,7 +91,6 @@ const CalendarPage = calendarPage.Page;
 const CommunicationPage = communicationPage.Page;
 const ChatUiDevPage = chatUiDevPage.Page;
 const MeetingDetailPage = meetingDetailPage.Page;
-const MeetingRoomPage = meetingRoomPage.Page;
 const TaskDetailPage = taskDetailPage.Page;
 const InboxPage = inboxPage.Page;
 const TaskListPage = taskListPage.Page;
@@ -239,7 +236,6 @@ function ShellRouteContent({
             </KeepAlivePane>
           );
         })}
-        <RoomSessionKeepAlive />
         <KeepAliveOutletGate showOutlet={showOutlet}>
           <div className="keep-alive-outlet">
             <MemoizedShellRouteTree trail={trail} />
@@ -606,7 +602,6 @@ export {
   KnowledgePage,
   LettersPage,
   MeetingDetailPage,
-  MeetingRoomPage,
   NotFoundPage,
   OrganizationsPage,
   ProjectsPage,

@@ -1,4 +1,4 @@
-/* Shared with BacksterMeet host list — always pulse; ignore reduced motion. */
+/* Live meeting glyph — always pulse; ignore reduced motion. */
 @keyframes meeting-calendar-status-icon-live-pulse {
   0%,
   100% {

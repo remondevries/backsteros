@@ -64,9 +64,9 @@ Proxy code: `agents/`. Upstream: VPS cloud-core `:8788`. See `agents/README.md`.
 same VPS (`BACKSTEROS_API_URL` → Docker network / `:8788`).
 
 The portal is the **guest stage** for live meetings. The host side is
-**BacksterMeet** (`backstermeet/`, Tauri 2 Director app). Both join the same LiveKit
+**Meet** (separate repo `~/BacksterOS/Projects/BMT/Codebase`, Tauri 2 host app). Both join the same LiveKit
 SFU at `wss://client.lemo-design.com/livekit`; the meeting id is the LiveKit room name.
-See `backstermeet/AGENTS.md`.
+See AGENTS.md in that repo. The desktop app no longer hosts rooms; "Open in Meet" sends `lemo-meet://meeting/<id>`.
 
 ## Retired (v1 — do not extend)
 
@@ -78,4 +78,4 @@ See `backstermeet/AGENTS.md`.
 | Cloud PowerSync | `sync.backsteros.com` | **410 Gone** |
 | Legacy subdomain | `app.backsteros.com` | **410 Gone** |
 
-Active work is `core/`, `backsteros/`, `mobile/`, `agents/`, `backsterdev/`, `backstermeet/`. v1 Next trees are outside this repo.
+Active work is `core/`, `backsteros/`, `mobile/`, `agents/`, `backsterdev/`. v1 Next trees are outside this repo.

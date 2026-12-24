@@ -34,7 +34,6 @@ WORKFLOW RULE: Commit and push directly to the production branch. No pull reques
 ├── backsteros/           ← Tauri 2 + Vite/React (package @backsteros/desktop)
 ├── agents/               ← public HTTPS door (agent.backsteros.com)
 ├── backsterdev/          ← T3 Code agent console (nested; was development/)
-├── backstermeet/         ← BacksterMeet — Tauri 2 Director app for live meetings (@backsteros/meet)
 └── backsterdesign/       ← BacksterDESIGN (Penpot fork + branding)
 ```
 
@@ -95,7 +94,6 @@ Use [docs/llms.txt](docs/llms.txt) for the full index. Load **only** the files r
 | `backsteros/` | Tauri 2 + Vite/React; desktop-owned UI under `backsteros/packages/ui/` (package `@backsteros/desktop`) |
 | `agents/` | Public HTTPS door for always-on API agents |
 | `backsterdev/` | Nested T3 Code agent console with its own lockfile; not a root workspace member (the `@backsteros/development` shim was removed in BDV-62) |
-| `backstermeet/` | BacksterMeet — Tauri 2 + Vite/React Director (host) app for live meetings; guests join via the client portal on the same LiveKit SFU. Package `@backsteros/meet`; see `backstermeet/AGENTS.md` |
 | `backsterdesign/` | BacksterDESIGN — vendored Penpot fork; `pnpm --filter @backsteros/design dev` → https://localhost:3449 |
 | `tooling/design/` | Filter shim — `pnpm --filter @backsteros/design …` |
 

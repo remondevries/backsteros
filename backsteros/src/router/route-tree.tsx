@@ -25,7 +25,6 @@ import {
   CalendarPage,
   CalendarScopedMeetingDetailPage,
   CalendarScopedTaskDetailPage,
-  MeetingRoomPage,
   ChatUiDevPage,
   CommunicationPage,
   ContactScopedLetterPage,
@@ -358,11 +357,15 @@ const calendarTaskDetailRoute = createRoute({
 const calendarMeetingRoomRoute = createRoute({
   getParentRoute: () => shellRoute,
   path: "calendar/meetings/$meetingId/room",
-  component: () => (
-    <LazyRoute>
-      <MeetingRoomPage />
-    </LazyRoute>
-  ),
+  // Meetings are hosted in the separate Meet app now; old room links (restored
+  // tabs, history) land on the meeting itself.
+  beforeLoad: ({ params }) => {
+    throw redirect({
+      to: "/calendar/meetings/$meetingId",
+      params: { meetingId: params.meetingId },
+      replace: true,
+    });
+  },
 });
 
 const calendarMeetingDetailRoute = createRoute({

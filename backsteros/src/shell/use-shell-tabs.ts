@@ -18,10 +18,6 @@ import {
   useTabShortcuts,
   type ProductTabsState,
 } from "@backsteros/ui/shell";
-import {
-  isMeetingRoomPath,
-  parseMeetingRoomMeetingId,
-} from "@backsteros/ui";
 import { useNavigationHistory } from "@backsteros/ui/navigation";
 
 import {
@@ -31,12 +27,7 @@ import {
 import { withEntityDetailPageLayout } from "../lib/entity-detail-page-layout-href";
 import { formatResolvedAppHref, resolveAppHref } from "../lib/resolve-app-href";
 import { shouldClearPendingTabSwitch } from "../lib/product-tab-switch-pending";
-import {
-  collectOpenRoomMeetingIds,
-  setOpenRoomMeetingIds,
-} from "../lib/room-session-keep-alive";
 import { navigateToHrefIfWarmOwner } from "../lib/owned-warm-navigate";
-import { resolveStartRoomTabDecision } from "../lib/start-room-tab";
 import { navigateToHref } from "../router/navigate-href";
 import {
   captureWarmNavOwner,
@@ -66,7 +57,6 @@ export function useShellTabs() {
   } | null>(null);
   const tabsStateRef = useRef(tabsState);
   tabsStateRef.current = tabsState;
-  const activateTabRef = useRef<(tabId: string) => void>(() => {});
 
   const tabsLocationKey = buildProductTabHref(
     location.pathname,
@@ -195,18 +185,6 @@ export function useShellTabs() {
     [],
   );
 
-  // Keep Director sessions mounted for every open room tab (not just the
-  // active route) so cam/mic survive backgrounding.
-  useEffect(() => {
-    setOpenRoomMeetingIds(
-      collectOpenRoomMeetingIds(
-        tabsState.tabs,
-        isMeetingRoomPath,
-        parseMeetingRoomMeetingId,
-      ),
-    );
-  }, [tabsState.tabs]);
-
   // Mirror product-tab bookmarks into the warm store before paint so same-
   // surface tab switches (two Inbox tabs) restore each tab's own lastHref.
   useLayoutEffect(() => {
@@ -276,7 +254,6 @@ export function useShellTabs() {
     },
     [location.pathname, search, navigate],
   );
-  activateTabRef.current = activateTab;
 
   const closeTab = useCallback(
     (tabId: string) => {
@@ -329,21 +306,6 @@ export function useShellTabs() {
       const destination = formatResolvedAppHref(
         resolveAppHref(withEntityDetailPageLayout(href)),
       );
-      // Start room: reuse the existing room tab for this meeting instead of
-      // stacking a second Director host (keeps keep-alive + chrome coherent).
-      if (isMeetingRoomPath(destination)) {
-        const meetingId = parseMeetingRoomMeetingId(destination);
-        if (meetingId) {
-          const decision = resolveStartRoomTabDecision(
-            tabsStateRef.current.tabs,
-            meetingId,
-          );
-          if (decision.action === "activate") {
-            activateTabRef.current(decision.tabId);
-            return;
-          }
-        }
-      }
       const tab = createProductTab(destination);
       pendingTabSwitchRef.current = { tabId: tab.id, href: tab.href };
       setTabsState((current) => {

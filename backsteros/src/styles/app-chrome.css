@@ -236,9 +236,8 @@
 }
 
 /*
- * Outlet pages (meeting room, settings, …) must fill the same absolute slot
- * as keep-alive panes. Without this, percentage-height children (Director
- * `height: 100%`) collapse to 0 → blank Start-room tab.
+ * Outlet pages (settings, …) must fill the same absolute slot as keep-alive
+ * panes. Without this, percentage-height children collapse to 0.
  */
 .keep-alive-outlet {
   position: absolute;
@@ -248,86 +247,6 @@
   min-height: 0;
   flex-direction: column;
   overflow: hidden;
-}
-
-/*
- * Start room sessions live in `.room-session-keep-alive-layer` (survive tab
- * switches). Outlet still mounts a lightweight slot. Without :has() flex lock,
- * `.page-scroll` stays `display:block` + overflow auto and height collapses.
- */
-.page-scroll:has(.meeting-room-page),
-.page-scroll:has(.room-session-keep-alive-layer.is-active),
-.bos-product-shell .page-scroll:has(.meeting-room-page),
-.bos-product-shell .page-scroll:has(.room-session-keep-alive-layer.is-active) {
-  display: flex;
-  min-height: 0;
-  flex: 1;
-  flex-direction: column;
-  overflow: hidden;
-}
-
-.page-scroll:has(.meeting-room-page) > .keep-alive-stack,
-.page-scroll:has(.room-session-keep-alive-layer.is-active) > .keep-alive-stack,
-.page-scroll:has(.meeting-room-page) .keep-alive-outlet,
-.page-scroll:has(.meeting-room-page) .meeting-room-page {
-  flex: 1 1 0%;
-  min-height: 0;
-  height: 100%;
-}
-
-/*
- * Hosted Director panes — stay mounted (and LiveKit-connected) across tab
- * switches. Prefer visibility/opacity over display:none / [hidden]: those
- * pause camera/mic elements in WebKit and kill published tracks.
- *
- * When the room route is not active the layer stays out of the way of
- * keep-alive panes / outlet (visibility + pointer-events) so Tasks/Inbox
- * never show or hit-test room UI.
- */
-.room-session-keep-alive-layer {
-  position: absolute;
-  inset: 0;
-  z-index: 0;
-  display: flex;
-  min-width: 0;
-  min-height: 0;
-  flex-direction: column;
-  pointer-events: none;
-  visibility: hidden;
-}
-
-.room-session-keep-alive-layer.is-active {
-  z-index: 6;
-  pointer-events: auto;
-  visibility: visible;
-}
-
-.room-session-keep-alive-layer > .meeting-room-session {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  min-width: 0;
-  min-height: 0;
-  flex-direction: column;
-  /* Visually hide without tearing down media tracks (no display:none). */
-  opacity: 0;
-  visibility: hidden;
-  pointer-events: none;
-  z-index: 0;
-}
-
-.room-session-keep-alive-layer.is-active
-  > .meeting-room-session[data-room-session-active="true"] {
-  opacity: 1;
-  visibility: visible;
-  pointer-events: auto;
-  z-index: 1;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .room-session-keep-alive-layer > .meeting-room-session {
-    transition: none;
-  }
 }
 
 /*

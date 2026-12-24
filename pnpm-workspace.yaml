@@ -8,7 +8,6 @@ packages:
   - backsteros
   - backsteros/packages/*
   - agents
-  - backstermeet
   - backsterdesign/desktop
   - backsterdesign/bridge
   - tooling/design

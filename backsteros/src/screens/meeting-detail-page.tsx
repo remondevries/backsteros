@@ -1,7 +1,7 @@
 import { useCallback, useMemo } from "react";
 import { useNavigate, useParams } from "@tanstack/react-router";
 
-import { guestMeetUrl } from "@backsteros/meetings";
+import { guestMeetUrl, openMeetingInMeetApp } from "../lib/meet-app";
 import {
   formatMeetingDisplayId,
   MeetingDetailView,
@@ -25,7 +25,6 @@ import {
   useDesktopWorkspacePeople,
   useDesktopWorkspaceProjects,
 } from "../lib/workspace-data";
-import { requestOpenHrefInNewTab } from "../lib/open-href-in-new-tab";
 import { navigateToHref } from "../router/navigate-href";
 
 export type MeetingDetailPageProps = {
@@ -125,9 +124,7 @@ export function MeetingDetailPage({
 
   const handleStartRoom = useCallback(() => {
     if (!meeting) return;
-    requestOpenHrefInNewTab(
-      `/calendar/meetings/${encodeURIComponent(meeting.id)}/room`,
-    );
+    void openMeetingInMeetApp(meeting.id);
   }, [meeting]);
 
   const handleDeleteMeeting = useCallback(async () => {

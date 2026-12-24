@@ -99,7 +99,10 @@ Not done here. Listed so the later task does not miss anything:
 - `STRUCTURE.md`, `AGENTS.md`, `README.md`, `docs/llms.txt`, docs 05/12/13/17/19 and `backsterdesign/BACKSTER.md` path mentions.
 - Coordinate with active herdr agents first: renaming `design/` / `backsterdev/` / `backsteros/` under uncommitted changes will collide.
 
-## 7. BacksterMeet fold-in (executed 13 Oct 2026, working tree only)
+## 7. BacksterMeet fold-in (executed 13 Oct 2026; reversed 23 Dec 2026)
+
+**Update 23 Dec 2026:** Meet (meetings host app) moved out of this repo on 23 Dec 2026 to `~/BacksterOS/Projects/BMT/Codebase` (project BMT, "Meetings app"). The desktop app opens it with `lemo-meet://meeting/<id>`. `backstermeet/` and `backsteros/packages/meetings` were removed from this repo; the desktop room tab was removed too.
+
 
 Copied `~/code/backstermeet` → `backstermeet/` without `node_modules/`, `dist/`, `src-tauri/target/`, `src-tauri/gen/`, `package-lock.json` (npm → pnpm). Package renamed `backstermeet` → `@backsteros/meet`, added to `pnpm-workspace.yaml`, `typecheck` script added (runs in root `pnpm typecheck`). Stale UI path `../backsteros/desktop/packages/ui/src` fixed to `../backsteros/packages/ui/src` in `vite.config.ts` and `tsconfig.json` (source-path alias; `@backsteros/ui` does not export that icon from `dist/`). The old `~/code/backstermeet` copy still exists — retire it once this one is confirmed.
 

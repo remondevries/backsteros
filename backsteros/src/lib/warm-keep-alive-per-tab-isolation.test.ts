@@ -5,9 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 
 import {
   CommandPaletteProvider,
-  isMeetingRoomPath,
   ListKeyboardNavigationProvider,
-  parseMeetingRoomMeetingId,
 } from "@backsteros/ui";
 import {
   activateProductTab,
@@ -17,15 +15,6 @@ import {
 } from "@backsteros/ui/shell";
 
 import { resolveLeftSidePanelDest } from "./left-side-panel-dest.js";
-import {
-  clearRoomTabMedia,
-  getRoomTabMediaDiscrete,
-  setRoomTabMedia,
-} from "./room-tab-media-store.js";
-import {
-  resolveActiveRoomMeetingId,
-  resolveRoomTabSeparation,
-} from "./room-session-keep-alive.js";
 import {
   KeepAlivePane,
   snapshotFor,
@@ -75,7 +64,6 @@ function sidePanelDest(pathname: string) {
 
 afterEach(() => {
   resetKeepAliveForTests();
-  clearRoomTabMedia("meet-a");
 });
 
 describe("BEFORE fix class: surface-global lastHref collapses two Inbox tabs", () => {
@@ -144,72 +132,6 @@ describe("per-product-tab warm isolation", () => {
     state = activateProductTab(state, tabA.id);
     mirrorTabs(state);
     assert.equal(paneHref("communication"), "/communication/thread-a");
-  });
-
-  test("Room ↔ Inbox A ↔ Inbox B ↔ Messages: media stays; each tab restores", () => {
-    markKeepAliveSurfaceMounted("inbox");
-    markKeepAliveSurfaceMounted("communication");
-    setRoomTabMedia("meet-a", {
-      cameraPublished: true,
-      micEnabled: true,
-      audioLevel: 0.4,
-    });
-
-    const inboxA = createProductTab("/inbox/in-a");
-    const inboxB = createProductTab("/inbox/in-b");
-    const messages = createProductTab("/communication/msg-1");
-    const room = createProductTab("/calendar/meetings/meet-a/room");
-    let state: ProductTabsState = {
-      tabs: [room, inboxA, inboxB, messages],
-      activeTabId: room.id,
-    };
-    mirrorTabs(state);
-
-    // Leave room via warm Inbox A.
-    state = activateProductTab(state, inboxA.id);
-    mirrorTabs(state);
-    assert.equal(tryWarmKeepAliveFlip("/inbox/in-a"), true);
-    assert.equal(
-      resolveActiveRoomMeetingId({
-        visibleKeepAliveSurface: "inbox",
-        pathname: "/inbox/in-a",
-        isRoomPath: isMeetingRoomPath,
-        parseMeetingId: parseMeetingRoomMeetingId,
-      }),
-      null,
-    );
-    assert.deepEqual(getRoomTabMediaDiscrete("meet-a"), {
-      cameraPublished: true,
-      micEnabled: true,
-    });
-
-    state = activateProductTab(state, inboxB.id);
-    mirrorTabs(state);
-    assert.equal(tryWarmKeepAliveFlip("/inbox/in-b"), true);
-    assert.equal(paneHref("inbox"), "/inbox/in-b");
-
-    state = activateProductTab(state, messages.id);
-    mirrorTabs(state);
-    assert.equal(tryWarmKeepAliveFlip("/communication/msg-1"), true);
-    assert.equal(paneHref("communication"), "/communication/msg-1");
-    // Active tab is Messages — inbox reads surface fallback (last warm inbox
-    // write), not a sibling tab. Tab A’s bookmark is restored on activate.
-    assert.equal(lastHrefForKeepAliveSurface("inbox"), "/inbox/in-b");
-
-    state = activateProductTab(state, inboxA.id);
-    mirrorTabs(state);
-    assert.equal(paneHref("inbox"), "/inbox/in-a");
-    assert.equal(tryWarmKeepAliveFlip("/inbox/in-a"), true);
-
-    const sep = resolveRoomTabSeparation({
-      activeMeetingId: null,
-      mountedIds: ["meet-a"],
-    });
-    assert.equal(sep.roomLayerActive, false);
-    assert.deepEqual(getRoomTabMediaDiscrete("meet-a"), {
-      cameraPublished: true,
-      micEnabled: true,
-    });
   });
 
   test("closing active Inbox tab binds the remaining tab and drops the closed slot", () => {

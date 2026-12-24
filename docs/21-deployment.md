@@ -12,7 +12,7 @@ One deploy entrypoint: `deploy/deploy` (also exposed as `pnpm deploy`).
 | --- | --- |
 | `deploy` / `deploy --all` | **Full** — everything: all server sections **and** client releases (backsteros desktop, mobile, backsterdev). |
 | `deploy --server` | Server sections only. No client releases. |
-| `deploy --<section>` | One section. Sections: `core`, `agents`, `portal`, `backsterdesign`, `backstermeet`, `backsteros`, `mobile`, `backsterdev`. |
+| `deploy --<section>` | One section. Sections: `core`, `agents`, `portal`, `backsterdesign`, `backsteros`, `mobile`, `backsterdev`. |
 | `deploy --list` | List sections, their targets and steps. |
 | `deploy --dry-run` | Print the plan, change nothing. |
 | `deploy --target <server>` | Override the target box (alias from `deploy/targets.env`). |
@@ -38,7 +38,7 @@ cloud-core and the agents door are scripted. Everything else is manual or has no
   - Root env templates — `local-core.env.example`, `dynamic-island/backsteros.env.example`.
 - **Client portal** is built and deployed from the separate `client.lemo-design.com` repo via Kamal / GHCR.
 - **backsteros desktop + mobile** are client releases (CI tags / EAS).
-- **No deploy path in `deploy/` today:** backsterdev, backsterdesign (Penpot), backstermeet.
+- **No deploy path in `deploy/` today:** backsterdev, backsterdesign (Penpot).
 
 ## 3. Server map
 
@@ -60,7 +60,6 @@ All three are Hetzner boxes. Checked on the hosts 25 Oct 2026 (`docker ps`, `sys
 | `agents` | server | lemodesign | Wraps `deploy/agents/deploy-agents.sh`. *Open: own section vs folded into core.* |
 | `portal` | server | lemodesign | Built in the `client.lemo-design.com` repo; here at most `compose pull` a tag + `compose up -d`. *Open: include it at all.* |
 | `backsterdesign` | server + client | lemodesign | Two things: **(a)** deploy the Penpot server stack to `ssh lemodesign` (188.34.196.92): build fork images on Mac or CI, push to **GHCR via gh token** (bigger images, need rollback), pull on lemodesign, `up -d`, apply branding, health. **(b)** Build the Tauri desktop app update (Penpot desktop wrapper). Penpot moves fully to lemodesign and is removed from `development` afterwards. |
-| `backstermeet` | client (+ server) | lemodesign (LiveKit) | Tauri client app → mostly a client release. Server piece is LiveKit only; its `livekit.yaml` is not in the repo yet. |
 | `backsteros` | client | CI | `desktop-release.yml`, tag `desktop-v*`. |
 | `mobile` | client | EAS | EAS build/submit. |
 | `backsterdev` | client | CI | backsterdev's own nested workflows. |

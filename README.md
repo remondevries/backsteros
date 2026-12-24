@@ -15,7 +15,6 @@ backsteros/   (repo root)
 ├── agents/         Public HTTPS door (agent.backsteros.com)
 ├── backsterdev/    T3 Code agent console (nested monorepo; own lockfile)
 │   └── shim/       shim for `pnpm --filter @backsteros/development …`
-├── backstermeet/   BacksterMeet — Tauri 2 Director app for live meetings (@backsteros/meet)
 ├── backsterdesign/ BacksterDESIGN (vendored Penpot fork + branding + local devenv)
 └── tooling/design/ shim for `pnpm --filter @backsteros/design …`
 ```
@@ -33,7 +32,6 @@ pnpm db:up && pnpm db:migrate && pnpm dev   # core API on :8788
 pnpm --filter @backsteros/mobile dev   # Expo
 pnpm --filter @backsteros/desktop dev  # Tauri product UI
 pnpm --filter @backsteros/development dev:desktop  # T3 Code agent console (Electron)
-pnpm --filter @backsteros/meet tauri dev          # BacksterMeet Director (Tauri, :1430)
 # browser/web stack only (no Electron window):
 pnpm --filter @backsteros/development dev
 pnpm --filter @backsteros/design penpot:status      # BacksterDESIGN tree check

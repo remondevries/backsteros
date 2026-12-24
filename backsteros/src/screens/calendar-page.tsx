@@ -73,7 +73,7 @@ import {
   type TaskCalendarPatch,
   type TimetrackingEntry,
 } from "@backsteros/ui";
-import { guestMeetUrl } from "@backsteros/meetings";
+import { guestMeetUrl, openMeetingInMeetApp } from "../lib/meet-app";
 
 import {
   useDesktopAvatarSrcMap,
@@ -103,7 +103,6 @@ import {
   resetEmailComposeSession,
   writeEmailComposeSession,
 } from "../lib/email-compose-session";
-import { requestOpenHrefInNewTab } from "../lib/open-href-in-new-tab";
 import { navigateToHref } from "../router/navigate-href";
 import { TaskDetailPage } from "./task-detail-page";
 import { CalendarGridPane } from "./calendar/calendar-grid-pane";
@@ -940,9 +939,7 @@ function CalendarPageBody() {
   );
   const handleStartRoom = useCallback(() => {
     if (!meeting) return;
-    requestOpenHrefInNewTab(
-      `/calendar/meetings/${encodeURIComponent(meeting.id)}/room`,
-    );
+    void openMeetingInMeetApp(meeting.id);
   }, [meeting]);
 
   const discardMeetingDraft = useCallback(() => {
