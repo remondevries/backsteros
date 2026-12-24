@@ -301,6 +301,7 @@ export async function sendAgentMailDraft(
   const templates = await agentMailDraftLifecycleDeps.getTemplates(
     workspaceId,
     draft.inboxId || inboxId,
+    await agentMailDraftLifecycleDeps.loadDraftSignOff(workspaceId, draft.draftId),
   );
   const sendPlan = planDraftSendBodies({
     text: draft.text,
@@ -328,6 +329,10 @@ export async function sendAgentMailDraft(
   }
 
   const sent = await client.sendDraft(draft.inboxId, draft.draftId);
+  // The draft is gone; drop its footer choice (best effort).
+  await agentMailDraftLifecycleDeps
+    .saveDraftSignOff(workspaceId, draft.inboxId, draft.draftId, null)
+    .catch(() => undefined);
 
   await removeDraftEmailThreadMetadata(
     workspaceId,

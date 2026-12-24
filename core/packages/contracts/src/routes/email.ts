@@ -73,6 +73,22 @@ export const emailRoutes: AppRouter = c.router({
     summary:
       "Report AgentMail message as spam (label + block sender) and remove it",
   },
+  listEmailSignOffs: {
+    method: "GET",
+    path: "/api/v1/email/sign-offs",
+    query: z.object({
+      /** When set, `defaultId` is the contact this inbox signs as. */
+      inboxId: z.string().min(1).optional(),
+    }),
+    responses: {
+      200: s.emailSignOffOptionsResponseSchema,
+      400: badRequestSchema,
+      401: errorSchema,
+      403: errorSchema,
+    },
+    summary:
+      "List email footers (sign-offs) a draft can use: team members, agents, and No footer",
+  },
   getAgentMailDraft: {
     method: "GET",
     path: "/api/v1/email/inboxes/:inboxId/drafts/:draftId",

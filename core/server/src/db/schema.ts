@@ -3097,6 +3097,25 @@ export const emailThreads = pgTable(
   ],
 );
 
+/**
+ * Per-draft footer override. AgentMail drafts have no metadata slot, so the
+ * chosen sign-off lives here: a contact id (team member / agent) or `"none"`.
+ * No row = the inbox owner's footer (default).
+ */
+export const emailDraftSignOffs = pgTable(
+  "email_draft_sign_offs",
+  {
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    draftId: text("draft_id").notNull(),
+    inboxId: text("inbox_id").notNull(),
+    signOffId: text("sign_off_id").notNull(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).defaultNow().notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.workspaceId, table.draftId] })],
+);
+
 export const emailThreadComments = pgTable(
   "email_thread_comments",
   {

@@ -68,6 +68,14 @@ import {
   userFacingDraftAttachments,
 } from "./draft-attachments.js";
 
+import {
+  assertSelectableSignOffId,
+  EMAIL_SIGN_OFF_NONE,
+  loadDraftSignOff,
+  normalizeSignOffIdInput,
+  saveDraftSignOff,
+} from "./sign-offs.js";
+
 export {
   MAX_EMAIL_DRAFT_ATTACHMENT_BYTES,
   userFacingDraftAttachments,
@@ -91,9 +99,13 @@ type DraftFileAttachmentPayload = {
 async function resolveSignOffAvatarAttachment(
   workspaceId: string,
   inboxId: string,
+  /** Draft footer override: contact id, `"none"` (no avatar), or null = inbox owner. */
+  signOffOverride?: string | null,
 ): Promise<SignOffAvatarInlineAttachment | null> {
+  if (signOffOverride === EMAIL_SIGN_OFF_NONE) return null;
   const secretRow = await getSecretRow(workspaceId);
-  const contactId = inboxContactsFromRow(secretRow)[inboxId.trim()];
+  const contactId =
+    signOffOverride?.trim() || inboxContactsFromRow(secretRow)[inboxId.trim()];
   if (!contactId) return null;
   const avatar = await getAvatar(workspaceId, "contact", contactId);
   if (!avatar?.bytes?.length) return null;
@@ -311,6 +323,7 @@ export async function mapConceptDraftForApi(input: {
     body: editableBody || assembled.body,
     greeting: assembled.greeting,
     signOff: assembled.signOff,
+    signOffId: input.templates.signOffId ?? null,
     preview: input.draft.preview,
     ...(attachments.length > 0 ? { attachments } : {}),
     updatedAt: input.draft.updatedAt,
@@ -346,6 +359,7 @@ async function mapDraftDetailForApi(input: {
     body: mapped.body,
     greeting: mapped.greeting,
     signOff: mapped.signOff,
+    signOffId: mapped.signOffId,
     html: input.draft.html,
     inReplyTo: input.draft.inReplyTo,
     from: input.inboxEmail,
@@ -417,6 +431,10 @@ export const agentMailDraftLifecycleDeps = {
   getCredentials: getAgentMailCredentials,
   getTemplates: getEmailReplyTemplatesForInbox,
   resolveSignOffAvatar: resolveSignOffAvatarAttachment,
+  /** Per-draft footer override (contact id / "none"); null = inbox owner. */
+  loadDraftSignOff,
+  saveDraftSignOff,
+  assertSelectableSignOff: assertSelectableSignOffId,
   /** CRM contact lookup for greetings — contacts win over org-shared emails. */
   resolveContactByEmail: defaultResolveContactByEmailForGreeting,
   getOrCreateThread: (
@@ -554,6 +572,7 @@ async function saveConceptReplyDraft(
   messageId: string,
   assembled: AssembledReplyEmail,
   inboxIds: readonly string[],
+  signOffOverride: string | null = null,
 ): Promise<AgentMailDraftDetail> {
   const clientId = conceptReplyClientId(messageId);
   const to = assembled.to.filter((address) => address.includes("@"));
@@ -568,6 +587,7 @@ async function saveConceptReplyDraft(
   const avatar = await agentMailDraftLifecycleDeps.resolveSignOffAvatar(
     workspaceId,
     inboxId,
+    signOffOverride,
   );
   const bodies = buildAssembledDraftBodies(assembled, avatar);
   const bodyFields = draftBodyPayload(bodies, avatar);
@@ -682,11 +702,13 @@ async function saveComposeDraft(
   sessionId: string,
   assembled: AssembledComposeEmail,
   draftId?: string | null,
+  signOffOverride: string | null = null,
 ): Promise<AgentMailDraftDetail> {
   const clientId = composeClientId(sessionId);
   const avatar = await agentMailDraftLifecycleDeps.resolveSignOffAvatar(
     workspaceId,
     inboxId,
+    signOffOverride,
   );
   const bodies = buildAssembledDraftBodies(assembled, avatar);
 
@@ -758,6 +780,7 @@ export async function getAgentMailDraft(
   const templates = await agentMailDraftLifecycleDeps.getTemplates(
     workspaceId,
     draft.inboxId,
+    await agentMailDraftLifecycleDeps.loadDraftSignOff(workspaceId, draft.draftId),
   );
   const replyContext = await resolveReplyContextForDraft(client, draft, inboxId);
   return mapDraftDetailForApi({
@@ -779,6 +802,8 @@ export async function upsertEmailConceptReply(
     to?: string | string[] | null;
     cc?: string | string[] | null;
     subject?: string | null;
+    /** Footer: contact id, "none", or null/"default" = inbox owner. Omit to keep. */
+    signOffId?: string | null;
   },
 ): Promise<EmailConceptReplyResponse> {
   const payload = typeof input === "string" ? { body: input } : input;
@@ -789,12 +814,15 @@ export async function upsertEmailConceptReply(
   }
 
   const client = new AgentMailClient({ apiKey });
+  const requestedSignOff = normalizeSignOffIdInput(payload.signOffId);
+  if (requestedSignOff !== undefined) {
+    await agentMailDraftLifecycleDeps.assertSelectableSignOff(
+      workspaceId,
+      requestedSignOff,
+    );
+  }
   const message = await client.getMessage(inboxId, messageId);
   const inboxEmail = await resolveInboxEmail(client, inboxId);
-  const templates = await agentMailDraftLifecycleDeps.getTemplates(
-    workspaceId,
-    inboxId,
-  );
   const replyParty = resolveReplyPartyFromMessage(
     { from: message.from ?? "", to: message.to ?? [], cc: message.cc ?? [] },
     inboxEmail,
@@ -805,6 +833,21 @@ export async function upsertEmailConceptReply(
     client,
     inboxIds,
     messageId,
+  );
+  // Agent rewrites that omit signOffId keep the footer someone picked.
+  const signOffOverride =
+    requestedSignOff !== undefined
+      ? requestedSignOff
+      : existing
+        ? await agentMailDraftLifecycleDeps.loadDraftSignOff(
+            workspaceId,
+            existing.draftId,
+          )
+        : null;
+  const templates = await agentMailDraftLifecycleDeps.getTemplates(
+    workspaceId,
+    inboxId,
+    signOffOverride,
   );
   const storedTo = normalizeComposeRecipients(existing?.to);
   const storedCc = normalizeComposeRecipients(existing?.cc);
@@ -881,7 +924,16 @@ export async function upsertEmailConceptReply(
     messageId,
     assembled,
     inboxIds,
+    signOffOverride,
   );
+  if (requestedSignOff !== undefined || signOffOverride !== null) {
+    await agentMailDraftLifecycleDeps.saveDraftSignOff(
+      workspaceId,
+      draft.inboxId,
+      draft.draftId,
+      signOffOverride,
+    );
+  }
   await ensureDraftEmailThreadRegistered(
     workspaceId,
     draft.inboxId,
@@ -900,6 +952,7 @@ export async function upsertEmailConceptReply(
     body: assembled.body,
     greeting: assembled.greeting,
     signOff: assembled.signOff,
+    signOffId: templates.signOffId ?? null,
     subject: assembled.subject,
     to: assembled.to,
     cc: assembled.cc,
@@ -922,6 +975,8 @@ export async function upsertEmailComposeDraft(
     recipientFirstName?: string | null;
     /** When false, skip greeting + sign-off wrapping. */
     wrap?: boolean;
+    /** Footer: contact id, "none", or null/"default" = inbox owner. Omit to keep. */
+    signOffId?: string | null;
   },
 ): Promise<EmailComposeDraftResponse> {
   const { apiKey, inboxIds } =
@@ -946,10 +1001,27 @@ export async function upsertEmailComposeDraft(
     );
   }
 
+  const requestedSignOff = normalizeSignOffIdInput(input.signOffId);
+  if (requestedSignOff !== undefined) {
+    await agentMailDraftLifecycleDeps.assertSelectableSignOff(
+      workspaceId,
+      requestedSignOff,
+    );
+  }
+  const signOffOverride =
+    requestedSignOff !== undefined
+      ? requestedSignOff
+      : input.draftId?.trim()
+        ? await agentMailDraftLifecycleDeps.loadDraftSignOff(
+            workspaceId,
+            input.draftId.trim(),
+          )
+        : null;
   const client = new AgentMailClient({ apiKey });
   const templates = await agentMailDraftLifecycleDeps.getTemplates(
     workspaceId,
     inboxId,
+    signOffOverride,
   );
   const composeSessionId =
     input.composeSessionId?.trim() || crypto.randomUUID();
@@ -975,7 +1047,16 @@ export async function upsertEmailComposeDraft(
     composeSessionId,
     assembled,
     input.draftId,
+    signOffOverride,
   );
+  if (requestedSignOff !== undefined || signOffOverride !== null) {
+    await agentMailDraftLifecycleDeps.saveDraftSignOff(
+      workspaceId,
+      draft.inboxId,
+      draft.draftId,
+      signOffOverride,
+    );
+  }
   await ensureDraftEmailThreadRegistered(
     workspaceId,
     draft.inboxId,
@@ -992,6 +1073,7 @@ export async function upsertEmailComposeDraft(
     draftId: draft.draftId,
     inboxId: draft.inboxId,
     composeSessionId,
+    signOffId: templates.signOffId ?? null,
   };
 }
 
@@ -1044,9 +1126,14 @@ export async function ensureDraftHasAssembledShell(
   fallbackInboxId: string,
   draft: AgentMailDraftDetail,
 ): Promise<AgentMailDraftDetail> {
+  const signOffOverride = await agentMailDraftLifecycleDeps.loadDraftSignOff(
+    workspaceId,
+    draft.draftId,
+  );
   const templates = await agentMailDraftLifecycleDeps.getTemplates(
     workspaceId,
     draft.inboxId || fallbackInboxId,
+    signOffOverride,
   );
   const replyContext = await resolveReplyContextForDraft(
     client,
@@ -1138,6 +1225,7 @@ export async function ensureDraftHasAssembledShell(
   const avatar = await agentMailDraftLifecycleDeps.resolveSignOffAvatar(
     workspaceId,
     draft.inboxId,
+    signOffOverride,
   );
   const bodies = buildAssembledDraftBodies(assembled, avatar);
   const storedHtml = (draft.html ?? "").trim();
@@ -1231,6 +1319,9 @@ export async function deleteAgentMailDraft(
       draft.inboxId,
       draft.draftId,
     );
+    await agentMailDraftLifecycleDeps
+      .saveDraftSignOff(workspaceId, draft.inboxId, draft.draftId, null)
+      .catch(() => undefined);
 
     const { invalidateAgentMailMessageListCache } = await import(
       "../../lib/agentmail-message-list-cache.js"
@@ -1241,6 +1332,9 @@ export async function deleteAgentMailDraft(
   }
 
   await removeDraftEmailThreadMetadata(workspaceId, inboxId, draftId);
+  await agentMailDraftLifecycleDeps
+    .saveDraftSignOff(workspaceId, inboxId, draftId, null)
+    .catch(() => undefined);
   const { invalidateAgentMailMessageListCache } = await import(
     "../../lib/agentmail-message-list-cache.js"
   );
@@ -1260,9 +1354,25 @@ export async function updateAgentMailDraft(
         cc?: string | string[] | null;
         bcc?: string | string[] | null;
         subject?: string | null;
+        /** Footer: contact id, "none", or null/"default" = inbox owner. Omit to keep. */
+        signOffId?: string | null;
       },
 ): Promise<ApiAgentMailDraftDetail> {
-  const patch = typeof input === "string" ? { body: input } : input;
+  const patch: {
+    body?: string;
+    to?: string | string[] | null;
+    cc?: string | string[] | null;
+    bcc?: string | string[] | null;
+    subject?: string | null;
+    signOffId?: string | null;
+  } = typeof input === "string" ? { body: input } : input;
+  const requestedSignOff = normalizeSignOffIdInput(patch.signOffId);
+  if (requestedSignOff !== undefined) {
+    await agentMailDraftLifecycleDeps.assertSelectableSignOff(
+      workspaceId,
+      requestedSignOff,
+    );
+  }
   const { apiKey, inboxIds } =
     await agentMailDraftLifecycleDeps.getCredentials(workspaceId);
   if (!apiKey) {
@@ -1276,10 +1386,26 @@ export async function updateAgentMailDraft(
     draftId,
     inboxId,
   );
-  const templates = await agentMailDraftLifecycleDeps.getTemplates(
+  const storedSignOff = await agentMailDraftLifecycleDeps.loadDraftSignOff(
+    workspaceId,
+    draft.draftId,
+  );
+  const nextSignOff =
+    requestedSignOff !== undefined ? requestedSignOff : storedSignOff;
+  const signOffChanged = nextSignOff !== storedSignOff;
+  // Stored text carries the previous footer: extract the body with it.
+  const previousTemplates = await agentMailDraftLifecycleDeps.getTemplates(
     workspaceId,
     draft.inboxId,
+    storedSignOff,
   );
+  const templates = signOffChanged
+    ? await agentMailDraftLifecycleDeps.getTemplates(
+        workspaceId,
+        draft.inboxId,
+        nextSignOff,
+      )
+    : previousTemplates;
   const replyContext = await resolveReplyContextForDraft(client, draft, inboxId);
   const replyFrom = replyContext.replyFrom;
   const inboxEmail = await resolveInboxEmail(client, draft.inboxId || inboxId);
@@ -1384,14 +1510,14 @@ export async function updateAgentMailDraft(
     parseSenderFirstName(previousGreetingParty) !==
       parseSenderFirstName(nextGreetingParty);
   const bodyProvided = patch.body !== undefined;
-  const headersOnly = !bodyProvided && !greetingPartyChanged;
+  const headersOnly = !bodyProvided && !greetingPartyChanged && !signOffChanged;
 
   const editableBody = bodyProvided
     ? patch.body!
     : resolveEditableDraftBody(
         draft.text ?? "",
         previousGreetingParty,
-        templates,
+        previousTemplates,
         { firstName: previousRecipientFirstName },
       );
 
@@ -1484,6 +1610,7 @@ export async function updateAgentMailDraft(
   const avatar = await agentMailDraftLifecycleDeps.resolveSignOffAvatar(
     workspaceId,
     draft.inboxId,
+    nextSignOff,
   );
   const bodies = buildAssembledDraftBodies(assembled, avatar);
   const updated = await client.updateDraft(draft.inboxId, draft.draftId, {
@@ -1493,6 +1620,14 @@ export async function updateAgentMailDraft(
     bcc: assembled.bcc,
     subject: assembled.subject,
   });
+  if (signOffChanged) {
+    await agentMailDraftLifecycleDeps.saveDraftSignOff(
+      workspaceId,
+      updated.inboxId,
+      updated.draftId,
+      nextSignOff,
+    );
+  }
   await ensureDraftEmailThreadRegistered(
     workspaceId,
     updated.inboxId,
@@ -1527,6 +1662,7 @@ async function reloadDraftDetailForApi(
   const templates = await agentMailDraftLifecycleDeps.getTemplates(
     workspaceId,
     draft.inboxId || fallbackInboxId,
+    await agentMailDraftLifecycleDeps.loadDraftSignOff(workspaceId, draft.draftId),
   );
   const replyContext = await resolveReplyContextForDraft(
     client,

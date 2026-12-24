@@ -26,7 +26,11 @@ import {
   mergeEmailListWithVisibleDrafts,
   resolveDraftListThreadKey,
 } from "../../lib/agentmail-email-list.js";
-import { mapConceptDraftForApi, toApiDraft } from "./drafts.js";
+import {
+  agentMailDraftLifecycleDeps,
+  mapConceptDraftForApi,
+  toApiDraft,
+} from "./drafts.js";
 import * as emailThreadsService from "../email-threads.js";
 import { hasAgentMailNotificationsLabel } from "../../lib/agentmail-notifications.js";
 import {
@@ -566,9 +570,16 @@ async function loadAgentMailMessageUncached(
     inboxIds,
     threadMessageIds,
   );
+  // The concept draft may sign as a chosen team member / no footer.
   const templates = await getEmailReplyTemplatesForInbox(
     workspaceId,
     conceptDraft?.inboxId ?? inboxId,
+    conceptDraft
+      ? await agentMailDraftLifecycleDeps.loadDraftSignOff(
+          workspaceId,
+          conceptDraft.draftId,
+        )
+      : null,
   );
   const [inboxEmail, conceptDraftFromEmail, threadMetadata, threadComments] =
     await Promise.all([

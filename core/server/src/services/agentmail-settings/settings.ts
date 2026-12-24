@@ -391,29 +391,41 @@ export async function getEmailReplyTemplates(
   };
 }
 
-async function resolveInboxSignOffName(
+async function resolveContactSignOffName(
   workspaceId: string,
-  inboxId: string,
-): Promise<string> {
-  const secretRow = await getSecretRow(workspaceId);
-  const contactId = inboxContactsFromRow(secretRow)[inboxId.trim()];
-  if (contactId) {
-    const names = await loadContactNamesById(workspaceId, [contactId]);
-    const name = names.get(contactId)?.trim();
-    if (name) return name;
-  }
-  return DEFAULT_EMAIL_REPLY_SIGN_OFF_NAME;
+  contactId: string | null | undefined,
+): Promise<string | null> {
+  if (!contactId) return null;
+  const names = await loadContactNamesById(workspaceId, [contactId]);
+  return names.get(contactId)?.trim() || null;
 }
 
+/**
+ * Greeting/sign-off templates for one inbox. The footer signs as the inbox
+ * owner unless a draft override is passed: a contact id (team member/agent)
+ * or `"none"` (no footer). An override contact that no longer exists falls
+ * back to the owner.
+ */
 export async function getEmailReplyTemplatesForInbox(
   workspaceId: string,
   inboxId: string,
+  signOffOverride?: string | null,
 ): Promise<EmailReplyTemplateSettings> {
   const templates = await getEmailReplyTemplates(workspaceId);
-  return {
-    ...templates,
-    signOffName: await resolveInboxSignOffName(workspaceId, inboxId),
-  };
+  const secretRow = await getSecretRow(workspaceId);
+  const ownerContactId = inboxContactsFromRow(secretRow)[inboxId.trim()] ?? null;
+  const ownerName =
+    (await resolveContactSignOffName(workspaceId, ownerContactId)) ??
+    DEFAULT_EMAIL_REPLY_SIGN_OFF_NAME;
+  const override = signOffOverride?.trim() || null;
+  if (override === "none") {
+    return { ...templates, signOffName: ownerName, noSignOff: true, signOffId: "none" };
+  }
+  if (override && override !== ownerContactId) {
+    const name = await resolveContactSignOffName(workspaceId, override);
+    if (name) return { ...templates, signOffName: name, signOffId: override };
+  }
+  return { ...templates, signOffName: ownerName, signOffId: ownerContactId };
 }
 
 /** DB-only credentials — never calls AgentMail (OS-146 dryRun / validate). */

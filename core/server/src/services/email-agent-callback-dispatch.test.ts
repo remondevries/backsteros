@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { afterEach, describe, it, mock } from "node:test";
+import { afterEach, beforeEach, describe, it, mock } from "node:test";
 
 import { emailAgentCallbackResultSchema } from "@backsteros/contracts";
 
@@ -15,6 +15,26 @@ import {
   emailAgentCallbackDispatchDeps,
 } from "./email-agent-callback-dispatch.js";
 import { resolveEmailAgentSuccessIntent } from "./email-agent-callback-intent.js";
+
+// Draft footer overrides live in Postgres; unit tests keep them in memory.
+const draftSignOffs = new Map<string, string>();
+beforeEach(() => {
+  draftSignOffs.clear();
+  mock.method(
+    agentMailDraftLifecycleDeps,
+    "loadDraftSignOff",
+    async (_workspaceId: string, draftId: string) => draftSignOffs.get(draftId) ?? null,
+  );
+  mock.method(
+    agentMailDraftLifecycleDeps,
+    "saveDraftSignOff",
+    async (_workspaceId: string, _inboxId: string, draftId: string, value: string | null) => {
+      if (value === null) draftSignOffs.delete(draftId);
+      else draftSignOffs.set(draftId, value);
+    },
+  );
+});
+
 
 process.env.DATABASE_URL ??=
   "postgres://backsteros:backsteros@127.0.0.1:5433/backsteros_test";

@@ -340,6 +340,29 @@ export const agentMailMessageDetailSchema = agentMailMessageSchema
       .optional(),
   });
 
+/** Footer choice on draft writes: contact id, "none", "default"/null (inbox owner). */
+export const emailSignOffIdInputSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(200)
+  .nullable()
+  .optional();
+
+export const emailSignOffOptionSchema = z.object({
+  /** Contact id, or "none" for No footer. */
+  id: z.string(),
+  name: z.string(),
+  kind: z.enum(["owner", "agent", "none"]),
+  hasAvatar: z.boolean(),
+});
+
+export const emailSignOffOptionsResponseSchema = z.object({
+  /** Contact the requested inbox signs as by default (null when unlinked). */
+  defaultId: z.string().nullable(),
+  options: z.array(emailSignOffOptionSchema),
+});
+
 export const agentMailDraftDetailSchema = z.object({
   inboxId: z.string(),
   draftId: z.string(),
@@ -349,6 +372,11 @@ export const agentMailDraftDetailSchema = z.object({
   body: z.string().nullable().optional(),
   greeting: z.string().nullable().optional(),
   signOff: z.string().nullable().optional(),
+  /**
+   * Resolved footer: the chosen contact id, "none", or the inbox owner's
+   * contact id when no override is set (null when the inbox has no contact).
+   */
+  signOffId: z.string().nullable().optional(),
   html: z.string().nullable(),
   inReplyTo: z.string().nullable(),
   from: z.string().nullable().optional(),
@@ -368,6 +396,12 @@ export const emailConceptReplyInputSchema = z.object({
   /** CC recipients for this reply draft. */
   cc: emailRecipientListSchema,
   subject: z.string().max(500).optional(),
+  /**
+   * Footer (sign-off) to sign with: a team member contact id from
+   * GET /api/v1/email/sign-offs, "none" (no footer or avatar), or null /
+   * "default" for the inbox owner. Omit to keep the draft's current footer.
+   */
+  signOffId: emailSignOffIdInputSchema,
 });
 
 export const emailConceptReplyResponseSchema = z.object({
@@ -378,6 +412,8 @@ export const emailConceptReplyResponseSchema = z.object({
   body: z.string().nullable().optional(),
   greeting: z.string().nullable().optional(),
   signOff: z.string().nullable().optional(),
+  /** Resolved footer id (see agentMailDraftDetailSchema.signOffId). */
+  signOffId: z.string().nullable().optional(),
   subject: z.string().nullable().optional(),
   to: z.array(z.string()).optional(),
   cc: z.array(z.string()).optional(),
@@ -571,6 +607,12 @@ export const emailComposeDraftInputSchema = z.object({
    * composeSessionId→client_id (avoids duplicates after reopen).
    */
   draftId: z.string().trim().min(1).max(200).optional(),
+  /**
+   * Footer (sign-off) to sign with: a team member contact id from
+   * GET /api/v1/email/sign-offs, "none" (no footer or avatar), or null /
+   * "default" for the inbox owner. Omit to keep the draft's current footer.
+   */
+  signOffId: emailSignOffIdInputSchema,
 });
 
 /** Default workflow status for agent-started outbound threads (waiting on customer). */
@@ -627,6 +669,8 @@ export const emailComposeDraftResponseSchema = z.object({
   draftId: z.string(),
   inboxId: z.string(),
   composeSessionId: z.string(),
+  /** Resolved footer id (see agentMailDraftDetailSchema.signOffId). */
+  signOffId: z.string().nullable().optional(),
 });
 
 export const emailSendDraftResponseSchema = z.object({
@@ -667,6 +711,12 @@ export const updateAgentMailDraftSchema = z
     cc: emailRecipientListSchema,
     bcc: emailRecipientListSchema,
     subject: z.string().max(500).optional(),
+    /**
+     * Footer (sign-off) to sign with: a team member contact id from
+     * GET /api/v1/email/sign-offs, "none" (no footer or avatar), or null /
+     * "default" for the inbox owner. Omit to keep the draft's current footer.
+     */
+    signOffId: emailSignOffIdInputSchema,
   })
   .refine(
     (value) =>
@@ -674,8 +724,12 @@ export const updateAgentMailDraftSchema = z
       value.to !== undefined ||
       value.cc !== undefined ||
       value.bcc !== undefined ||
-      value.subject !== undefined,
-    { message: "At least one of body, to, cc, bcc, or subject is required" },
+      value.subject !== undefined ||
+      value.signOffId !== undefined,
+    {
+      message:
+        "At least one of body, to, cc, bcc, subject, or signOffId is required",
+    },
   );
 
 export type AgentMailSettings = z.infer<typeof agentMailSettingsSchema>;
@@ -778,6 +832,10 @@ export type EmailReportSpamResponse = z.infer<
 
 export type UpdateAgentMailDraftInput = z.infer<
   typeof updateAgentMailDraftSchema
+>;
+export type EmailSignOffOption = z.infer<typeof emailSignOffOptionSchema>;
+export type EmailSignOffOptionsResponse = z.infer<
+  typeof emailSignOffOptionsResponseSchema
 >;
 
 export type EmailThreadMetadata = z.infer<typeof emailThreadMetadataSchema>;

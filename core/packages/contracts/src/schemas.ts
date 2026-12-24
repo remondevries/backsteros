@@ -1005,6 +1005,9 @@ export {
   emailDeleteMessageResponseSchema,
   emailReportSpamResponseSchema,
   updateAgentMailDraftSchema,
+  emailSignOffIdInputSchema,
+  emailSignOffOptionSchema,
+  emailSignOffOptionsResponseSchema,
 } from "./schemas/email-agentmail.js";
 export type {
   EmailAgentIntent,
@@ -1045,6 +1048,8 @@ export type {
   EmailThreadComment,
   CreateEmailThreadCommentInput,
   UpdateEmailThreadCommentInput,
+  EmailSignOffOption,
+  EmailSignOffOptionsResponse,
 } from "./schemas/email-agentmail.js";
 export {
   whoopRecoveryStateSchema,

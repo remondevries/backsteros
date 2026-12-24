@@ -1632,6 +1632,13 @@
       "when": 1796670000000,
       "tag": "0231_project_storage_proxy",
       "breakpoints": true
+    },
+    {
+      "idx": 233,
+      "version": "7",
+      "when": 1796760000000,
+      "tag": "0232_email_draft_sign_offs",
+      "breakpoints": true
     }
   ]
 }

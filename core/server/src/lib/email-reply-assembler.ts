@@ -83,6 +83,13 @@ export type EmailReplyTemplateSettings = {
   signOffTemplateEn: string;
   signOffTemplateNl: string;
   signOffName: string;
+  /** Draft footer override "none": greeting + body only, no sign-off or avatar. */
+  noSignOff?: boolean;
+  /**
+   * Resolved footer identity (contact id of the inbox owner or the chosen
+   * override, or `"none"`). Informational: rendering uses signOffName/noSignOff.
+   */
+  signOffId?: string | null;
 };
 
 export type ResolvedEmailReplyTemplates = EmailReplyTemplateSettings & {
@@ -115,6 +122,7 @@ export function resolveEmailReplyTemplates(
       settings?.signOffTemplateNl?.trim() || DEFAULT_EMAIL_REPLY_SIGN_OFF_NL,
     signOffName:
       settings?.signOffName?.trim() || DEFAULT_EMAIL_REPLY_SIGN_OFF_NAME,
+    ...(settings?.noSignOff ? { noSignOff: true } : {}),
   };
 }
 
@@ -279,7 +287,7 @@ export function renderEmailReplyShell(
   from: string,
   templates: Pick<
     ResolvedEmailReplyTemplates,
-    "greetingTemplate" | "signOffTemplate" | "signOffName"
+    "greetingTemplate" | "signOffTemplate" | "signOffName" | "noSignOff"
   >,
   options?: {
     /**
@@ -300,7 +308,9 @@ export function renderEmailReplyShell(
   return {
     firstName,
     greeting,
-    signOff: renderEmailReplyTemplate(templates.signOffTemplate, vars),
+    signOff: templates.noSignOff
+      ? ""
+      : renderEmailReplyTemplate(templates.signOffTemplate, vars),
   };
 }
 
@@ -1014,7 +1024,7 @@ export function renderEmailComposeShell(
   to: string,
   templates: Pick<
     ResolvedEmailReplyTemplates,
-    "greetingTemplate" | "signOffTemplate" | "signOffName"
+    "greetingTemplate" | "signOffTemplate" | "signOffName" | "noSignOff"
   >,
   options?: { firstName?: string | null },
 ): { greeting: string; signOff: string; firstName: string } {
@@ -1028,6 +1038,13 @@ export function renderEmailComposeShell(
  * Pass `recipientFirstName` (including `""`) to prefer a CRM/contact name over
  * the header display name (OS-186).
  */
+/** Plain-text shell; a "No footer" draft ends after the body. */
+function joinEmailShellText(greeting: string, body: string, signOff: string): string {
+  return signOff.trim()
+    ? [greeting, "", body, "", signOff].join("\n")
+    : [greeting, "", body].join("\n");
+}
+
 export function assembleReplyEmail(input: {
   from: string;
   subject: string;
@@ -1086,7 +1103,7 @@ export function assembleReplyEmail(input: {
     templates,
     shellOptions,
   );
-  const text = [greeting, "", body, "", signOff].join("\n");
+  const text = joinEmailShellText(greeting, body, signOff);
   return {
     to,
     cc,
@@ -1169,7 +1186,7 @@ export function assembleComposeEmail(input: {
     templates,
     shellOptions,
   );
-  const text = [greeting, "", body, "", signOff].join("\n");
+  const text = joinEmailShellText(greeting, body, signOff);
   return {
     to: toAddresses,
     cc: ccAddresses,
@@ -1507,5 +1524,6 @@ export function assembleEmailHtml(
 </table>`
     : `<div style="margin-top:4px;font-size:14px;line-height:1.55;color:#444444">${signOffHtml}</div>`;
 
-  return `<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;font-size:14px;line-height:1.55;color:#222222">${greetingHtml}<br>\n<br>\n${bodyHtml}<br>\n<br>\n${footer}</div>`;
+  const tail = assembled.signOff.trim() ? `<br>\n<br>\n${footer}` : "";
+  return `<div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;font-size:14px;line-height:1.55;color:#222222">${greetingHtml}<br>\n<br>\n${bodyHtml}${tail}</div>`;
 }

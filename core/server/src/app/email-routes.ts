@@ -49,6 +49,7 @@ import {
 import { latestAgentMailOutboundAt } from "../lib/email-status-labels.js";
 import { resolveActingUserId } from "../lib/acting-user.js";
 import { emailThreadCommentClientMutationAllowed } from "../services/sync/powersync-email-upload.js";
+import { listEmailSignOffOptions } from "../services/agentmail-settings/sign-offs.js";
 
 export function registerEmailRoutes(app: Hono) {
   app.get("/api/v1/email/inboxes", async (c) => {
@@ -666,6 +667,21 @@ export function registerEmailRoutes(app: Hono) {
       }
     },
   );
+  app.get("/api/v1/email/sign-offs", async (c) => {
+    const auth = getAuth(c);
+    if (!can(auth, "email:read")) return c.json(forbidden(), 403);
+    const inboxId = c.req.query("inboxId")?.trim() || null;
+    try {
+      return c.json(
+        await listEmailSignOffOptions(auth.workspaceId, inboxId),
+      );
+    } catch (error) {
+      const message =
+        error instanceof Error ? error.message : "Could not list email sign-offs";
+      return c.json({ error: message, code: "bad_request" }, 400);
+    }
+  });
+
   app.get("/api/v1/email/inboxes/:inboxId/drafts/:draftId", async (c) => {
     const auth = getAuth(c);
     if (!can(auth, "email:read")) return c.json(forbidden(), 403);
