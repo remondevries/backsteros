@@ -12,7 +12,7 @@ describe("CloudflareClient", () => {
       zones: {
         async *list(query?: Record<string, unknown>) {
           calls.push(query ?? {});
-          yield { id: "zone1", name: "example.com", status: "active" };
+          yield { id: "zone1", name: "example.com", status: "active", account: { id: "acc1", name: "Lemo" } };
           yield { id: "zone2", name: "other.nl", status: "active" };
           yield { id: "", name: "skip.me", status: "active" };
         },
@@ -21,8 +21,8 @@ describe("CloudflareClient", () => {
 
     const zones = await client.listZones();
     assert.deepEqual(zones, [
-      { id: "zone1", name: "example.com", status: "active" },
-      { id: "zone2", name: "other.nl", status: "active" },
+      { id: "zone1", name: "example.com", status: "active", accountId: "acc1", accountName: "Lemo" },
+      { id: "zone2", name: "other.nl", status: "active", accountId: null, accountName: null },
     ]);
     assert.equal(calls.length, 1);
   });

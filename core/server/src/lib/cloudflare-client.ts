@@ -11,6 +11,9 @@ export type CloudflareZone = {
   id: string;
   name: string;
   status: string | null;
+  /** Account that owns the zone (R2 buckets live on the account). */
+  accountId?: string | null;
+  accountName?: string | null;
 };
 
 export type CloudflareDnsRecord = {
@@ -59,7 +62,7 @@ function humanizeCloudflareMessage(raw: string): string {
   return trimmed.length > 180 ? "Cloudflare API request failed" : trimmed;
 }
 
-function mapCloudflareError(error: unknown): CloudflareApiError {
+export function mapCloudflareError(error: unknown): CloudflareApiError {
   const status =
     error &&
     typeof error === "object" &&
@@ -148,10 +151,14 @@ export class CloudflareClient {
         const id = typeof zone.id === "string" ? zone.id.trim() : "";
         const name = typeof zone.name === "string" ? zone.name.trim() : "";
         if (!id || !name) continue;
+        const account = (zone as { account?: { id?: unknown; name?: unknown } })
+          .account;
         zones.push({
           id,
           name,
           status: typeof zone.status === "string" ? zone.status : null,
+          accountId: asOptionalString(account?.id),
+          accountName: asOptionalString(account?.name),
         });
       }
       return zones;

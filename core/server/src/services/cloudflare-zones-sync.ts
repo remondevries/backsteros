@@ -28,7 +28,8 @@ export type CloudflareZoneMatchResult = {
   }>;
 };
 
-async function patchProject(
+/** Patch a project the same way REST writes do (leader-first when replicating). */
+export async function patchProject(
   workspaceId: string,
   projectId: string,
   patch: UpdateProjectInput,

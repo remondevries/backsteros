@@ -1105,6 +1105,38 @@ export const projects = pgTable(
   ],
 );
 
+/**
+ * File Storage projects (`type = it_service`, `service = file_storage`): the
+ * R2 bucket and public hostname set up from Firm. REST-only (not synced to
+ * PowerSync); lives on the core Firm talks to.
+ */
+export const projectStorage = pgTable(
+  "project_storage",
+  {
+    projectId: text("project_id")
+      .primaryKey()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    /** Storage backend; only `r2` today. */
+    provider: text("provider").notNull().default("r2"),
+    accountId: text("account_id").notNull(),
+    bucket: text("bucket").notNull(),
+    /** R2 location hint used at creation (e.g. `weur`), when known. */
+    location: text("location"),
+    /** Public hostname serving the bucket (an R2 custom domain). */
+    hostname: text("hostname").notNull(),
+    zoneId: text("zone_id").notNull(),
+    zoneName: text("zone_name").notNull(),
+    /** Optional client quota in bytes, for the usage meter. */
+    quotaBytes: bigint("quota_bytes", { mode: "number" }),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index("project_storage_workspace_id_idx").on(table.workspaceId)],
+);
+
 export const tasks = pgTable(
   "tasks",
   {

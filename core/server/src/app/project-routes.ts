@@ -8,6 +8,7 @@ import { registerProjectUpdateRoutes } from "./project-routes/project-updates-ro
 import { registerProjectGithubRoutes } from "./project-routes/github-routes.js";
 import { registerProjectInfraRoutes } from "./project-routes/infra-routes.js";
 import { registerProjectFsRoutes } from "./project-routes/fs-routes.js";
+import { registerProjectStorageRoutes } from "./project-routes/storage-routes.js";
 
 export function registerProjectRoutes(app: Hono) {
   registerProjectCoreRoutes(app);
@@ -15,4 +16,5 @@ export function registerProjectRoutes(app: Hono) {
   registerProjectGithubRoutes(app);
   registerProjectInfraRoutes(app);
   registerProjectFsRoutes(app);
+  registerProjectStorageRoutes(app);
 }
