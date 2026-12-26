@@ -106,6 +106,7 @@ const TABLE_SPECS: TableSpec[] = [
   spec("social_provider_credentials", ["workspace_id", "provider", "account_kind"], "updated_at", {
     optional: true,
   }),
+  spec("social_saved_items", ["workspace_id", "id"], "updated_at", { optional: true }),
 ];
 
 const specByName = new Map<KnownTable, TableSpec>(

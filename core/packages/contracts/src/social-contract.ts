@@ -1517,3 +1517,40 @@ export type SocialConversation = z.infer<typeof socialConversationSchema>;
 export type SocialConversationsList = z.infer<typeof socialConversationsListSchema>;
 export type SocialDirectMessage = z.infer<typeof socialDirectMessageSchema>;
 export type SocialConversationMessages = z.infer<typeof socialConversationMessagesSchema>;
+
+/** Network "Saved": posts (full copy), searches and accounts. */
+export const socialSavedKindSchema = z.enum(["post", "search", "account"]);
+export const socialSavedItemSchema = z.object({
+  id: z.string(),
+  kind: socialSavedKindSchema,
+  platform: z.string(),
+  accountKind: socialPlannedPostAccountKindSchema,
+  /** For a post. */
+  post: socialFeedPostSchema.nullable(),
+  /** For a search: what was typed, like "#design" or "@natgeo". */
+  query: z.string().nullable(),
+  /** For an account. */
+  account: z.object({ handle: z.string(), name: z.string(), avatarUrl: z.string().nullable() }).nullable(),
+  createdAt: z.string(),
+});
+export const socialSavedListSchema = z.object({ items: z.array(socialSavedItemSchema) });
+export const socialSaveInputSchema = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("post"), accountKind: socialPlannedPostAccountKindSchema, post: socialFeedPostSchema }),
+  z.object({
+    kind: z.literal("search"),
+    platform: z.string().min(1).max(40),
+    accountKind: socialPlannedPostAccountKindSchema,
+    query: z.string().trim().min(1).max(200),
+  }),
+  z.object({
+    kind: z.literal("account"),
+    platform: z.string().min(1).max(40),
+    accountKind: socialPlannedPostAccountKindSchema,
+    handle: z.string().trim().min(1).max(300),
+    name: z.string().trim().max(300).optional(),
+    avatarUrl: z.string().max(2000).nullable().optional(),
+  }),
+]);
+export const socialUnsaveInputSchema = z.object({ id: z.string().min(1).max(600) });
+export type SocialSavedItem = z.infer<typeof socialSavedItemSchema>;
+export type SocialSaveInput = z.infer<typeof socialSaveInputSchema>;

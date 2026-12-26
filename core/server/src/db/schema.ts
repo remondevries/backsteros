@@ -3361,6 +3361,25 @@ export const socialProviderCredentials = pgTable(
   ],
 );
 
+/** Network "Saved": a post (full copy), a search or an account, per workspace. Id is derived, so both cores write the same row. */
+export const socialSavedItems = pgTable(
+  "social_saved_items",
+  {
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    id: text("id").notNull(),
+    kind: text("kind").notNull(),
+    platform: text("platform").notNull(),
+    accountKind: text("account_kind").notNull(),
+    data: jsonb("data").$type<Record<string, unknown>>().notNull().default(sql`'{}'::jsonb`),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+    deletedAt: timestamp("deleted_at", { withTimezone: true }),
+  },
+  (table) => [primaryKey({ columns: [table.workspaceId, table.id] })],
+);
+
 /** Tier C — social post bodies; media URLs are Tier D pointers. */
 export const socialPosts = pgTable(
   "social_posts",

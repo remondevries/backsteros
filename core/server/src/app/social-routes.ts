@@ -50,6 +50,8 @@ import {
   type SocialDmPlatform,
   socialSendDirectMessageInputSchema,
   socialNotificationReplyInputSchema,
+  socialSaveInputSchema,
+  socialUnsaveInputSchema,
   socialPlannedPostAccountKindSchema,
 } from "@backsteros/contracts";
 
@@ -167,6 +169,7 @@ import {
   unstarDevnullCommit,
   devnullMessages,
 } from "../social/providers/devnull/index.js";
+import { listSavedItems, saveItem, unsaveItem } from "../social/saved.js";
 import { bodyLimit } from "hono/body-limit";
 
 import {
@@ -1224,6 +1227,29 @@ export function registerSocialRoutes(app: Hono) {
             get: devnullMessages.getDevnullConversation,
             send: devnullMessages.sendDevnullDirectMessage,
           };
+
+  app.get("/api/v1/social/saved", async (c) => {
+    const auth = getAuth(c);
+    if (!can(auth, "social:read")) return c.json(forbidden(), 403);
+    return c.json({ items: await listSavedItems(auth.workspaceId) });
+  });
+
+  app.post("/api/v1/social/saved", async (c) => {
+    const auth = getAuth(c);
+    if (!can(auth, "social:write")) return c.json(forbidden(), 403);
+    const parsed = socialSaveInputSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ error: "Invalid item to save", code: "bad_request" }, 400);
+    return c.json(await saveItem(auth.workspaceId, parsed.data));
+  });
+
+  app.post("/api/v1/social/saved/delete", async (c) => {
+    const auth = getAuth(c);
+    if (!can(auth, "social:write")) return c.json(forbidden(), 403);
+    const parsed = socialUnsaveInputSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ error: "Invalid saved item", code: "bad_request" }, 400);
+    await unsaveItem(auth.workspaceId, parsed.data.id);
+    return c.json({ ok: true });
+  });
 
   app.get("/api/v1/social/conversations", async (c) => {
     const auth = getAuth(c);

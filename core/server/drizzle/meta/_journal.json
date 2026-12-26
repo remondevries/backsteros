@@ -1660,6 +1660,13 @@
       "when": 1796852000000,
       "tag": "0235_social_credentials_soft_delete",
       "breakpoints": true
+    },
+    {
+      "idx": 237,
+      "version": "7",
+      "when": 1796853000000,
+      "tag": "0236_social_saved_items",
+      "breakpoints": true
     }
   ]
 }

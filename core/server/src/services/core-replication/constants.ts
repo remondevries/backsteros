@@ -84,6 +84,8 @@ export const REPLICATED_TABLES = [
   "social_accounts",
   /** Direct-provider sign-ins (Bluesky app password, Meta app + Page tokens). */
   "social_provider_credentials",
+  /** Network Saved (posts, searches, accounts). */
+  "social_saved_items",
 ] as const;
 
 export type ReplicatedTable = (typeof REPLICATED_TABLES)[number];
