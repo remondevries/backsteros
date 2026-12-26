@@ -525,8 +525,37 @@ type DiscoveredAccount = {
   name?: string;
   profile_picture_url?: string;
   followers_count?: number;
+  media_count?: number;
   media?: { data?: InstagramMediaNode[]; paging?: { cursors?: { after?: string } } };
 };
+/** Hashtag media carries no author: Meta hides who posted it. */
+const IG_HASHTAG_MEDIA_FIELDS = "id,caption,media_type,media_url,permalink,timestamp,like_count,comments_count";
+const IG_HASHTAG = /^[\p{L}\p{N}_]{1,100}$/u;
+
+async function instagramHashtagPosts(target: MetaTarget, accountKind: AccountKind, tag: string, cursor?: string): Promise<SocialDiscoverPostsList> {
+  if (!IG_HASHTAG.test(tag)) refuse("instagram", "Enter one hashtag, like #design");
+  if (cursor && !/^[A-Za-z0-9_=-]{1,500}$/.test(cursor)) refuse("instagram", "Invalid page cursor");
+  const found = await metaGraph.get<{ data?: Array<{ id: string }> }>(
+    "ig_hashtag_search",
+    { user_id: target.objectId, q: tag },
+    target.auth,
+  );
+  const hashtagId = found.data?.[0]?.id;
+  if (!hashtagId) throw new MetaApiError(404, `No Instagram posts for #${tag}`, "not_found");
+  const media = await metaGraph.get<{ data?: InstagramMediaNode[]; paging?: { cursors?: { after?: string } } }>(
+    `${hashtagId}/top_media`,
+    { user_id: target.objectId, fields: IG_HASHTAG_MEDIA_FIELDS, limit: IG_EXPLORE_PAGE, after: cursor },
+    target.auth,
+  );
+  const who = { name: `#${tag}`, handle: `#${tag}`, avatarUrl: null, followersCount: null };
+  return {
+    source: "live",
+    platform: "instagram",
+    profile: null,
+    posts: (media.data ?? []).map(item => ({ ...instagramMediaToFeedPost(item, who, accountKind), own: false })),
+    cursor: media.data?.length ? (media.paging?.cursors?.after ?? null) : null,
+  };
+}
 type TaggedMedia = InstagramMediaNode & { username?: string };
 
 /**
@@ -539,6 +568,8 @@ export async function listInstagramDiscoverPosts(
   query: { accountKind: AccountKind; q?: string; cursor?: string },
 ): Promise<SocialDiscoverPostsList> {
   const target = await metaTargetFor(workspaceId, "instagram", query.accountKind);
+  const text = query.q?.trim() ?? "";
+  if (text.startsWith("#")) return instagramHashtagPosts(target, query.accountKind, text.slice(1).toLowerCase(), query.cursor);
   // Instagram usernames are lowercase; Meta's lookup doesn't match other casing.
   const username = query.q?.trim().replace(/^@/, "").toLowerCase() ?? "";
   if (username) {
@@ -548,7 +579,7 @@ export async function listInstagramDiscoverPosts(
     const body = await metaGraph
       .get<{ business_discovery?: DiscoveredAccount }>(
         target.objectId,
-        { fields: `business_discovery.username(${username}){username,name,profile_picture_url,followers_count,${media}}` },
+        { fields: `business_discovery.username(${username}){username,name,profile_picture_url,followers_count,media_count,${media}}` },
         target.auth,
       )
       .catch((error: unknown) => {
@@ -568,6 +599,7 @@ export async function listInstagramDiscoverPosts(
     return {
       source: "live",
       platform: "instagram",
+      profile: { ...who, postsCount: account.media_count ?? null },
       posts: (account.media?.data ?? []).map(item => ({ ...instagramMediaToFeedPost(item, who, query.accountKind), own: false })),
       cursor: account.media?.paging?.cursors?.after ?? null,
     };

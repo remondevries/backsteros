@@ -783,6 +783,21 @@ export const socialDiscoverPostsQuerySchema = z.object({
 export const socialDiscoverPostsListSchema = z.object({
   source: z.literal("live"),
   platform: socialExplorePlatformSchema,
+  /** The account looked up, when the search was for one (Instagram). */
+  profile: z
+    .object({
+      /** Id the follow route takes; null where Firm can't follow (Instagram). */
+      id: z.string().nullable().optional(),
+      name: z.string(),
+      handle: z.string(),
+      avatarUrl: z.string().nullable(),
+      bio: z.string().nullable().optional(),
+      followersCount: z.number().nullable(),
+      postsCount: z.number().nullable(),
+      following: z.boolean().optional(),
+    })
+    .nullable()
+    .optional(),
   posts: z.array(socialFeedPostSchema),
   cursor: z.string().nullable(),
 });

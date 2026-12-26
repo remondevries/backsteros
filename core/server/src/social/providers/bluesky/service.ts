@@ -288,9 +288,37 @@ export async function listBlueskyDiscoverPosts(
 ): Promise<SocialDiscoverPostsList> {
   const client = await blueskyClientFor(workspaceId, query.accountKind);
   const context = { accountKind: query.accountKind, ownDid: client.did };
-  if (query.q?.trim()) {
+  const text = query.q?.trim() ?? "";
+  if (text.startsWith("@") && text.length > 1) {
+    // An account: its profile and own posts.
+    const actor = text.slice(1).toLowerCase();
+    const profile = await client.get<BlueskyAuthor & { postsCount?: number }>("app.bsky.actor.getProfile", { actor });
+    const feed = await client.get<{ feed: BlueskyFeedItem[]; cursor?: string }>("app.bsky.feed.getAuthorFeed", {
+      actor: profile.did,
+      limit: 30,
+      cursor: query.cursor,
+      filter: "posts_no_replies",
+    });
+    return {
+      source: "live",
+      platform: "bluesky",
+      profile: {
+        id: profile.did,
+        name: profile.displayName?.trim() || profile.handle,
+        handle: profile.handle,
+        avatarUrl: profile.avatar ?? null,
+        bio: profile.description?.trim() || null,
+        followersCount: profile.followersCount ?? null,
+        postsCount: profile.postsCount ?? null,
+        following: Boolean(profile.viewer?.following),
+      },
+      posts: feed.feed.map(item => blueskyPostToFeedPost(item.post, context)),
+      cursor: feed.cursor ?? null,
+    };
+  }
+  if (text) {
     const body = await client.get<{ posts: BlueskyPostView[]; cursor?: string }>("app.bsky.feed.searchPosts", {
-      q: query.q.trim(),
+      q: text,
       sort: "top",
       limit: 30,
       cursor: query.cursor,

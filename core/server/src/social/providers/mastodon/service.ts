@@ -357,6 +357,35 @@ export async function listMastodonDiscoverPosts(
     api<ExploreStatus[]>(target, "GET", `/api/v1/timelines/tag/${encodeURIComponent(tag)}`, { query: { limit: 30, max_id: query.cursor } });
   let statuses: ExploreStatus[];
   let nextCursor: string | null;
+  if (q.startsWith("@") && q.length > 1) {
+    // An account (`@user` on your server, `@user@server` elsewhere): its profile and posts.
+    const acct = q.slice(1);
+    const account =
+      (await api<MastodonProfile>(target, "GET", "/api/v1/accounts/lookup", { query: { acct } }).catch(() => null)) ??
+      (await api<{ accounts?: MastodonProfile[] }>(target, "GET", "/api/v2/search", { query: { q: `@${acct}`, type: "accounts", resolve: "true", limit: 1 } }))
+        .accounts?.[0];
+    if (!account) throw new MastodonApiError(404, `No Mastodon account @${acct}`, "not_found");
+    const [posts, relation] = await Promise.all([
+      api<ExploreStatus[]>(target, "GET", `/api/v1/accounts/${account.id}/statuses`, { query: { limit: 30, exclude_reblogs: "true", max_id: query.cursor } }),
+      api<Array<{ following?: boolean }>>(target, "GET", "/api/v1/accounts/relationships", { query: { "id[]": account.id } }).catch(() => []),
+    ]);
+    return {
+      source: "live",
+      platform: "mastodon",
+      profile: {
+        id: account.id,
+        name: account.display_name?.trim() || account.username,
+        handle: account.acct,
+        avatarUrl: account.avatar ?? null,
+        bio: mastodonText(account.note) || null,
+        followersCount: account.followers_count ?? null,
+        postsCount: account.statuses_count ?? null,
+        following: Boolean(relation[0]?.following),
+      },
+      posts: uniquePosts(posts.map(status => mastodonStatusToPost(status, context))),
+      cursor: posts.at(-1)?.id ?? null,
+    };
+  }
   if (!q) {
     statuses = await api<ExploreStatus[]>(target, "GET", "/api/v1/timelines/home", { query: { limit: 30, max_id: query.cursor } });
     nextCursor = statuses.at(-1)?.id ?? null;
@@ -383,6 +412,7 @@ export async function listMastodonDiscoverPosts(
   };
 }
 
+type MastodonProfile = MastodonAccountNode & { note?: string; followers_count?: number; statuses_count?: number };
 type TagTrend = { name: string; url?: string; history?: Array<{ uses?: string; accounts?: string }> };
 type Suggestion = { account?: MastodonAccountNode & { note?: string } };
 

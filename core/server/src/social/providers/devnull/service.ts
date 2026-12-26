@@ -310,9 +310,37 @@ export async function listDevnullDiscoverPosts(
 ): Promise<SocialDiscoverPostsList> {
   const target = await devnullTargetFor(workspaceId, query.accountKind);
   const context = { accountKind: query.accountKind, ownHandle: target.account.handle };
-  const q = query.q?.trim().replace(/^#/, "") ?? "";
+  const raw = query.q?.trim() ?? "";
   const toPosts = (commits: readonly ExploreCommit[] | undefined) =>
     (commits ?? []).filter(commit => !commit.deleted_at).map(commit => devnullCommitToPost(commit, context));
+  if (raw.startsWith("@") && raw.length > 1) {
+    // An account: its profile and commits.
+    const handle = requireHandle(raw);
+    const [user, page] = await Promise.all([
+      api<{ data?: SuggestedUser & { followers_count?: number | null; commits_count?: number | null } }>(target, "GET", `/api/v1/users/${handle}`),
+      api<Page<ExploreCommit>>(target, "GET", `/api/v1/users/${handle}/commits`, { query: { cursor: query.cursor } }),
+    ]);
+    const person = user.data;
+    if (!person) throw new DevnullApiError(404, `No dev-null account @${handle}`, "not_found");
+    return {
+      source: "live",
+      platform: "dev-null",
+      profile: {
+        id: person.handle,
+        name: person.name?.trim() || person.handle,
+        handle: person.handle,
+        avatarUrl: person.avatar_url ?? null,
+        bio: person.bio?.trim() || null,
+        followersCount: person.followers_count ?? null,
+        postsCount: person.commits_count ?? null,
+        following: Boolean(person.is_followed),
+      },
+      posts: toPosts(page.data),
+      cursor: page.meta?.next_cursor ?? null,
+    };
+  }
+  // dev-null has no hashtags: `#word` searches commits for the word.
+  const q = raw.replace(/^#/, "");
   if (q) {
     if ([...q].length < 3) throw new DevnullApiError(400, "Search dev-null with at least 3 characters", "bad_request");
     const found = await api<Page<ExploreCommit>>(target, "GET", "/api/v1/search/commits", { query: { q, limit: 30 } });
