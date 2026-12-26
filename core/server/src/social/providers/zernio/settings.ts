@@ -17,6 +17,7 @@ import { previewCursorApiKey } from "../../../services/cursor-settings.js";
 import { ZernioOwnedAccountAdapter } from "./adapter.js";
 import { ZernioApiError, ZernioClient } from "./client.js";
 import { setZernioAccountCount } from "./request-gate.js";
+import { blueskyAccountKinds } from "../bluesky/store.js";
 
 const WEBHOOK_EVENTS = [
   "comment.received",
@@ -112,15 +113,17 @@ export async function getSocialSettings(
       disconnected: socialAccounts.disconnected,
       needsReconnect: socialAccounts.needsReconnect,
       capabilities: socialAccounts.capabilities,
+      provider: socialAccounts.provider,
     })
     .from(socialAccounts)
     .where(
       and(
         eq(socialAccounts.workspaceId, workspaceId),
-        eq(socialAccounts.provider, "zernio"),
+        // Zernio accounts plus direct providers (Bluesky, …).
         isNull(socialAccounts.deletedAt),
       ),
     );
+  const blueskyKinds = await blueskyAccountKinds(workspaceId);
 
   return {
     apiKeyConfigured: Boolean(creds.apiKey),
@@ -141,6 +144,12 @@ export async function getSocialSettings(
       disconnected: row.disconnected,
       needsReconnect: row.needsReconnect,
       capabilities: row.capabilities as SocialSettings["accounts"][number]["capabilities"],
+      provider: row.provider,
+      accountKind:
+        blueskyKinds.get(row.id) ??
+        (/_(org|page)$/.test(row.platform) || row.platform === "google_business"
+          ? "business"
+          : "personal"),
     })),
   };
 }

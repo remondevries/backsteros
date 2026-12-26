@@ -22,7 +22,16 @@ import type {
 
 import type { BacksterosApiClient } from "@backsteros/api-client";
 
-function toMockPost(post: SocialFeedPost): SocialMockPost {
+type DesktopFeedPost = SocialFeedPost & {
+  platform: Exclude<SocialFeedPost["platform"], "bluesky">;
+};
+
+/** Bluesky lives in Firm's Network; the desktop feed only shows its own platforms. */
+function isDesktopFeedPost(post: SocialFeedPost): post is DesktopFeedPost {
+  return post.platform !== "bluesky";
+}
+
+function toMockPost(post: DesktopFeedPost): SocialMockPost {
   return {
     id: post.id,
     authorName: post.authorName,
@@ -74,7 +83,7 @@ export function createSocialFeedPostsClient(
       const body = await client.requestJson<SocialFeedList>(
         `/api/v1/social/feed?${params}`,
       );
-      return body.posts.map(toMockPost);
+      return body.posts.filter(isDesktopFeedPost).map(toMockPost);
     },
     async listComments({ platform, accountKind, postId }) {
       const params = new URLSearchParams({

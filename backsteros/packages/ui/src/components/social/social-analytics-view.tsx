@@ -401,7 +401,10 @@ export function SocialAnalyticsView({
                     <button
                       type="button"
                       className="social-analytics__platform-link"
-                      onClick={() => setPlatform(row.id)}
+                      onClick={() => {
+                        // Desktop analytics is LinkedIn-only; Bluesky lives in Firm.
+                        if (row.id === "linkedin") setPlatform(row.id);
+                      }}
                     >
                       <span className="social-analytics__platform-name">
                         {row.label}

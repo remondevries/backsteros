@@ -3323,6 +3323,40 @@ export const socialAccounts = pgTable(
 
 export type DbSocialAccount = typeof socialAccounts.$inferSelect;
 
+/**
+ * Sign-ins for direct (non-Zernio) social providers such as Bluesky: one row
+ * per workspace, provider and Personal / Business bundle. Secrets stay in
+ * core like the Zernio key; the cached session is refreshed on expiry.
+ */
+export const socialProviderCredentials = pgTable(
+  "social_provider_credentials",
+  {
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    provider: text("provider").notNull(),
+    accountKind: text("account_kind").notNull(),
+    /** Login identifier (Bluesky handle or email). */
+    identifier: text("identifier").notNull(),
+    /** App password or token; never returned to clients. */
+    secret: text("secret").notNull(),
+    /** Provider session (access/refresh tokens, service URL). */
+    session: jsonb("session").$type<Record<string, unknown>>(),
+    socialAccountId: text("social_account_id"),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    primaryKey({
+      columns: [table.workspaceId, table.provider, table.accountKind],
+    }),
+  ],
+);
+
 /** Tier C — social post bodies; media URLs are Tier D pointers. */
 export const socialPosts = pgTable(
   "social_posts",

@@ -23,7 +23,32 @@ import {
   unlikeSocialFeedPostInputSchema,
   updateSocialPlannedPostSchema,
   updateSocialSettingsSchema,
+  connectBlueskyAccountInputSchema,
+  socialDiscoverPostsQuerySchema,
+  socialFollowInputSchema,
+  socialPlannedPostAccountKindSchema,
 } from "@backsteros/contracts";
+
+import {
+  BlueskyApiError,
+  connectBlueskyAccount,
+  createBlueskyComment,
+  deleteBlueskyComment,
+  deleteBlueskyPost,
+  disconnectBlueskyAccount,
+  followBlueskyProfile,
+  getBlueskyAnalytics,
+  getBlueskyDiscoverSummary,
+  likeBlueskyPost,
+  listBlueskyComments,
+  listBlueskyDiscoverPosts,
+  listBlueskyFeedPosts,
+  listBlueskyNotifications,
+  listBlueskyReactions,
+  publishBlueskyPost,
+  unfollowBlueskyProfile,
+  unlikeBlueskyPost,
+} from "../social/providers/bluesky/index.js";
 
 import {
   createSocialPlannedPost,
@@ -127,6 +152,9 @@ export function registerSocialRoutes(app: Hono) {
       if (!can(auth, "settings:write")) return c.json(forbidden(), 403);
       const accountId = decodeURIComponent(c.req.param("accountId"));
       try {
+        if (await disconnectBlueskyAccount(auth.workspaceId, accountId)) {
+          return c.json(await getSocialSettings(auth.workspaceId));
+        }
         return c.json(await disconnectSocialAccount(auth.workspaceId, accountId));
       } catch (error) {
         return socialError(c, error);
@@ -148,7 +176,9 @@ export function registerSocialRoutes(app: Hono) {
       );
     }
     try {
-      return c.json(await listSocialFeedPosts(auth.workspaceId, parsed.data));
+      return c.json((parsed.data.platform === "bluesky"
+          ? await listBlueskyFeedPosts(auth.workspaceId, parsed.data)
+          : await listSocialFeedPosts(auth.workspaceId, parsed.data)));
     } catch (error) {
       return socialError(c, error);
     }
@@ -169,7 +199,9 @@ export function registerSocialRoutes(app: Hono) {
       );
     }
     try {
-      return c.json(await getSocialAnalytics(auth.workspaceId, parsed.data));
+      return c.json((parsed.data.platform === "bluesky"
+          ? await getBlueskyAnalytics(auth.workspaceId, parsed.data)
+          : await getSocialAnalytics(auth.workspaceId, parsed.data)));
     } catch (error) {
       return socialError(c, error);
     }
@@ -191,7 +223,9 @@ export function registerSocialRoutes(app: Hono) {
     }
     try {
       return c.json(
-        await listSocialFeedComments(auth.workspaceId, parsed.data),
+        (parsed.data.platform === "bluesky"
+          ? await listBlueskyComments(auth.workspaceId, parsed.data)
+          : await listSocialFeedComments(auth.workspaceId, parsed.data)),
       );
     } catch (error) {
       return socialError(c, error);
@@ -209,7 +243,9 @@ export function registerSocialRoutes(app: Hono) {
       );
     }
     try {
-      return c.json(await publishSocialPost(auth.workspaceId, parsed.data));
+      return c.json((parsed.data.platform === "bluesky"
+          ? await publishBlueskyPost(auth.workspaceId, parsed.data)
+          : await publishSocialPost(auth.workspaceId, parsed.data)));
     } catch (error) {
       return socialError(c, error);
     }
@@ -226,7 +262,9 @@ export function registerSocialRoutes(app: Hono) {
       );
     }
     try {
-      return c.json(await likeSocialFeedPost(auth.workspaceId, parsed.data));
+      return c.json((parsed.data.platform === "bluesky"
+          ? await likeBlueskyPost(auth.workspaceId, parsed.data)
+          : await likeSocialFeedPost(auth.workspaceId, parsed.data)));
     } catch (error) {
       return socialError(c, error);
     }
@@ -245,7 +283,9 @@ export function registerSocialRoutes(app: Hono) {
       );
     }
     try {
-      return c.json(await unlikeSocialFeedPost(auth.workspaceId, parsed.data));
+      return c.json((parsed.data.platform === "bluesky"
+          ? await unlikeBlueskyPost(auth.workspaceId, parsed.data)
+          : await unlikeSocialFeedPost(auth.workspaceId, parsed.data)));
     } catch (error) {
       return socialError(c, error);
     }
@@ -269,7 +309,9 @@ export function registerSocialRoutes(app: Hono) {
     }
     try {
       return c.json(
-        await createSocialFeedComment(auth.workspaceId, parsed.data),
+        (parsed.data.platform === "bluesky"
+          ? await createBlueskyComment(auth.workspaceId, parsed.data)
+          : await createSocialFeedComment(auth.workspaceId, parsed.data)),
         201,
       );
     } catch (error) {
@@ -295,7 +337,9 @@ export function registerSocialRoutes(app: Hono) {
     }
     try {
       return c.json(
-        await deleteSocialFeedComment(auth.workspaceId, parsed.data),
+        (parsed.data.platform === "bluesky"
+          ? await deleteBlueskyComment(auth.workspaceId, parsed.data)
+          : await deleteSocialFeedComment(auth.workspaceId, parsed.data)),
       );
     } catch (error) {
       return socialError(c, error);
@@ -319,7 +363,9 @@ export function registerSocialRoutes(app: Hono) {
       );
     }
     try {
-      return c.json(await deleteSocialFeedPost(auth.workspaceId, parsed.data));
+      return c.json((parsed.data.platform === "bluesky"
+          ? await deleteBlueskyPost(auth.workspaceId, parsed.data)
+          : await deleteSocialFeedPost(auth.workspaceId, parsed.data)));
     } catch (error) {
       return socialError(c, error);
     }
@@ -336,7 +382,9 @@ export function registerSocialRoutes(app: Hono) {
       );
     }
     try {
-      return c.json(await editSocialFeedPost(auth.workspaceId, parsed.data));
+      return c.json((parsed.data.platform === "bluesky"
+          ? rejectBlueskyEdit()
+          : await editSocialFeedPost(auth.workspaceId, parsed.data)));
     } catch (error) {
       return socialError(c, error);
     }
@@ -355,7 +403,12 @@ export function registerSocialRoutes(app: Hono) {
       );
     }
     try {
-      return c.json(await likeSocialFeedComment(auth.workspaceId, parsed.data));
+      return c.json((parsed.data.platform === "bluesky"
+          ? await likeBlueskyPost(auth.workspaceId, {
+              accountKind: parsed.data.accountKind,
+              postId: parsed.data.commentId,
+            })
+          : await likeSocialFeedComment(auth.workspaceId, parsed.data)));
     } catch (error) {
       return socialError(c, error);
     }
@@ -375,7 +428,12 @@ export function registerSocialRoutes(app: Hono) {
     }
     try {
       return c.json(
-        await unlikeSocialFeedComment(auth.workspaceId, parsed.data),
+        (parsed.data.platform === "bluesky"
+          ? await unlikeBlueskyPost(auth.workspaceId, {
+              accountKind: parsed.data.accountKind,
+              postId: parsed.data.commentId,
+            })
+          : await unlikeSocialFeedComment(auth.workspaceId, parsed.data)),
       );
     } catch (error) {
       return socialError(c, error);
@@ -399,7 +457,9 @@ export function registerSocialRoutes(app: Hono) {
     }
     try {
       return c.json(
-        await listSocialFeedPostReactions(auth.workspaceId, parsed.data),
+        (parsed.data.platform === "bluesky"
+          ? await listBlueskyReactions(auth.workspaceId, parsed.data)
+          : await listSocialFeedPostReactions(auth.workspaceId, parsed.data)),
       );
     } catch (error) {
       return socialError(c, error);
@@ -516,6 +576,119 @@ export function registerSocialRoutes(app: Hono) {
    * Provider webhook ingest. Signature-verified; auth middleware skips this path.
    * Ack fast (204); work runs in a background job.
    */
+  app.post("/api/v1/settings/social/bluesky", async (c) => {
+    const auth = getAuth(c);
+    if (!can(auth, "settings:write")) return c.json(forbidden(), 403);
+    const parsed = connectBlueskyAccountInputSchema.safeParse(
+      await c.req.json().catch(() => null),
+    );
+    if (!parsed.success) {
+      return c.json(
+        { error: "Invalid Bluesky sign-in", code: "bad_request" },
+        400,
+      );
+    }
+    try {
+      await connectBlueskyAccount(auth.workspaceId, parsed.data);
+      return c.json(await getSocialSettings(auth.workspaceId));
+    } catch (error) {
+      return socialError(c, error);
+    }
+  });
+
+  app.get("/api/v1/social/discover/posts", async (c) => {
+    const auth = getAuth(c);
+    if (!can(auth, "social:read")) return c.json(forbidden(), 403);
+    const parsed = socialDiscoverPostsQuerySchema.safeParse({
+      platform: c.req.query("platform"),
+      accountKind: c.req.query("accountKind"),
+      q: c.req.query("q") || undefined,
+      cursor: c.req.query("cursor") || undefined,
+    });
+    if (!parsed.success) {
+      return c.json(
+        { error: "Invalid discover query", code: "bad_request" },
+        400,
+      );
+    }
+    try {
+      return c.json(
+        await listBlueskyDiscoverPosts(auth.workspaceId, parsed.data),
+      );
+    } catch (error) {
+      return socialError(c, error);
+    }
+  });
+
+  app.get("/api/v1/social/discover/summary", async (c) => {
+    const auth = getAuth(c);
+    if (!can(auth, "social:read")) return c.json(forbidden(), 403);
+    const accountKind = socialPlannedPostAccountKindSchema.safeParse(
+      c.req.query("accountKind"),
+    );
+    if (c.req.query("platform") !== "bluesky" || !accountKind.success) {
+      return c.json(
+        { error: "Invalid discover query", code: "bad_request" },
+        400,
+      );
+    }
+    try {
+      return c.json(
+        await getBlueskyDiscoverSummary(auth.workspaceId, {
+          accountKind: accountKind.data,
+        }),
+      );
+    } catch (error) {
+      return socialError(c, error);
+    }
+  });
+
+  app.get("/api/v1/social/notifications", async (c) => {
+    const auth = getAuth(c);
+    if (!can(auth, "social:read")) return c.json(forbidden(), 403);
+    const accountKind = socialPlannedPostAccountKindSchema.safeParse(
+      c.req.query("accountKind"),
+    );
+    if (c.req.query("platform") !== "bluesky" || !accountKind.success) {
+      return c.json(
+        { error: "Invalid notifications query", code: "bad_request" },
+        400,
+      );
+    }
+    try {
+      return c.json(
+        await listBlueskyNotifications(auth.workspaceId, {
+          accountKind: accountKind.data,
+        }),
+      );
+    } catch (error) {
+      return socialError(c, error);
+    }
+  });
+
+  for (const action of ["follow", "unfollow"] as const) {
+    app.post(`/api/v1/social/${action}`, async (c) => {
+      const auth = getAuth(c);
+      if (!can(auth, "social:write")) return c.json(forbidden(), 403);
+      const parsed = socialFollowInputSchema.safeParse(
+        await c.req.json().catch(() => null),
+      );
+      if (!parsed.success) {
+        return c.json(
+          { error: `Invalid ${action} request`, code: "bad_request" },
+          400,
+        );
+      }
+      try {
+        const run =
+          action === "follow" ? followBlueskyProfile : unfollowBlueskyProfile;
+        return c.json(await run(auth.workspaceId, parsed.data));
+      } catch (error) {
+        return socialError(c, error);
+      }
+    });
+  }
+
   app.post("/api/v1/webhooks/social/zernio", async (c) => {
     const rawBody = await c.req.text();
     const headers = zernioHeadersFromRequest((name) => c.req.header(name));
@@ -532,7 +705,30 @@ export function registerSocialRoutes(app: Hono) {
   });
 }
 
+function rejectBlueskyEdit(): never {
+  throw new BlueskyApiError(
+    400,
+    "Bluesky posts can't be edited. Delete it and post again.",
+    "not_supported",
+  );
+}
+
 function socialError(c: Context, error: unknown) {
+  if (error instanceof BlueskyApiError) {
+    const status =
+      error.status === 401 ||
+      error.status === 403 ||
+      error.status === 404 ||
+      error.status === 409
+        ? error.status
+        : error.status >= 500
+          ? 502
+          : 400;
+    return c.json(
+      { error: error.message, code: error.code ?? "bad_request" },
+      status,
+    );
+  }
   const message =
     error instanceof ZernioApiError
       ? error.message

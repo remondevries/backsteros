@@ -1639,6 +1639,13 @@
       "when": 1796760000000,
       "tag": "0232_email_draft_sign_offs",
       "breakpoints": true
+    },
+    {
+      "idx": 234,
+      "version": "7",
+      "when": 1796850000000,
+      "tag": "0233_social_provider_credentials",
+      "breakpoints": true
     }
   ]
 }

@@ -34,6 +34,10 @@ export const socialAccountSummarySchema = z.object({
   disconnected: z.boolean(),
   needsReconnect: z.boolean(),
   capabilities: socialCapabilitiesSchema,
+  /** Backend behind the account: `zernio` or a direct provider (`bluesky`). */
+  provider: z.string().optional(),
+  /** Personal profile vs business page bundle in Network. */
+  accountKind: z.enum(["personal", "business"]).optional(),
 });
 
 /** Settings for the owned-account social provider (Zernio behind the adapter). */
@@ -93,6 +97,7 @@ export const socialPlannedPostPlatformSchema = z.enum([
   "instagram",
   "x",
   "linkedin",
+  "bluesky",
   "dev-null",
 ]);
 
@@ -100,6 +105,14 @@ export const socialPlannedPostAccountKindSchema = z.enum([
   "personal",
   "business",
 ]);
+
+/**
+ * Platforms with a live Network backend: LinkedIn (Zernio) and Bluesky
+ * (direct AT Protocol). Feed actions accept these; capabilities per account
+ * decide what each one allows.
+ */
+export const socialLivePlatformSchema = z.enum(["linkedin", "bluesky"]);
+export type SocialLivePlatform = z.infer<typeof socialLivePlatformSchema>;
 
 /** LinkedIn reaction types (Zernio / LinkedIn API names). */
 export const linkedInReactionTypeSchema = z.enum([
@@ -284,6 +297,10 @@ export const socialFeedPostSchema = z.object({
   saveCount: z.number().int().nonnegative().default(0),
   permalink: z.string().nullable().optional(),
   feed: z.enum(["for-you", "following", "both"]).default("both"),
+  /** The connected account already liked this post (when the provider says). */
+  viewerLiked: z.boolean().optional(),
+  /** Posted by the connected account itself (edit / delete allowed). */
+  own: z.boolean().optional(),
 });
 
 export const socialFeedListSchema = z.object({
@@ -317,15 +334,15 @@ export const socialFeedCommentSchema = z.object({
 });
 
 export const socialFeedCommentsQuerySchema = z.object({
-  platform: z.literal("linkedin"),
-  accountKind: z.literal("business"),
+  platform: socialLivePlatformSchema,
+  accountKind: socialPlannedPostAccountKindSchema,
   postId: z.string().min(1),
 });
 
 export const socialFeedCommentsListSchema = z.object({
   source: z.enum(["live"]),
-  platform: z.literal("linkedin"),
-  accountKind: z.literal("business"),
+  platform: socialLivePlatformSchema,
+  accountKind: socialPlannedPostAccountKindSchema,
   postId: z.string(),
   comments: z.array(socialFeedCommentSchema),
 });
@@ -341,7 +358,7 @@ export type SocialFeedCommentsList = z.infer<
 /** Publish now to a connected LinkedIn account via Zernio. */
 export const publishSocialPostInputSchema = z
   .object({
-    platform: z.literal("linkedin"),
+    platform: socialLivePlatformSchema,
     accountKind: socialPlannedPostAccountKindSchema,
     /** Caption / commentary. Empty allowed for pure reshare or poll-only. */
     body: z.string().trim().max(3000).default(""),
@@ -386,7 +403,7 @@ export type PublishSocialPostResult = z.infer<
 
 /** React to a live Network LinkedIn post (Zernio inbox like). */
 export const likeSocialFeedPostInputSchema = z.object({
-  platform: z.literal("linkedin"),
+  platform: socialLivePlatformSchema,
   accountKind: socialPlannedPostAccountKindSchema,
   postId: z.string().min(1),
   reactionType: linkedInReactionTypeSchema.optional(),
@@ -399,7 +416,7 @@ export const likeSocialFeedPostResultSchema = z.object({
 });
 
 export const unlikeSocialFeedPostInputSchema = z.object({
-  platform: z.literal("linkedin"),
+  platform: socialLivePlatformSchema,
   accountKind: socialPlannedPostAccountKindSchema,
   postId: z.string().min(1),
 });
@@ -423,7 +440,7 @@ export type UnlikeSocialFeedPostResult = z.infer<
 
 /** Edit text on a live Network LinkedIn post (Zernio published-post edit). */
 export const editSocialFeedPostInputSchema = z.object({
-  platform: z.literal("linkedin"),
+  platform: socialLivePlatformSchema,
   accountKind: socialPlannedPostAccountKindSchema,
   postId: z.string().min(1),
   body: z.string().trim().min(1).max(3000),
@@ -446,8 +463,8 @@ export type EditSocialFeedPostResult = z.infer<
  * Personal LinkedIn has no comments write API via Zernio.
  */
 export const createSocialFeedCommentInputSchema = z.object({
-  platform: z.literal("linkedin"),
-  accountKind: z.literal("business"),
+  platform: socialLivePlatformSchema,
+  accountKind: socialPlannedPostAccountKindSchema,
   postId: z.string().min(1),
   body: z.string().trim().min(1).max(3000),
   /** When set, reply to this comment; otherwise top-level on the post. */
@@ -457,8 +474,8 @@ export const createSocialFeedCommentInputSchema = z.object({
 export const createSocialFeedCommentResultSchema = socialFeedCommentSchema;
 
 export const deleteSocialFeedCommentInputSchema = z.object({
-  platform: z.literal("linkedin"),
-  accountKind: z.literal("business"),
+  platform: socialLivePlatformSchema,
+  accountKind: socialPlannedPostAccountKindSchema,
   postId: z.string().min(1),
   commentId: z.string().min(1),
 });
@@ -469,7 +486,7 @@ export const deleteSocialFeedCommentResultSchema = z.object({
 
 /** Unpublish/delete a Network-published LinkedIn post (Zernio `zernio-post:` id). */
 export const deleteSocialFeedPostInputSchema = z.object({
-  platform: z.literal("linkedin"),
+  platform: socialLivePlatformSchema,
   accountKind: socialPlannedPostAccountKindSchema,
   postId: z.string().min(1),
 });
@@ -499,8 +516,8 @@ export type DeleteSocialFeedPostResult = z.infer<
 
 /** React to a LinkedIn company-page comment. */
 export const likeSocialFeedCommentInputSchema = z.object({
-  platform: z.literal("linkedin"),
-  accountKind: z.literal("business"),
+  platform: socialLivePlatformSchema,
+  accountKind: socialPlannedPostAccountKindSchema,
   postId: z.string().min(1),
   commentId: z.string().min(1),
   reactionType: linkedInReactionTypeSchema.optional(),
@@ -512,8 +529,8 @@ export const likeSocialFeedCommentResultSchema = z.object({
 });
 
 export const unlikeSocialFeedCommentInputSchema = z.object({
-  platform: z.literal("linkedin"),
-  accountKind: z.literal("business"),
+  platform: socialLivePlatformSchema,
+  accountKind: socialPlannedPostAccountKindSchema,
   postId: z.string().min(1),
   commentId: z.string().min(1),
 });
@@ -546,16 +563,16 @@ export const socialFeedPostReactionSchema = z.object({
 });
 
 export const socialFeedPostReactionsQuerySchema = z.object({
-  platform: z.literal("linkedin"),
-  accountKind: z.literal("business"),
+  platform: socialLivePlatformSchema,
+  accountKind: socialPlannedPostAccountKindSchema,
   postId: z.string().min(1),
   limit: z.coerce.number().int().min(1).max(100).optional(),
 });
 
 export const socialFeedPostReactionsListSchema = z.object({
   source: z.literal("live"),
-  platform: z.literal("linkedin"),
-  accountKind: z.literal("business"),
+  platform: socialLivePlatformSchema,
+  accountKind: socialPlannedPostAccountKindSchema,
   postId: z.string(),
   reactions: z.array(socialFeedPostReactionSchema),
 });
@@ -595,6 +612,7 @@ export const socialAnalyticsPeriodSchema = z.enum(["7d", "30d"]);
 export const socialAnalyticsPlatformFilterSchema = z.enum([
   "all",
   "linkedin",
+  "bluesky",
 ]);
 export const socialAnalyticsMetricIdSchema = z.enum([
   "impressions",
@@ -626,7 +644,7 @@ export const socialAnalyticsMetricSchema = z.object({
 });
 
 export const socialAnalyticsPlatformBreakdownSchema = z.object({
-  id: z.literal("linkedin"),
+  id: socialLivePlatformSchema,
   label: z.string(),
   impressionsLabel: z.string(),
   engagementLabel: z.string(),
@@ -638,7 +656,7 @@ export const socialAnalyticsTopPostSchema = z.object({
   id: z.string().min(1),
   postId: z.string().min(1),
   title: z.string(),
-  platform: z.literal("linkedin"),
+  platform: socialLivePlatformSchema,
   impressionsLabel: z.string(),
   engagementLabel: z.string(),
   engagementRateLabel: z.string(),
@@ -679,6 +697,106 @@ export type SocialAnalyticsTopPost = z.infer<
 export type SocialAnalyticsSnapshot = z.infer<
   typeof socialAnalyticsSnapshotSchema
 >;
+
+/** Sign in a Bluesky account (handle or email + app password). */
+export const connectBlueskyAccountInputSchema = z.object({
+  accountKind: socialPlannedPostAccountKindSchema,
+  identifier: z.string().trim().min(3).max(253),
+  appPassword: z.string().trim().min(4).max(200),
+  /** PDS host for self-hosted accounts; defaults to bsky.social. */
+  service: z.string().trim().url().optional(),
+});
+export type ConnectBlueskyAccountInput = z.infer<
+  typeof connectBlueskyAccountInputSchema
+>;
+
+/** Other people's posts: search results or the home timeline. */
+export const socialDiscoverPostsQuerySchema = z.object({
+  platform: z.literal("bluesky"),
+  accountKind: socialPlannedPostAccountKindSchema,
+  /** Search text; omit for the account's following timeline. */
+  q: z.string().trim().max(200).optional(),
+  cursor: z.string().max(500).optional(),
+});
+export const socialDiscoverPostsListSchema = z.object({
+  source: z.literal("live"),
+  platform: z.literal("bluesky"),
+  posts: z.array(socialFeedPostSchema),
+  cursor: z.string().nullable(),
+});
+export type SocialDiscoverPostsQuery = z.infer<
+  typeof socialDiscoverPostsQuerySchema
+>;
+export type SocialDiscoverPostsList = z.infer<
+  typeof socialDiscoverPostsListSchema
+>;
+
+export const socialNotificationSchema = z.object({
+  id: z.string().min(1),
+  reason: z.enum([
+    "like",
+    "repost",
+    "follow",
+    "mention",
+    "reply",
+    "quote",
+    "other",
+  ]),
+  authorName: z.string(),
+  authorHandle: z.string(),
+  authorAvatarUrl: z.string().nullable(),
+  /** Text of the reply / mention / quote, when there is one. */
+  body: z.string().nullable(),
+  /** Feed post id the notification is about, when there is one. */
+  postId: z.string().nullable(),
+  createdAt: z.string(),
+  read: z.boolean(),
+});
+export const socialNotificationsListSchema = z.object({
+  source: z.literal("live"),
+  platform: z.literal("bluesky"),
+  notifications: z.array(socialNotificationSchema),
+});
+export type SocialNotification = z.infer<typeof socialNotificationSchema>;
+export type SocialNotificationsList = z.infer<
+  typeof socialNotificationsListSchema
+>;
+
+export const socialSuggestedProfileSchema = z.object({
+  id: z.string().min(1),
+  name: z.string(),
+  handle: z.string(),
+  bio: z.string().nullable(),
+  avatarUrl: z.string().nullable(),
+  following: z.boolean(),
+});
+export const socialTrendingTopicSchema = z.object({
+  id: z.string().min(1),
+  title: z.string(),
+  /** Short context line (category or summary). */
+  description: z.string().nullable(),
+  url: z.string().nullable(),
+});
+export const socialDiscoverSummarySchema = z.object({
+  source: z.literal("live"),
+  platform: z.literal("bluesky"),
+  suggestions: z.array(socialSuggestedProfileSchema),
+  trending: z.array(socialTrendingTopicSchema),
+});
+export type SocialSuggestedProfile = z.infer<
+  typeof socialSuggestedProfileSchema
+>;
+export type SocialTrendingTopic = z.infer<typeof socialTrendingTopicSchema>;
+export type SocialDiscoverSummary = z.infer<
+  typeof socialDiscoverSummarySchema
+>;
+
+export const socialFollowInputSchema = z.object({
+  platform: z.literal("bluesky"),
+  accountKind: socialPlannedPostAccountKindSchema,
+  /** Profile id (DID) to follow or unfollow. */
+  profileId: z.string().min(1),
+});
 
 const c = initContract();
 
