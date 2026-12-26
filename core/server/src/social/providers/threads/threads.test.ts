@@ -27,7 +27,7 @@ describe("threads", () => {
       },
       AUTHOR,
       "personal",
-      { likes: 3, replies: 2, reposts: 1, quotes: 1 },
+      { likes: 3, replies: 2, reposts: 1, quotes: 1, views: 90 },
     );
     assert.equal(post.id, "threads:55");
     assert.equal(post.imageUrl, "https://cdn/1.jpg");

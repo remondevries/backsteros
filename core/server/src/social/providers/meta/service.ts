@@ -9,6 +9,14 @@ import type {
   SocialNotificationsList,
 } from "@backsteros/contracts";
 
+import {
+  dailySeriesFrom,
+  insightWindows,
+  mergeSeries,
+  type AccountInsights,
+  type DailySeries,
+  type InsightsBody,
+} from "../account-insights.js";
 import { buildBasicAnalytics } from "../basic-analytics.js";
 import { publicImageUrl, type PostImage } from "../publish-images.js";
 import { MetaApiError, metaGraph } from "./client.js";
@@ -379,25 +387,90 @@ export async function deleteMetaComment(workspaceId: string, input: Input & { co
   return { deleted: true as const };
 }
 
+/** One insights metric over the period and the one before (null when Meta refuses it). */
+async function metaDaily(
+  target: MetaTarget,
+  metric: string,
+  days: number,
+  now: Date,
+  extra: Record<string, string> = {},
+): Promise<DailySeries | null> {
+  const parts = await Promise.all(
+    insightWindows(days, now).map(window =>
+      metaGraph
+        .get<InsightsBody>(`${target.objectId}/insights`, { metric, period: "day", ...extra, ...window }, target.auth)
+        .then(body => dailySeriesFrom(body, metric))
+        .catch(() => null),
+    ),
+  );
+  return mergeSeries(parts);
+}
+
+async function metaAccountInsights(target: MetaTarget, days: number, now: Date): Promise<AccountInsights> {
+  if (target.platform === "facebook") {
+    const [views, reach, follows] = await Promise.all([
+      metaDaily(target, "page_media_view", days, now),
+      metaDaily(target, "page_total_media_view_unique", days, now),
+      metaDaily(target, "page_daily_follows_unique", days, now),
+    ]);
+    return { views, reach, reachLabel: "Viewers", followerGains: follows };
+  }
+  const [reach, follows] = await Promise.all([
+    metaDaily(target, "reach", days, now, { metric_type: "time_series" }),
+    metaDaily(target, "follower_count", days, now),
+  ]);
+  return { reach, reachLabel: "Accounts reached", followerGains: follows };
+}
+
+/** Views per Instagram post (media insights), for posts in the period. */
+async function instagramPostViews(target: MetaTarget, postIds: readonly string[]): Promise<Map<string, number>> {
+  const views = new Map<string, number>();
+  await Promise.all(
+    postIds.slice(0, 25).map(async postId => {
+      const id = metaObjectId("instagram", postId);
+      if (!id) return;
+      try {
+        const body = await metaGraph.get<{ data?: Array<{ name: string; values?: Array<{ value?: number }>; total_value?: { value?: number } }> }>(
+          `${id}/insights`,
+          { metric: "views" },
+          target.auth,
+        );
+        const entry = body.data?.find(item => item.name === "views");
+        const value = entry?.total_value?.value ?? entry?.values?.[0]?.value;
+        if (typeof value === "number") views.set(postId, value);
+      } catch {
+        /* older posts or stories without insights */
+      }
+    }),
+  );
+  return views;
+}
+
 export async function getMetaAnalytics(
   workspaceId: string,
   query: Input & { period: "7d" | "30d" },
   now = new Date(),
 ): Promise<SocialAnalyticsSnapshot> {
   const target = await metaTargetFor(workspaceId, query.platform, query.accountKind);
-  const posts = await loadPosts(target, 100);
+  const days = query.period === "30d" ? 30 : 7;
+  const [posts, account] = await Promise.all([loadPosts(target, 100), metaAccountInsights(target, days, now)]);
+  const since = now.getTime() - days * 24 * 60 * 60 * 1000;
+  const recent = posts.filter(post => Date.parse(post.createdAt) >= since).map(post => post.id);
+  const postViews = query.platform === "instagram" ? await instagramPostViews(target, recent) : new Map<string, number>();
   return buildBasicAnalytics({
     platform: query.platform,
     platformLabel: LABEL[query.platform],
     accountKind: query.accountKind,
     period: query.period,
     followers: target.account.followersCount ?? 0,
+    account,
     now,
     posts: posts.map(post => ({
       postId: post.id,
       title: post.body,
       createdAt: post.createdAt,
       interactions: post.likeCount + post.replyCount + post.repostCount,
+      impressions: postViews.get(post.id) ?? null,
     })),
   });
 }

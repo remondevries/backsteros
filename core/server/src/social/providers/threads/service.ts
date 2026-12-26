@@ -10,6 +10,7 @@ import type {
   SocialNotificationsList,
 } from "@backsteros/contracts";
 
+import { dailySeriesFrom, insightWindows, mergeSeries, type DailySeries, type InsightsBody } from "../account-insights.js";
 import { buildBasicAnalytics } from "../basic-analytics.js";
 import { publicImageUrl, type PostImage } from "../publish-images.js";
 import { ThreadsApiError, threadsGraph } from "./client.js";
@@ -48,7 +49,7 @@ export type ThreadsMediaNode = {
   children?: { data?: Array<{ media_type?: string; media_url?: string; thumbnail_url?: string }> };
 };
 
-type Counts = { likes: number; replies: number; reposts: number; quotes: number };
+type Counts = { likes: number; replies: number; reposts: number; quotes: number; views: number | null };
 
 function imageOf(node: ThreadsMediaNode): string | null {
   if (node.media_type === "VIDEO") return node.thumbnail_url ?? null;
@@ -90,21 +91,48 @@ async function countsFor(target: ThreadsTarget, id: string): Promise<Counts | nu
   try {
     const body = await threadsGraph.get<{ data?: Array<{ name: string; values?: Array<{ value?: number }> }> }>(
       `${id}/insights`,
-      { metric: "likes,replies,reposts,quotes" },
+      { metric: "views,likes,replies,reposts,quotes" },
       target.token,
     );
     const metric = (name: string) => body.data?.find(entry => entry.name === name)?.values?.[0]?.value ?? 0;
-    return { likes: metric("likes"), replies: metric("replies"), reposts: metric("reposts"), quotes: metric("quotes") };
+    const views = body.data?.find(entry => entry.name === "views")?.values?.[0]?.value;
+    return {
+      likes: metric("likes"),
+      replies: metric("replies"),
+      reposts: metric("reposts"),
+      quotes: metric("quotes"),
+      views: typeof views === "number" ? views : null,
+    };
   } catch {
     return null;
   }
 }
 
-async function loadPosts(target: ThreadsTarget, limit = 25): Promise<SocialFeedPost[]> {
+async function loadCountedPosts(target: ThreadsTarget, limit: number, counted: number) {
   const body = await threadsGraph.get<{ data?: ThreadsMediaNode[] }>("me/threads", { fields: POST_FIELDS, limit }, target.token);
   const nodes = (body.data ?? []).filter(node => node.media_type !== "REPOST_FACADE");
-  const counts = await Promise.all(nodes.map((node, index) => (index < COUNTED_POSTS ? countsFor(target, node.id) : null)));
-  return nodes.map((node, index) => threadsToFeedPost(node, target.account, target.accountKind, counts[index] ?? null));
+  const counts = await Promise.all(nodes.map((node, index) => (index < counted ? countsFor(target, node.id) : null)));
+  return nodes.map((node, index) => ({
+    post: threadsToFeedPost(node, target.account, target.accountKind, counts[index] ?? null),
+    views: counts[index]?.views ?? null,
+  }));
+}
+
+async function loadPosts(target: ThreadsTarget, limit = 25): Promise<SocialFeedPost[]> {
+  return (await loadCountedPosts(target, limit, COUNTED_POSTS)).map(entry => entry.post);
+}
+
+/** Profile views per day (Threads' account-level views). */
+async function threadsProfileViews(target: ThreadsTarget, days: number, now: Date): Promise<DailySeries | null> {
+  const parts = await Promise.all(
+    insightWindows(days, now).map(window =>
+      threadsGraph
+        .get<InsightsBody>(`${target.userId}/threads_insights`, { metric: "views", ...window }, target.token)
+        .then(body => dailySeriesFrom(body, "views"))
+        .catch(() => null),
+    ),
+  );
+  return mergeSeries(parts);
 }
 
 export async function listThreadsFeedPosts(workspaceId: string, query: { accountKind: AccountKind }): Promise<SocialFeedList> {
@@ -279,7 +307,11 @@ export async function getThreadsAnalytics(
   now = new Date(),
 ): Promise<SocialAnalyticsSnapshot> {
   const target = await threadsTargetFor(workspaceId, query.accountKind);
-  const posts = await loadPosts(target, 25);
+  const days = query.period === "30d" ? 30 : 7;
+  const [entries, profileViews] = await Promise.all([
+    loadCountedPosts(target, 25, 25),
+    threadsProfileViews(target, days, now),
+  ]);
   return buildBasicAnalytics({
     platform: "threads",
     platformLabel: "Threads",
@@ -287,11 +319,13 @@ export async function getThreadsAnalytics(
     period: query.period,
     followers: target.account.followersCount ?? 0,
     now,
-    posts: posts.map(post => ({
+    account: { reach: profileViews, reachLabel: "Profile views" },
+    posts: entries.map(({ post, views }) => ({
       postId: post.id,
       title: post.body,
       createdAt: post.createdAt,
       interactions: post.likeCount + post.replyCount + post.repostCount,
+      impressions: views,
     })),
   });
 }
