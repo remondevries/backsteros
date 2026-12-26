@@ -18,6 +18,8 @@
 #                                 box has no cloud-core compose.
 #   REMOTE_COMPOSE_DIR=/root/backsteros/deploy/cloud
 #   SKIP_PROOF=1          — skip prove-crm-powersync-leader after deploy
+#   KEEP_IMAGES=3         — backsteros-cloud images kept on the VPS besides :latest
+#                           (older ones are removed after a successful deploy)
 #   SKIP_BUILD=1          — reuse existing backsteros-cloud:latest image
 #   SKIP_DEPLOY_CHECK=1   — skip `pnpm deploy:check --only=cloud` at the end
 set -euo pipefail
@@ -97,6 +99,13 @@ IMAGE_TAG="${IMAGE_COMMIT:0:12}"
 [[ "$IMAGE_DIRTY" == "1" ]] && IMAGE_TAG="${IMAGE_TAG}-dirty"
 docker tag backsteros-cloud:latest "backsteros-cloud:${IMAGE_TAG}"
 
+# A full disk breaks the image load and every database write on the host; stop early instead.
+FREE_KB="$(ssh "$CLOUD_SSH_HOST" "df -Pk / | awk 'NR==2 {print \$4}'")"
+if [[ -n "$FREE_KB" && "$FREE_KB" -lt 5242880 ]]; then
+  echo "error: ${CLOUD_SSH_HOST} has less than 5 GB free on / ($(( FREE_KB / 1048576 )) GB). Free space first (old backsteros-cloud images: docker images backsteros-cloud)." >&2
+  exit 1
+fi
+
 echo "==> Loading backsteros-cloud:${IMAGE_TAG} on ${CLOUD_SSH_HOST}…"
 docker save backsteros-cloud:latest "backsteros-cloud:${IMAGE_TAG}" | ssh "$CLOUD_SSH_HOST" 'docker load'
 
@@ -170,5 +179,22 @@ if [[ "${SKIP_DEPLOY_CHECK:-0}" != "1" ]]; then
   echo "==> deploy:check (cloud)…"
   CLOUD_CORE_URL="$CLOUD_BASE" node scripts/deploy-check.mjs --only=cloud
 fi
+
+echo "==> Removing old backsteros-cloud images (keeping latest and the ${KEEP_IMAGES:-3} newest)…"
+# Only this repo's images; docker refuses any image a container still uses.
+ssh "$CLOUD_SSH_HOST" "bash -s -- '${KEEP_IMAGES:-3}'" <<'REMOTE' || echo "warning: old image cleanup failed; check disk space on the host" >&2
+set -euo pipefail
+KEEP="$1"
+docker images backsteros-cloud --format '{{.CreatedAt}}|{{.Tag}}' \
+  | grep -v '|latest$' \
+  | sort -r \
+  | tail -n +"$((KEEP + 1))" \
+  | cut -d'|' -f2 \
+  | while read -r tag; do
+      docker rmi "backsteros-cloud:${tag}" >/dev/null 2>&1 && echo "  removed ${tag}" || echo "  kept ${tag} (in use)"
+    done
+docker image prune -f >/dev/null 2>&1 || true
+df -h / | awk 'NR==2 {print "  disk: " $3 " used, " $4 " free (" $5 ")"}'
+REMOTE
 
 echo "==> Deploy complete (backsteros-cloud:${IMAGE_TAG}). Roll back with: $0 --rollback=<previous-tag>"
