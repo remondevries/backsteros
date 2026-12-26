@@ -116,6 +116,8 @@ import {
   listThreadsNotifications,
   publishThreadsPost,
   updateThreadsSettings,
+  listThreadsDiscoverPosts,
+  threadsDiscoverSummary,
 } from "../social/providers/threads/index.js";
 import { MAX_POST_VIDEO_BYTES, PostVideoError } from "../social/providers/publish-video.js";
 import {
@@ -1297,6 +1299,8 @@ export function registerSocialRoutes(app: Hono) {
             ? await listDevnullDiscoverPosts(auth.workspaceId, rest)
           : platform === "instagram"
             ? await metaService.listInstagramDiscoverPosts(auth.workspaceId, rest)
+          : platform === "threads"
+            ? await listThreadsDiscoverPosts(auth.workspaceId, rest)
             : await listBlueskyDiscoverPosts(auth.workspaceId, rest),
       );
     } catch (error) {
@@ -1326,6 +1330,8 @@ export function registerSocialRoutes(app: Hono) {
             ? await getDevnullDiscoverSummary(auth.workspaceId, input)
           : platform.data === "instagram"
             ? metaService.instagramDiscoverSummary()
+          : platform.data === "threads"
+            ? threadsDiscoverSummary()
             : await getBlueskyDiscoverSummary(auth.workspaceId, input),
       );
     } catch (error) {
@@ -1391,8 +1397,9 @@ export function registerSocialRoutes(app: Hono) {
       }
       try {
         const follow = action === "follow";
-        if (parsed.data.platform === "instagram") {
-          return c.json({ error: "Instagram doesn't let apps follow accounts. Open the profile on Instagram.", code: "not_supported" }, 400);
+        if (parsed.data.platform === "instagram" || parsed.data.platform === "threads") {
+          const label = parsed.data.platform === "instagram" ? "Instagram" : "Threads";
+          return c.json({ error: `${label} doesn't let apps follow accounts. Open the profile on ${label}.`, code: "not_supported" }, 400);
         }
         const run =
           parsed.data.platform === "mastodon"

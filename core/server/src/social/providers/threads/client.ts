@@ -12,6 +12,9 @@ export const THREADS_SCOPES = [
   "threads_manage_replies",
   "threads_manage_insights",
   "threads_delete",
+  "threads_keyword_search",
+  "threads_profile_discovery",
+  "threads_manage_mentions",
 ] as const;
 
 export class ThreadsApiError extends Error {

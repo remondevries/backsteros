@@ -59,3 +59,16 @@ describe("threads", () => {
     assert.equal(threadsErrorFrom(500, null).status, 502);
   });
 });
+
+import { threadsSearchPost as searchPost } from "./discover.js";
+
+it("Threads search results: others' posts aren't own, own handle is", () => {
+  const other = searchPost(
+    { id: "123", text: "hello", username: "ana", permalink: "https://www.threads.net/@ana/post/x", timestamp: "2026-12-26T10:00:00Z" },
+    { accountKind: "personal", ownHandle: "me" },
+  );
+  assert.equal(other.id, "threads:123");
+  assert.equal(other.own, false);
+  assert.equal(other.authorHandle, "ana");
+  assert.equal(searchPost({ id: "124", username: "ME" }, { accountKind: "personal", ownHandle: "me" }).own, true);
+});
