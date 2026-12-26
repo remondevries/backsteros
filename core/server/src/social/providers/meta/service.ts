@@ -552,7 +552,7 @@ export async function listInstagramDiscoverPosts(
       )
       .catch((error: unknown) => {
         if (error instanceof MetaApiError && error.status < 500 && ![401, 403, 429].includes(error.status)) {
-          throw new MetaApiError(404, `No public business or creator account @${username} on Instagram`, "not_found");
+          throw new MetaApiError(404, `Instagram couldn't show @${username}: ${error.message}`, "not_found");
         }
         throw error;
       });
