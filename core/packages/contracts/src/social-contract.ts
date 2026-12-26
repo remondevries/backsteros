@@ -1240,3 +1240,63 @@ export type UpdateMetaSettingsInput = z.infer<typeof updateMetaSettingsInputSche
 export type MetaAuthorizeInput = z.infer<typeof metaAuthorizeInputSchema>;
 export type MetaCallbackInput = z.infer<typeof metaCallbackInputSchema>;
 export type MetaAssignInput = z.infer<typeof metaAssignInputSchema>;
+
+/** Direct LinkedIn (your own LinkedIn app). What a bundle posts as. */
+export const linkedInTargetSchema = z.discriminatedUnion("type", [
+  z.object({ type: z.literal("member") }),
+  z.object({ type: z.literal("organization"), organizationId: z.string().regex(/^\d{1,20}$/) }),
+]);
+
+export const linkedInOrganizationSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  logoUrl: z.string().nullable(),
+});
+
+export const linkedInSettingsSchema = z.object({
+  appConfigured: z.boolean(),
+  clientId: z.string().nullable(),
+  clientSecretPreview: z.string().nullable(),
+  /** Community Management API approved: sign-in asks for company pages. */
+  organizationsEnabled: z.boolean(),
+  signedIn: z.boolean(),
+  memberName: z.string().nullable(),
+  memberAvatarUrl: z.string().nullable(),
+  tokenExpiresAt: z.string().nullable(),
+  organizations: z.array(linkedInOrganizationSchema),
+  assignments: z.object({
+    personal: linkedInTargetSchema.nullable(),
+    business: linkedInTargetSchema.nullable(),
+  }),
+  scopes: z.array(z.string()),
+  apiVersion: z.string(),
+});
+
+export const updateLinkedInSettingsInputSchema = z
+  .object({
+    clientId: z.string().trim().min(6).max(64).optional(),
+    clientSecret: z.string().trim().min(8).max(256).optional(),
+    organizationsEnabled: z.boolean().optional(),
+  })
+  .refine((value) => Object.keys(value).length > 0, { message: "Nothing to update" });
+
+export const linkedInAuthorizeInputSchema = z.object({
+  redirectUri: z.string().url().max(500),
+});
+
+export const linkedInCallbackInputSchema = z.object({
+  code: z.string().min(1).max(2000),
+  state: z.string().min(1).max(200),
+});
+
+export const linkedInAssignInputSchema = z.object({
+  accountKind: socialPlannedPostAccountKindSchema,
+  target: linkedInTargetSchema.nullable(),
+});
+
+export type LinkedInTarget = z.infer<typeof linkedInTargetSchema>;
+export type LinkedInOrganization = z.infer<typeof linkedInOrganizationSchema>;
+export type LinkedInSettings = z.infer<typeof linkedInSettingsSchema>;
+export type UpdateLinkedInSettingsInput = z.infer<typeof updateLinkedInSettingsInputSchema>;
+export type LinkedInCallbackInput = z.infer<typeof linkedInCallbackInputSchema>;
+export type LinkedInAssignInput = z.infer<typeof linkedInAssignInputSchema>;

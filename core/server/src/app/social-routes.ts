@@ -28,6 +28,10 @@ import {
   metaAuthorizeInputSchema,
   metaCallbackInputSchema,
   updateMetaSettingsInputSchema,
+  linkedInAssignInputSchema,
+  linkedInAuthorizeInputSchema,
+  linkedInCallbackInputSchema,
+  updateLinkedInSettingsInputSchema,
   socialDiscoverPostsQuerySchema,
   socialFollowInputSchema,
   socialPlannedPostAccountKindSchema,
@@ -64,6 +68,19 @@ import {
   signOutMeta,
   updateMetaSettings,
 } from "../social/providers/meta/index.js";
+import {
+  LinkedInApiError,
+  assignLinkedIn,
+  authorizeLinkedIn,
+  completeLinkedInCallback,
+  deleteLinkedInPost,
+  disconnectLinkedInAccount,
+  getLinkedInSettings,
+  linkedInTargetFor,
+  publishLinkedInPost,
+  signOutLinkedIn,
+  updateLinkedInSettings,
+} from "../social/providers/linkedin/index.js";
 
 import {
   createSocialPlannedPost,
@@ -170,7 +187,8 @@ export function registerSocialRoutes(app: Hono) {
       try {
         if (
           (await disconnectBlueskyAccount(auth.workspaceId, accountId)) ||
-          (await disconnectMetaAccount(auth.workspaceId, accountId))
+          (await disconnectMetaAccount(auth.workspaceId, accountId)) ||
+          (await disconnectLinkedInAccount(auth.workspaceId, accountId))
         ) {
           return c.json(await getSocialSettings(auth.workspaceId));
         }
@@ -269,9 +287,18 @@ export function registerSocialRoutes(app: Hono) {
     }
     try {
       const images = decodePostImages(parsed.data.images);
+      // Direct LinkedIn when the bundle has it; polls and reshares are Zernio's.
+      if (
+        parsed.data.platform === "linkedin" &&
+        !parsed.data.poll &&
+        !parsed.data.reshareUrl &&
+        (await linkedInTargetFor(auth.workspaceId, parsed.data.accountKind))
+      ) {
+        return c.json(await publishLinkedInPost(auth.workspaceId, { ...parsed.data, images }));
+      }
       if (images.length && parsed.data.platform === "linkedin") {
         return c.json(
-          { error: "Image upload isn't available for LinkedIn yet", code: "bad_request" },
+          { error: "Images for LinkedIn need the direct LinkedIn connection (Settings → LinkedIn)", code: "bad_request" },
           400,
         );
       }
@@ -409,6 +436,10 @@ export function registerSocialRoutes(app: Hono) {
       );
     }
     try {
+      // Posts made through direct LinkedIn carry a `linkedin:` id.
+      if (parsed.data.platform === "linkedin" && parsed.data.postId.startsWith("linkedin:")) {
+        return c.json(await deleteLinkedInPost(auth.workspaceId, parsed.data));
+      }
       return c.json((parsed.data.platform === "bluesky"
           ? await deleteBlueskyPost(auth.workspaceId, parsed.data)
           : isMetaPlatform(parsed.data.platform)
@@ -727,6 +758,85 @@ export function registerSocialRoutes(app: Hono) {
     }
   });
 
+  app.get("/api/v1/settings/social/linkedin", async (c) => {
+    const auth = getAuth(c);
+    if (!can(auth, "settings:read")) return c.json(forbidden(), 403);
+    try {
+      return c.json(await getLinkedInSettings(auth.workspaceId));
+    } catch (error) {
+      return socialError(c, error);
+    }
+  });
+
+  app.patch("/api/v1/settings/social/linkedin", async (c) => {
+    const auth = getAuth(c);
+    if (!can(auth, "settings:write")) return c.json(forbidden(), 403);
+    const parsed = updateLinkedInSettingsInputSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) {
+      return c.json(
+        { error: parsed.error.issues[0]?.message ?? "Invalid LinkedIn settings", code: "bad_request" },
+        400,
+      );
+    }
+    try {
+      return c.json(await updateLinkedInSettings(auth.workspaceId, parsed.data));
+    } catch (error) {
+      return socialError(c, error);
+    }
+  });
+
+  app.post("/api/v1/settings/social/linkedin/authorize", async (c) => {
+    const auth = getAuth(c);
+    if (!can(auth, "settings:write")) return c.json(forbidden(), 403);
+    const parsed = linkedInAuthorizeInputSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) {
+      return c.json({ error: "Invalid redirect URL", code: "bad_request" }, 400);
+    }
+    try {
+      return c.json(await authorizeLinkedIn(auth.workspaceId, parsed.data.redirectUri));
+    } catch (error) {
+      return socialError(c, error);
+    }
+  });
+
+  app.post("/api/v1/settings/social/linkedin/callback", async (c) => {
+    const auth = getAuth(c);
+    if (!can(auth, "settings:write")) return c.json(forbidden(), 403);
+    const parsed = linkedInCallbackInputSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) {
+      return c.json({ error: "Invalid LinkedIn sign-in response", code: "bad_request" }, 400);
+    }
+    try {
+      return c.json(await completeLinkedInCallback(auth.workspaceId, parsed.data));
+    } catch (error) {
+      return socialError(c, error);
+    }
+  });
+
+  app.post("/api/v1/settings/social/linkedin/assign", async (c) => {
+    const auth = getAuth(c);
+    if (!can(auth, "settings:write")) return c.json(forbidden(), 403);
+    const parsed = linkedInAssignInputSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) {
+      return c.json({ error: "Invalid LinkedIn account choice", code: "bad_request" }, 400);
+    }
+    try {
+      return c.json(await assignLinkedIn(auth.workspaceId, parsed.data));
+    } catch (error) {
+      return socialError(c, error);
+    }
+  });
+
+  app.post("/api/v1/settings/social/linkedin/sign-out", async (c) => {
+    const auth = getAuth(c);
+    if (!can(auth, "settings:write")) return c.json(forbidden(), 403);
+    try {
+      return c.json(await signOutLinkedIn(auth.workspaceId));
+    } catch (error) {
+      return socialError(c, error);
+    }
+  });
+
   app.post("/api/v1/settings/social/bluesky", async (c) => {
     const auth = getAuth(c);
     if (!can(auth, "settings:write")) return c.json(forbidden(), 403);
@@ -878,7 +988,11 @@ function rejectBlueskyEdit(): never {
 }
 
 function socialError(c: Context, error: unknown) {
-  if (error instanceof BlueskyApiError || error instanceof MetaApiError) {
+  if (
+    error instanceof BlueskyApiError ||
+    error instanceof MetaApiError ||
+    error instanceof LinkedInApiError
+  ) {
     const status =
       error.status === 401 ||
       error.status === 403 ||

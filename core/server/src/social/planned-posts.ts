@@ -21,6 +21,7 @@ import {
   plannedPostTargetsLinkedIn,
   syncPlannedPostScheduleToZernio,
 } from "./providers/zernio/planned-schedule.js";
+import { hasDirectLinkedIn } from "./providers/linkedin/store.js";
 import {
   LOCAL_PLANNED_PROVIDER,
   normalizeSocialPlannedPlatforms,
@@ -34,6 +35,11 @@ export {
 } from "./planned-posts-map.js";
 
 type PlannedRow = typeof socialPosts.$inferSelect;
+
+/** True when Zernio holds this planned post's LinkedIn schedule. */
+export function plannedPostScheduledOnZernio(engagement: unknown): boolean {
+  return Boolean(parseZernioPostIdFromEngagement(engagement));
+}
 
 async function loadPlannedRow(
   workspaceId: string,
@@ -117,8 +123,12 @@ async function syncAndBuildEngagement(input: {
     geoCountries: input.geoCountries,
   });
   const prevZernioId = parseZernioPostIdFromEngagement(withExtras);
-  const needsRemote =
-    plannedPostTargetsLinkedIn(input.platforms) || Boolean(prevZernioId);
+  // Direct LinkedIn bundles are published by core (planned-publish.ts), not
+  // Zernio. A post Zernio already holds stays there until it's unscheduled.
+  const linkedInViaZernio =
+    plannedPostTargetsLinkedIn(input.platforms) &&
+    !(await hasDirectLinkedIn(input.workspaceId, input.accountKind));
+  const needsRemote = linkedInViaZernio || Boolean(prevZernioId);
   if (!needsRemote) {
     return engagementWithZernioPostId(withExtras, null);
   }

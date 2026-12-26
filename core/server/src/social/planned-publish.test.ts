@@ -2,22 +2,26 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import { parseDirectPublish } from "./planned-posts-map.js";
-import { mergeResults, platformsToPublish, publishState, type PublishResult } from "./planned-publish.js";
+import { directTargets, mergeResults, platformsToPublish, publishState, type PublishResult } from "./planned-publish.js";
 
 const ok = (platform: string): PublishResult => ({ platform, ok: true, postId: `${platform}:1`, error: null });
 const failed = (platform: string): PublishResult => ({ platform, ok: false, postId: null, error: "nope" });
 
 describe("planned post publishing", () => {
-  it("publishes direct platforms only, skipping ones that already went out", () => {
-    assert.deepEqual(platformsToPublish(["linkedin", "bluesky", "instagram", "x"], []), ["bluesky", "instagram"]);
+  it("publishes direct platforms only, LinkedIn only when it's direct", () => {
+    assert.deepEqual(directTargets(["linkedin", "bluesky", "instagram", "x"], false), ["bluesky", "instagram"]);
+    assert.deepEqual(directTargets(["linkedin", "bluesky", "bluesky"], true), ["linkedin", "bluesky"]);
+    assert.deepEqual(directTargets(["linkedin"], false), []);
+  });
+
+  it("skips platforms that already went out", () => {
     assert.deepEqual(platformsToPublish(["bluesky", "instagram"], [ok("bluesky"), failed("instagram")]), [
       "instagram",
     ]);
-    assert.deepEqual(platformsToPublish(["linkedin"], []), []);
   });
 
   it("works out done, partial and failed over the direct platforms", () => {
-    assert.equal(publishState(["linkedin", "bluesky"], [ok("bluesky")]), "done");
+    assert.equal(publishState(["bluesky"], [ok("bluesky")]), "done");
     assert.equal(publishState(["bluesky", "facebook"], [ok("bluesky"), failed("facebook")]), "partial");
     assert.equal(publishState(["facebook"], [failed("facebook")]), "failed");
   });

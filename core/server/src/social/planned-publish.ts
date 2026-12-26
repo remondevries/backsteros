@@ -1,7 +1,7 @@
 /**
  * Publishes scheduled Network posts to the direct providers (Bluesky,
- * Facebook, Instagram) when their time comes. LinkedIn is scheduled through
- * Zernio and isn't touched here.
+ * Facebook, Instagram, and LinkedIn for bundles connected directly) when
+ * their time comes. LinkedIn through Zernio is scheduled there instead.
  *
  * social_posts isn't replicated, so each planned post lives on one core and
  * that core publishes it. A row is claimed with one conditional UPDATE, so a
@@ -16,10 +16,12 @@ import { appendOpsLog } from "../lib/ops-log-buffer.js";
 import { parseStoredSocialPostMedia, readSocialPostMediaBytes } from "./planned-post-media.js";
 import { LOCAL_PLANNED_PROVIDER, parseDirectPublish } from "./planned-posts-map.js";
 import { publishBlueskyPost } from "./providers/bluesky/index.js";
+import { hasDirectLinkedIn, publishLinkedInPost } from "./providers/linkedin/index.js";
+import { plannedPostScheduledOnZernio } from "./planned-posts.js";
 import { publishMetaPost } from "./providers/meta/service.js";
 import { MAX_POST_IMAGES, type PostImage } from "./providers/publish-images.js";
 
-export const DIRECT_PLANNED_PLATFORMS = ["bluesky", "facebook", "instagram"] as const;
+export const DIRECT_PLANNED_PLATFORMS = ["bluesky", "facebook", "instagram", "linkedin"] as const;
 type DirectPlatform = (typeof DIRECT_PLANNED_PLATFORMS)[number];
 
 /** Posts more than this late are left alone (the core was off too long). */
@@ -36,18 +38,25 @@ function isDirect(platform: string): platform is DirectPlatform {
   return (DIRECT_PLANNED_PLATFORMS as readonly string[]).includes(platform);
 }
 
+/**
+ * Platforms core publishes for this post: the direct ones, plus LinkedIn
+ * when the bundle posts to it directly.
+ */
+export function directTargets(targets: readonly string[], linkedInDirect: boolean): DirectPlatform[] {
+  return [...new Set(targets)].filter(isDirect).filter(platform => platform !== "linkedin" || linkedInDirect);
+}
+
 /** Direct platforms still to publish: targets minus earlier successes. */
-export function platformsToPublish(targets: readonly string[], previous: readonly PublishResult[]): DirectPlatform[] {
+export function platformsToPublish(direct: readonly DirectPlatform[], previous: readonly PublishResult[]): DirectPlatform[] {
   const done = new Set(previous.filter(result => result.ok).map(result => result.platform));
-  return [...new Set(targets)].filter(isDirect).filter(platform => !done.has(platform));
+  return direct.filter(platform => !done.has(platform));
 }
 
 /** Overall state once every direct platform has an answer. */
 export function publishState(
-  targets: readonly string[],
+  direct: readonly DirectPlatform[],
   results: readonly PublishResult[],
 ): "done" | "partial" | "failed" {
-  const direct = [...new Set(targets)].filter(isDirect);
   const ok = direct.filter(platform => results.some(result => result.platform === platform && result.ok));
   if (ok.length === direct.length) return "done";
   return ok.length ? "partial" : "failed";
@@ -82,11 +91,11 @@ async function claim(row: Row): Promise<boolean> {
   return (claimed as unknown as unknown[]).length > 0;
 }
 
-async function finish(row: Row, patch: Record<string, unknown>) {
+async function finish(row: Row, patch: Record<string, unknown>, everyTarget: boolean) {
   await db.execute(sql`
     UPDATE social_posts
     SET engagement = jsonb_set(coalesce(engagement, '{}'::jsonb), '{directPublish}', ${JSON.stringify(patch)}::jsonb),
-        status = ${patch.state === "done" && !(row.targetPlatforms ?? []).includes("linkedin") ? "published" : row.status},
+        status = ${patch.state === "done" && everyTarget ? "published" : row.status},
         posted_at = ${patch.state === "done" ? new Date() : row.postedAt},
         updated_at = now()
     WHERE id = ${row.id} AND workspace_id = ${row.workspaceId}
@@ -119,7 +128,9 @@ async function publishTo(row: Row, platform: DirectPlatform, images: PostImage[]
     const result =
       platform === "bluesky"
         ? await publishBlueskyPost(row.workspaceId, { accountKind, body: row.text, firstComment, images })
-        : await publishMetaPost(row.workspaceId, { platform, accountKind, body: row.text, firstComment, images });
+        : platform === "linkedin"
+          ? await publishLinkedInPost(row.workspaceId, { accountKind, body: row.text, firstComment, images })
+          : await publishMetaPost(row.workspaceId, { platform, accountKind, body: row.text, firstComment, images });
     return { platform, ok: true, postId: result.posts[0]?.id ?? null, error: null };
   } catch (error) {
     return { platform, ok: false, postId: null, error: error instanceof Error ? error.message : String(error) };
@@ -128,8 +139,15 @@ async function publishTo(row: Row, platform: DirectPlatform, images: PostImage[]
 
 async function publishRow(row: Row): Promise<void> {
   const targets = row.targetPlatforms ?? [];
+  const accountKind = row.accountKind === "business" ? "business" : "personal";
+  // A post Zernio already scheduled keeps its LinkedIn there.
+  const linkedInDirect =
+    targets.includes("linkedin") &&
+    !plannedPostScheduledOnZernio(row.engagement) &&
+    (await hasDirectLinkedIn(row.workspaceId, accountKind));
+  const direct = directTargets(targets, linkedInDirect);
   const previous = parseDirectPublish(row.engagement)?.results ?? [];
-  const platforms = platformsToPublish(targets, previous);
+  const platforms = platformsToPublish(direct, previous);
   if (!platforms.length || !(await claim(row))) return;
 
   let results: PublishResult[];
@@ -142,8 +160,9 @@ async function publishRow(row: Row): Promise<void> {
     results = platforms.map(platform => ({ platform, ok: false, postId: null, error: message }));
   }
   const merged = mergeResults(previous, results);
-  const state = publishState(targets, merged);
-  await finish(row, { state, finishedAt: new Date().toISOString(), results: merged });
+  const state = publishState(direct, merged);
+  const everyTarget = targets.every(platform => (direct as readonly string[]).includes(platform));
+  await finish(row, { state, finishedAt: new Date().toISOString(), results: merged }, everyTarget);
   appendOpsLog(
     state === "done" ? "info" : "error",
     `planned post ${row.id}: ${state}`,
@@ -170,7 +189,7 @@ export async function publishDuePlannedPosts(now = new Date()): Promise<number> 
         sql`${socialPosts.deletedAt} IS NULL`,
         sql`${socialPosts.scheduledAt} <= ${now}`,
         sql`${socialPosts.scheduledAt} >= ${new Date(now.getTime() - LATE_LIMIT_MS)}`,
-        sql`${socialPosts.targetPlatforms} ?| array['bluesky','facebook','instagram']`,
+        sql`${socialPosts.targetPlatforms} ?| array['bluesky','facebook','instagram','linkedin']`,
         sql`(${socialPosts.engagement}->'directPublish' IS NULL OR ${socialPosts.engagement}->'directPublish'->>'state' = 'retry')`,
       ),
     )
