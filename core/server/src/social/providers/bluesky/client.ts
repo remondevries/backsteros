@@ -42,10 +42,12 @@ async function readError(response: Response): Promise<BlueskyApiError> {
 }
 
 async function xrpcFetch(url: string, init: RequestInit): Promise<Response> {
+  // Uploads get an extra second per MB (a 100 MB video gets about two minutes).
+  const bytes = init.body instanceof Uint8Array ? init.body.byteLength : 0;
   try {
     return await fetch(url, {
       ...init,
-      signal: AbortSignal.timeout(TIMEOUT_MS),
+      signal: AbortSignal.timeout(TIMEOUT_MS + Math.ceil(bytes / 1_000_000) * 1000),
     });
   } catch (error) {
     const message =

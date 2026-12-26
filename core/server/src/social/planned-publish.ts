@@ -21,6 +21,7 @@ import { publishThreadsPost } from "./providers/threads/index.js";
 import { plannedPostScheduledOnZernio } from "./planned-posts.js";
 import { publishMetaPost } from "./providers/meta/service.js";
 import { MAX_POST_IMAGES, type PostImage } from "./providers/publish-images.js";
+import { sniffVideo, type PostVideo } from "./providers/publish-video.js";
 
 export const DIRECT_PLANNED_PLATFORMS = ["bluesky", "facebook", "instagram", "threads", "linkedin"] as const;
 type DirectPlatform = (typeof DIRECT_PLANNED_PLATFORMS)[number];
@@ -121,19 +122,36 @@ async function loadImages(row: Row): Promise<PostImage[]> {
   return images;
 }
 
-async function publishTo(row: Row, platform: DirectPlatform, images: PostImage[]): Promise<PublishResult> {
+/** The post's video (one per post), when it has one. */
+async function loadVideo(row: Row): Promise<PostVideo | null> {
+  const media = parseStoredSocialPostMedia(row.media);
+  const item = media.find(entry => entry.kind === "video");
+  if (!item) return null;
+  const stored = await readSocialPostMediaBytes(media, item.id);
+  if (!stored) throw new Error(`The video of this post is missing (${item.filename ?? item.id})`);
+  const contentType = sniffVideo(stored.bytes);
+  if (!contentType) throw new Error("The video must be MP4 or MOV");
+  return { bytes: stored.bytes, contentType, filename: item.filename ?? `${item.id}.mp4`, storageKey: item.storageKey };
+}
+
+async function publishTo(
+  row: Row,
+  platform: DirectPlatform,
+  images: PostImage[],
+  video: PostVideo | null,
+): Promise<PublishResult> {
   const accountKind = row.accountKind === "business" ? "business" : "personal";
   const engagement = (row.engagement ?? {}) as Record<string, unknown>;
   const firstComment = typeof engagement.firstComment === "string" ? engagement.firstComment : null;
   try {
     const result =
       platform === "bluesky"
-        ? await publishBlueskyPost(row.workspaceId, { accountKind, body: row.text, firstComment, images })
+        ? await publishBlueskyPost(row.workspaceId, { accountKind, body: row.text, firstComment, images, video })
         : platform === "linkedin"
-          ? await publishLinkedInPost(row.workspaceId, { accountKind, body: row.text, firstComment, images })
+          ? await publishLinkedInPost(row.workspaceId, { accountKind, body: row.text, firstComment, images, video })
           : platform === "threads"
-            ? await publishThreadsPost(row.workspaceId, { accountKind, body: row.text, firstComment, images })
-          : await publishMetaPost(row.workspaceId, { platform, accountKind, body: row.text, firstComment, images });
+            ? await publishThreadsPost(row.workspaceId, { accountKind, body: row.text, firstComment, images, video })
+          : await publishMetaPost(row.workspaceId, { platform, accountKind, body: row.text, firstComment, images, video });
     return { platform, ok: true, postId: result.posts[0]?.id ?? null, error: null };
   } catch (error) {
     return { platform, ok: false, postId: null, error: error instanceof Error ? error.message : String(error) };
@@ -155,9 +173,10 @@ async function publishRow(row: Row): Promise<void> {
 
   let results: PublishResult[];
   try {
-    const images = await loadImages(row);
+    const video = await loadVideo(row);
+    const images = video ? [] : await loadImages(row);
     results = [];
-    for (const platform of platforms) results.push(await publishTo(row, platform, images));
+    for (const platform of platforms) results.push(await publishTo(row, platform, images, video));
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     results = platforms.map(platform => ({ platform, ok: false, postId: null, error: message }));

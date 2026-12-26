@@ -87,7 +87,9 @@ async function send<T>(
       const form = new FormData();
       for (const [key, value] of search) form.set(key, value);
       form.set("source", new Blob([file.bytes as BlobPart], { type: file.contentType }), file.filename);
-      response = await fetch(url, { method: "POST", body: form, signal: AbortSignal.timeout(TIMEOUT_MS * 2) });
+      // Uploads get an extra second per MB on top of the usual allowance.
+      const extra = Math.ceil(file.bytes.byteLength / 1_000_000) * 1000;
+      response = await fetch(url, { method: "POST", body: form, signal: AbortSignal.timeout(TIMEOUT_MS * 2 + extra) });
     } else {
       response =
         method === "POST"

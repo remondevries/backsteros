@@ -58,9 +58,9 @@ async function readBody(response: Response): Promise<unknown> {
   }
 }
 
-async function fetchWithTimeout(url: string, init: RequestInit): Promise<Response> {
+async function fetchWithTimeout(url: string, init: RequestInit, timeoutMs = TIMEOUT_MS): Promise<Response> {
   try {
-    return await fetch(url, { ...init, signal: AbortSignal.timeout(TIMEOUT_MS) });
+    return await fetch(url, { ...init, signal: AbortSignal.timeout(timeoutMs) });
   } catch (error) {
     throw new LinkedInApiError(
       502,
@@ -102,6 +102,19 @@ export async function linkedInUpload(token: string, uploadUrl: string, bytes: Ui
     body: bytes as unknown as BodyInit,
   });
   if (!response.ok) throw linkedInErrorFrom(response.status, (await readBody(response)) as ErrorBody | null);
+}
+
+/** One part of a video upload (pre-signed URL); returns the part's ETag. */
+export async function linkedInUploadPart(uploadUrl: string, bytes: Uint8Array): Promise<string> {
+  const response = await fetchWithTimeout(
+    uploadUrl,
+    { method: "PUT", headers: { "content-type": "application/octet-stream" }, body: bytes as unknown as BodyInit },
+    60_000 + Math.ceil(bytes.byteLength / 1_000_000) * 1000,
+  );
+  if (!response.ok) throw linkedInErrorFrom(response.status, (await readBody(response)) as ErrorBody | null);
+  const etag = response.headers.get("etag");
+  if (!etag) throw new LinkedInApiError(502, "LinkedIn didn't confirm a video part", "linkedin_upload");
+  return etag;
 }
 
 /** Code → access token (LinkedIn tokens last 60 days; no refresh for most apps). */

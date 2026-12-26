@@ -212,3 +212,24 @@ export async function readSocialPostMediaBytes(
     return null;
   }
 }
+
+/** Store a post's video (raw bytes from the upload route) as a media item. */
+export async function storeSocialPostVideo(
+  postId: string,
+  bytes: Uint8Array,
+  contentType: "video/mp4" | "video/quicktime",
+  filename: string | null,
+): Promise<StoredSocialPostMedia> {
+  const mediaId = newId();
+  const storageKey = buildSocialPostMediaStorageKey(postId, mediaId, extensionForContentType(contentType));
+  assertPrivateStorageKey("", storageKey);
+  await putObject(storageKey, bytes, contentType);
+  return {
+    id: mediaId,
+    kind: "video",
+    url: socialPlannedPostMediaPath(postId, mediaId),
+    contentType,
+    filename: filename?.trim() || null,
+    storageKey,
+  };
+}

@@ -13,6 +13,7 @@ import type {
 import { dailySeriesFrom, insightWindows, mergeSeries, type DailySeries, type InsightsBody } from "../account-insights.js";
 import { buildBasicAnalytics } from "../basic-analytics.js";
 import { publicImageUrl, type PostImage } from "../publish-images.js";
+import { publicVideoUrl, VIDEO_POLL_MS, VIDEO_PROCESS_TIMEOUT_MS, type PostVideo } from "../publish-video.js";
 import { ThreadsApiError, threadsGraph } from "./client.js";
 import { threadsTargetFor, type AccountKind, type ThreadsTarget } from "./store.js";
 
@@ -178,21 +179,22 @@ export async function listThreadsComments(
   };
 }
 
-async function waitForContainer(target: ThreadsTarget, id: string) {
-  for (let attempt = 0; attempt < 15; attempt += 1) {
+async function waitForContainer(target: ThreadsTarget, id: string, video = false) {
+  const attempts = video ? Math.ceil(VIDEO_PROCESS_TIMEOUT_MS / VIDEO_POLL_MS) : 15;
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
     const status = await threadsGraph.get<{ status?: string; error_message?: string }>(id, { fields: "status,error_message" }, target.token);
     if (status.status === "FINISHED" || status.status === "PUBLISHED") return;
     if (status.status === "ERROR" || status.status === "EXPIRED") {
       throw new ThreadsApiError(400, `Threads couldn't use that post: ${status.error_message ?? status.status}`, "threads_media");
     }
-    await new Promise(resolve => setTimeout(resolve, 2000));
+    await new Promise(resolve => setTimeout(resolve, video ? VIDEO_POLL_MS : 2000));
   }
   throw new ThreadsApiError(504, "Threads is still processing the post. Try again in a minute.", "threads_media_pending");
 }
 
 async function container(target: ThreadsTarget, params: Record<string, string | boolean | undefined>) {
   const created = await threadsGraph.post<{ id: string }>(`${target.userId}/threads`, params, target.token);
-  await waitForContainer(target, created.id);
+  await waitForContainer(target, created.id, params.media_type === "VIDEO");
   return created.id;
 }
 
@@ -202,7 +204,7 @@ async function publishContainer(target: ThreadsTarget, creationId: string): Prom
 
 export async function publishThreadsPost(
   workspaceId: string,
-  input: { accountKind: AccountKind; body: string; firstComment?: string | null; imageUrl?: string | null; images?: readonly PostImage[] },
+  input: { accountKind: AccountKind; body: string; firstComment?: string | null; imageUrl?: string | null; images?: readonly PostImage[]; video?: PostVideo | null },
 ): Promise<PublishSocialPostResult> {
   const target = await threadsTargetFor(workspaceId, input.accountKind);
   const text = input.body.trim();
@@ -214,9 +216,10 @@ export async function publishThreadsPost(
     : input.imageUrl
       ? [input.imageUrl]
       : [];
-  if (!text && !urls.length) throw new ThreadsApiError(400, "Write something to post", "bad_request");
-  const creationId =
-    urls.length === 0
+  if (!text && !urls.length && !input.video) throw new ThreadsApiError(400, "Write something to post", "bad_request");
+  const creationId = input.video
+    ? await container(target, { media_type: "VIDEO", video_url: await publicVideoUrl(input.video, "Threads"), text: text || undefined })
+    : urls.length === 0
       ? await container(target, { media_type: "TEXT", text })
       : urls.length === 1
         ? await container(target, { media_type: "IMAGE", image_url: urls[0], text: text || undefined })

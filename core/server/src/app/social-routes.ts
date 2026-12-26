@@ -101,6 +101,8 @@ import {
   publishThreadsPost,
   updateThreadsSettings,
 } from "../social/providers/threads/index.js";
+import { MAX_POST_VIDEO_BYTES, PostVideoError } from "../social/providers/publish-video.js";
+import { bodyLimit } from "hono/body-limit";
 
 import {
   createSocialPlannedPost,
@@ -108,6 +110,7 @@ import {
   getSocialPlannedPostMediaBytes,
   listSocialPlannedPosts,
   updateSocialPlannedPost,
+  attachSocialPlannedPostVideo,
 } from "../social/planned-posts.js";
 import {
   createSocialFeedComment,
@@ -691,6 +694,32 @@ export function registerSocialRoutes(app: Hono) {
     }
   });
 
+  // Raw video bytes (Content-Type video/mp4 or video/quicktime); ?filename=.
+  app.post(
+    "/api/v1/social/planned-posts/:id/video",
+    bodyLimit({
+      maxSize: MAX_POST_VIDEO_BYTES,
+      onError: (c) => c.json({ error: "Videos must be 100 MB or smaller", code: "too_large" }, 413),
+    }),
+    async (c) => {
+      const auth = getAuth(c);
+      if (!can(auth, "social:write")) return c.json(forbidden(), 403);
+      const id = decodeURIComponent(c.req.param("id"));
+      const bytes = new Uint8Array(await c.req.arrayBuffer());
+      if (!bytes.byteLength) return c.json({ error: "No video was sent", code: "bad_request" }, 400);
+      try {
+        const updated = await attachSocialPlannedPostVideo(auth.workspaceId, id, {
+          bytes,
+          filename: c.req.query("filename")?.slice(0, 200) ?? null,
+        });
+        if (!updated) return c.json(notFound("Planned post"), 404);
+        return c.json(updated);
+      } catch (error) {
+        return socialError(c, error);
+      }
+    },
+  );
+
   app.delete("/api/v1/social/planned-posts/:id", async (c) => {
     const auth = getAuth(c);
     if (!can(auth, "social:write")) return c.json(forbidden(), 403);
@@ -1108,7 +1137,8 @@ function socialError(c: Context, error: unknown) {
     error instanceof BlueskyApiError ||
     error instanceof MetaApiError ||
     error instanceof LinkedInApiError ||
-    error instanceof ThreadsApiError
+    error instanceof ThreadsApiError ||
+    error instanceof PostVideoError
   ) {
     const status =
       error.status === 401 ||

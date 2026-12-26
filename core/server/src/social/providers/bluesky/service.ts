@@ -32,6 +32,7 @@ import { BLUESKY_MAX_GRAPHEMES, buildBlueskyFacets, countGraphemes } from "./ric
 import { buildBasicAnalytics } from "../basic-analytics.js";
 import { blueskyClientFor, upsertBlueskyAccount, type AccountKind } from "./store.js";
 import type { PostImage } from "../publish-images.js";
+import type { PostVideo } from "../publish-video.js";
 
 type Kind = { accountKind: AccountKind };
 
@@ -177,12 +178,21 @@ async function imagesEmbed(client: BlueskyClient, images: readonly PostImage[]) 
   return { embed: { $type: "app.bsky.embed.images", images: uploaded } };
 }
 
+async function videoEmbed(client: BlueskyClient, video: PostVideo) {
+  if (video.contentType !== "video/mp4") {
+    throw new BlueskyApiError(400, "Bluesky takes MP4 videos only. Export the video as MP4.", "bad_video");
+  }
+  const { blob } = await client.upload<{ blob: unknown }>("com.atproto.repo.uploadBlob", video.bytes, video.contentType);
+  return { embed: { $type: "app.bsky.embed.video", video: blob } };
+}
+
 export async function publishBlueskyPost(
   workspaceId: string,
-  input: Kind & { body: string; firstComment?: string | null; images?: readonly PostImage[] },
+  input: Kind & { body: string; firstComment?: string | null; images?: readonly PostImage[]; video?: PostVideo | null },
 ): Promise<PublishSocialPostResult> {
   const client = await blueskyClientFor(workspaceId, input.accountKind);
-  const created = await postRecord(client, input.body, await imagesEmbed(client, input.images ?? []));
+  const embed = input.video ? await videoEmbed(client, input.video) : await imagesEmbed(client, input.images ?? []);
+  const created = await postRecord(client, input.body, embed);
   const firstComment = input.firstComment?.trim();
   if (firstComment) {
     const ref = { uri: created.uri, cid: created.cid };

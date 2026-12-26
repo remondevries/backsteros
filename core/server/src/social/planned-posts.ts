@@ -13,6 +13,7 @@ import {
   parseStoredSocialPostMedia,
   readSocialPostMediaBytes,
   storeSocialPostMediaUploads,
+  storeSocialPostVideo,
   type StoredSocialPostMedia,
 } from "./planned-post-media.js";
 import {
@@ -22,6 +23,7 @@ import {
   syncPlannedPostScheduleToZernio,
 } from "./providers/zernio/planned-schedule.js";
 import { hasDirectLinkedIn } from "./providers/linkedin/store.js";
+import { MAX_POST_VIDEO_BYTES, PostVideoError, sniffVideo } from "./providers/publish-video.js";
 import {
   LOCAL_PLANNED_PROVIDER,
   normalizeSocialPlannedPlatforms,
@@ -243,6 +245,30 @@ export async function createSocialPlannedPost(
   const created = await getSocialPlannedPost(workspaceId, id);
   if (!created) throw new Error("Failed to create planned post");
   return created;
+}
+
+/**
+ * Attach a video (one per post; it replaces any images or earlier video).
+ * Firm saves the post unscheduled, uploads the video, then sets the time.
+ */
+export async function attachSocialPlannedPostVideo(
+  workspaceId: string,
+  id: string,
+  input: { bytes: Uint8Array; filename: string | null },
+): Promise<SocialPlannedPost | null> {
+  const row = await loadPlannedRow(workspaceId, id);
+  if (!row) return null;
+  if (input.bytes.byteLength > MAX_POST_VIDEO_BYTES) {
+    throw new PostVideoError("Videos must be 100 MB or smaller");
+  }
+  const contentType = sniffVideo(input.bytes);
+  if (!contentType) throw new PostVideoError("Videos must be MP4 or MOV");
+  const video = await storeSocialPostVideo(id, input.bytes, contentType, input.filename);
+  await db
+    .update(socialPosts)
+    .set({ media: [video], updatedAt: new Date() })
+    .where(and(eq(socialPosts.workspaceId, workspaceId), eq(socialPosts.id, id)));
+  return getSocialPlannedPost(workspaceId, id);
 }
 
 export async function updateSocialPlannedPost(

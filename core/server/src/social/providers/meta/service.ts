@@ -18,6 +18,8 @@ import {
   type InsightsBody,
 } from "../account-insights.js";
 import { buildBasicAnalytics } from "../basic-analytics.js";
+import { publicVideoUrl, VIDEO_POLL_MS, VIDEO_PROCESS_TIMEOUT_MS, type PostVideo } from "../publish-video.js";
+import { isR2Configured } from "../../../lib/r2-object-store.js";
 import { publicImageUrl, type PostImage } from "../publish-images.js";
 import { MetaApiError, metaGraph } from "./client.js";
 import {
@@ -204,8 +206,9 @@ export async function listMetaNotifications(
   };
 }
 
-async function waitForInstagramContainer(target: MetaTarget, containerId: string) {
-  for (let attempt = 0; attempt < 10; attempt += 1) {
+async function waitForInstagramContainer(target: MetaTarget, containerId: string, video = false) {
+  const attempts = video ? Math.ceil(VIDEO_PROCESS_TIMEOUT_MS / VIDEO_POLL_MS) : 10;
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
     const status = await metaGraph.get<{ status_code?: string; status?: string }>(
       containerId,
       { fields: "status_code,status" },
@@ -213,9 +216,13 @@ async function waitForInstagramContainer(target: MetaTarget, containerId: string
     );
     if (status.status_code === "FINISHED" || status.status_code === "PUBLISHED") return;
     if (status.status_code === "ERROR" || status.status_code === "EXPIRED") {
-      throw new MetaApiError(400, `Instagram couldn't use that image: ${status.status ?? status.status_code}`, "instagram_media");
+      throw new MetaApiError(
+        400,
+        `Instagram couldn't use that ${video ? "video" : "image"}: ${status.status ?? status.status_code}`,
+        "instagram_media",
+      );
     }
-    await new Promise(resolve => setTimeout(resolve, 1500));
+    await new Promise(resolve => setTimeout(resolve, video ? VIDEO_POLL_MS : 1500));
   }
   throw new MetaApiError(504, "Instagram is still processing the image. Try again in a minute.", "instagram_media_pending");
 }
@@ -249,7 +256,7 @@ async function publishFacebookPhotos(target: MetaTarget, body: string, images: r
 
 async function instagramContainer(target: MetaTarget, params: Record<string, string | boolean | undefined>) {
   const container = await metaGraph.post<{ id: string }>(`${target.objectId}/media`, params, target.auth);
-  await waitForInstagramContainer(target, container.id);
+  await waitForInstagramContainer(target, container.id, params.media_type === "REELS");
   return container.id;
 }
 
@@ -260,13 +267,43 @@ export async function publishMetaPost(
     firstComment?: string | null;
     imageUrl?: string | null;
     images?: readonly PostImage[];
+    video?: PostVideo | null;
   },
 ): Promise<PublishSocialPostResult> {
   const target = await metaTargetFor(workspaceId, input.platform, input.accountKind);
   const body = input.body.trim();
   const images = input.images ?? [];
+  const video = input.video ?? null;
   let objectId: string;
-  if (input.platform === "facebook") {
+  if (video && input.platform === "instagram") {
+    if ([...body].length > INSTAGRAM_CAPTION_MAX) {
+      refuse("instagram", `Instagram captions are at most ${INSTAGRAM_CAPTION_MAX} characters`);
+    }
+    const creationId = await instagramContainer(target, {
+      media_type: "REELS",
+      video_url: await publicVideoUrl(video, "Instagram"),
+      caption: body || undefined,
+      share_to_feed: true,
+    });
+    objectId = (
+      await metaGraph.post<{ id: string }>(`${target.objectId}/media_publish`, { creation_id: creationId }, target.auth)
+    ).id;
+  } else if (video) {
+    // Facebook: a link when R2 is set up (no upload through core), else the file itself.
+    const uploaded = isR2Configured()
+      ? await metaGraph.post<{ id: string; post_id?: string }>(
+          `${target.objectId}/videos`,
+          { file_url: await publicVideoUrl(video, "Facebook"), description: body || undefined, published: true },
+          target.auth,
+        )
+      : await metaGraph.upload<{ id: string; post_id?: string }>(
+          `${target.objectId}/videos`,
+          { description: body || undefined, published: true },
+          { bytes: video.bytes, contentType: video.contentType, filename: video.filename },
+          target.auth,
+        );
+    objectId = uploaded.post_id ?? uploaded.id;
+  } else if (input.platform === "facebook") {
     if (images.length) {
       objectId = await publishFacebookPhotos(target, body, images);
     } else if (input.imageUrl) {
