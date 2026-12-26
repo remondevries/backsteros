@@ -446,6 +446,17 @@ test("ensure-meeting applyToSeries fans out project/format only", async () => {
     assert.notEqual(siblingMeeting?.notes, "Only this occurrence");
     assert.notEqual(siblingMeeting?.summary, "Primary summary");
     assert.notEqual(siblingMeeting?.id, primaryMeeting?.id);
+
+    // Both occurrences carry the same series id in the meetings list.
+    const list = await json(app, `/api/v1/meetings`, ctx.secret, { method: "GET" });
+    assert.equal(list.status, 200, JSON.stringify(list.body));
+    const listed = (list.body?.meetings ?? []) as Array<Record<string, unknown>>;
+    const seriesIds = listed
+      .filter((row) => row.id === primaryMeeting?.id || row.id === siblingMeeting?.id)
+      .map((row) => row.seriesId);
+    assert.equal(seriesIds.length, 2);
+    assert.equal(seriesIds[0], `${ctx.calendarId}:${seriesUid}`);
+    assert.equal(seriesIds[1], seriesIds[0]);
   } finally {
     await cleanup(ctx.workspaceId, ctx.userId);
   }

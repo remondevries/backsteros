@@ -267,6 +267,11 @@ export const meetingSchema = z.object({
   trackedDurationSeconds: z.number().int().nonnegative().nullable().optional(),
   /** Linked Google (etc.) agenda block — schedule owned there (ADR-037). */
   externalCalendarEventId: z.string().nullable().optional(),
+  /**
+   * Recurring series this meeting belongs to (read-only, derived from the
+   * linked calendar event: calendar + iCalUID). Null for one-off meetings.
+   */
+  seriesId: z.string().nullable().optional(),
   /** External update flag — surfaces in the Updated inbox group. */
   inboxUpdatedAt: z.string().datetime().nullable().optional(),
   sortOrder: z.number().int(),

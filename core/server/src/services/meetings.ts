@@ -246,6 +246,61 @@ export function toMeetingListItem(row: DbMeeting): Meeting {
   return { ...toMeeting(row), transcription: null };
 }
 
+/** Series key for a calendar event: only recurring instances get one. */
+export function meetingSeriesIdFromEvent(
+  event: Pick<DbExternalCalendarEvent, "calendarId" | "icalUid" | "raw">,
+): string | null {
+  const raw = event.raw;
+  const recurring =
+    raw != null &&
+    typeof raw === "object" &&
+    typeof (raw as Record<string, unknown>).recurringEventId === "string";
+  const icalUid = event.icalUid?.trim();
+  if (!recurring || !icalUid) return null;
+  return `${event.calendarId}:${icalUid}`;
+}
+
+/** Adds `seriesId` to meetings linked to a recurring calendar event. */
+async function withSeriesIds(
+  workspaceId: string,
+  items: Meeting[],
+  executor: DbExecutor = db,
+): Promise<Meeting[]> {
+  const eventIds = [
+    ...new Set(
+      items
+        .map((item) => item.externalCalendarEventId?.trim())
+        .filter((id): id is string => Boolean(id)),
+    ),
+  ];
+  if (eventIds.length === 0) {
+    return items.map((item) => ({ ...item, seriesId: null }));
+  }
+  const events = await executor
+    .select({
+      id: externalCalendarEvents.id,
+      calendarId: externalCalendarEvents.calendarId,
+      icalUid: externalCalendarEvents.icalUid,
+      raw: externalCalendarEvents.raw,
+    })
+    .from(externalCalendarEvents)
+    .where(
+      and(
+        eq(externalCalendarEvents.workspaceId, workspaceId),
+        inArray(externalCalendarEvents.id, eventIds),
+      ),
+    );
+  const seriesByEvent = new Map(
+    events.map((event) => [event.id, meetingSeriesIdFromEvent(event)]),
+  );
+  return items.map((item) => ({
+    ...item,
+    seriesId: item.externalCalendarEventId
+      ? (seriesByEvent.get(item.externalCalendarEventId) ?? null)
+      : null,
+  }));
+}
+
 function buildMeetingListConditions(
   workspaceId: string,
   filters: ParsedMeetingsListQuery,
@@ -304,7 +359,7 @@ export async function listMeetings(
     .from(meetings)
     .where(and(...conditions))
     .orderBy(asc(meetings.startAt), asc(meetings.number));
-  return rows.map(toMeetingListItem);
+  return withSeriesIds(workspaceId, rows.map(toMeetingListItem), executor);
 }
 
 export type ListMeetingsPaginatedResult = {
@@ -380,7 +435,9 @@ export async function getMeetingById(
   executor: DbExecutor = db,
 ): Promise<Meeting | null> {
   const row = await getMeetingRow(workspaceId, id, executor);
-  return row ? toMeeting(row) : null;
+  if (!row) return null;
+  const [meeting] = await withSeriesIds(workspaceId, [toMeeting(row)], executor);
+  return meeting ?? null;
 }
 
 async function loadExternalCalendarEventRow(
