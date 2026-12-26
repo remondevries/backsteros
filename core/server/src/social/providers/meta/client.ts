@@ -135,6 +135,9 @@ export const META_SCOPES = [
   "instagram_manage_comments",
   "instagram_manage_insights",
   "instagram_manage_contents",
+  "pages_messaging",
+  "instagram_manage_messages",
+  "pages_manage_metadata",
 ] as const;
 
 /** Facebook Login dialog URL (Login for Business when a config id is set). */

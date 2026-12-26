@@ -24,6 +24,7 @@ import { publicVideoUrl, VIDEO_POLL_MS, VIDEO_PROCESS_TIMEOUT_MS, type PostVideo
 import { isR2Configured } from "../../../lib/r2-object-store.js";
 import { publicImageUrl, type PostImage } from "../publish-images.js";
 import { MetaApiError, metaGraph } from "./client.js";
+import { mentionNotifications, storedMentions } from "./webhook.js";
 import {
   commentNotifications,
   facebookPostToFeedPost,
@@ -198,13 +199,17 @@ export async function listMetaNotifications(
   const target = await metaTargetFor(workspaceId, query.platform, query.accountKind);
   const posts = (await loadPosts(target, NOTIFY_POSTS)).filter(post => post.replyCount > 0);
   const batches = await Promise.all(posts.map(post => commentsOn(target, post.id).catch(() => [])));
+  const comments = commentNotifications(query.platform, batches.flat(), {
+    ownIds: [target.objectId, target.pageId, target.account.handle],
+    now,
+  });
+  // Instagram @mentions arrive by webhook and are kept per account.
+  const mentions =
+    query.platform === "instagram" ? mentionNotifications(await storedMentions(workspaceId, query.accountKind).catch(() => []), now) : [];
   return {
     source: "live",
     platform: query.platform,
-    notifications: commentNotifications(query.platform, batches.flat(), {
-      ownIds: [target.objectId, target.pageId, target.account.handle],
-      now,
-    }),
+    notifications: [...mentions, ...comments].sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt)),
   };
 }
 

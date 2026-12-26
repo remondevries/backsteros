@@ -698,6 +698,8 @@ export async function withAuth(c: Context, next: Next) {
     // Secret path token is checked in the route (bunq does not sign callbacks).
     c.req.path.startsWith("/api/v1/webhooks/bunq/") ||
     c.req.path === "/api/v1/webhooks/social/zernio" ||
+    // Meta signs deliveries with the app secret (checked in the route).
+    c.req.path === "/api/v1/webhooks/social/meta" ||
     c.req.path === "/api/v1/webhooks/chatwoot" ||
     c.req.path === "/api/v1/settings/google-calendar/oauth/callback" ||
     c.req.path === "/api/v1/settings/google-drive/oauth/callback" ||

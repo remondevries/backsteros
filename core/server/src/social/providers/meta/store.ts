@@ -13,6 +13,7 @@ import type {
 import { db } from "../../../db/index.js";
 import { socialAccounts, socialProviderCredentials } from "../../../db/schema.js";
 import { META_GRAPH_VERSION, MetaApiError, metaDialogUrl, metaGraph, type MetaAuth } from "./client.js";
+import { metaWebhookUrl, metaWebhookVerifyToken } from "./webhook.js";
 
 export const META_APP_PROVIDER = "meta";
 export const FACEBOOK_PROVIDER = "facebook";
@@ -33,7 +34,7 @@ const BASE_CAPABILITIES: SocialCapabilities = {
   replyComments: true,
   hideComments: false,
   deleteComments: true,
-  dms: false,
+  dms: true,
   dmWebhooks: false,
   analytics: "basic",
   reviews: false,
@@ -145,6 +146,10 @@ export async function getMetaSettings(workspaceId: string): Promise<MetaSettings
     pages: (session.pages ?? []).map(publicPage),
     assignments: { personal: assignment("personal"), business: assignment("business") },
     graphVersion: META_GRAPH_VERSION,
+    webhook: {
+      callbackUrl: metaWebhookUrl(),
+      verifyToken: row?.secret ? metaWebhookVerifyToken(row.secret) : null,
+    },
   };
 }
 

@@ -826,8 +826,19 @@ export const socialNotificationSchema = z.object({
   body: z.string().nullable(),
   /** Feed post id the notification is about, when there is one. */
   postId: z.string().nullable(),
+  /** Link to it on the platform, when Firm can't open it itself. */
+  permalink: z.string().nullable().optional(),
+  /** Firm can reply to it from Notifications (Instagram mentions). */
+  replyable: z.boolean().optional(),
   createdAt: z.string(),
   read: z.boolean(),
+});
+
+export const socialNotificationReplyInputSchema = z.object({
+  platform: z.literal("instagram"),
+  accountKind: socialPlannedPostAccountKindSchema,
+  notificationId: z.string().min(1).max(200),
+  text: z.string().trim().min(1).max(2200),
 });
 export const socialNotificationsListSchema = z.object({
   source: z.literal("live"),
@@ -1235,6 +1246,10 @@ export const metaSettingsSchema = z.object({
     business: metaAssignmentSchema.nullable(),
   }),
   graphVersion: z.string(),
+  /** Where Meta sends webhooks (Instagram mentions) and the verify token its dashboard asks for. */
+  webhook: z
+    .object({ callbackUrl: z.string().nullable(), verifyToken: z.string().nullable() })
+    .optional(),
 });
 
 export const updateMetaSettingsInputSchema = z.object({
@@ -1458,3 +1473,44 @@ export const devnullDisconnectInputSchema = z.object({
 
 export type DevnullAccount = z.infer<typeof devnullAccountSchema>;
 export type DevnullSettings = z.infer<typeof devnullSettingsSchema>;
+
+/** Direct messages (Facebook Page Messenger and Instagram), for the account owner's own inbox. */
+export const socialDmPlatformSchema = z.enum(["facebook", "instagram"]);
+export const socialConversationSchema = z.object({
+  id: z.string().min(1),
+  platform: socialDmPlatformSchema,
+  accountKind: socialPlannedPostAccountKindSchema,
+  participantId: z.string(),
+  participantName: z.string(),
+  participantHandle: z.string().nullable(),
+  snippet: z.string().nullable(),
+  snippetFromMe: z.boolean(),
+  updatedAt: z.string(),
+  unreadCount: z.number(),
+});
+export const socialConversationsListSchema = z.object({
+  source: z.literal("live"),
+  platform: socialDmPlatformSchema,
+  conversations: z.array(socialConversationSchema),
+});
+export const socialDirectMessageSchema = z.object({
+  id: z.string(),
+  fromMe: z.boolean(),
+  text: z.string(),
+  imageUrl: z.string().nullable(),
+  createdAt: z.string(),
+});
+export const socialConversationMessagesSchema = z.object({
+  conversationId: z.string(),
+  messages: z.array(socialDirectMessageSchema),
+});
+export const socialSendDirectMessageInputSchema = z.object({
+  platform: socialDmPlatformSchema,
+  accountKind: socialPlannedPostAccountKindSchema,
+  recipientId: z.string().min(1).max(100),
+  text: z.string().trim().min(1).max(1000),
+});
+export type SocialConversation = z.infer<typeof socialConversationSchema>;
+export type SocialConversationsList = z.infer<typeof socialConversationsListSchema>;
+export type SocialDirectMessage = z.infer<typeof socialDirectMessageSchema>;
+export type SocialConversationMessages = z.infer<typeof socialConversationMessagesSchema>;

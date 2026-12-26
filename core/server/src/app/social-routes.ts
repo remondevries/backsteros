@@ -46,6 +46,9 @@ import {
   socialFollowInputSchema,
   socialExplorePlatformSchema,
   socialRepostInputSchema,
+  socialDmPlatformSchema,
+  socialSendDirectMessageInputSchema,
+  socialNotificationReplyInputSchema,
   socialPlannedPostAccountKindSchema,
 } from "@backsteros/contracts";
 
@@ -79,6 +82,8 @@ import {
   disconnectMetaAccount,
   getMetaSettings,
   metaService,
+  metaMessages,
+  metaWebhook,
   signOutMeta,
   updateMetaSettings,
 } from "../social/providers/meta/index.js";
@@ -1196,6 +1201,50 @@ export function registerSocialRoutes(app: Hono) {
     }
   });
 
+  app.get("/api/v1/social/conversations", async (c) => {
+    const auth = getAuth(c);
+    if (!can(auth, "social:read")) return c.json(forbidden(), 403);
+    const platform = socialDmPlatformSchema.safeParse(c.req.query("platform"));
+    const accountKind = socialPlannedPostAccountKindSchema.safeParse(c.req.query("accountKind"));
+    if (!platform.success || !accountKind.success) return c.json({ error: "Invalid conversations query", code: "bad_request" }, 400);
+    try {
+      return c.json(await metaMessages.listMetaConversations(auth.workspaceId, { platform: platform.data, accountKind: accountKind.data }));
+    } catch (error) {
+      return socialError(c, error);
+    }
+  });
+
+  app.get("/api/v1/social/conversations/:id", async (c) => {
+    const auth = getAuth(c);
+    if (!can(auth, "social:read")) return c.json(forbidden(), 403);
+    const platform = socialDmPlatformSchema.safeParse(c.req.query("platform"));
+    const accountKind = socialPlannedPostAccountKindSchema.safeParse(c.req.query("accountKind"));
+    if (!platform.success || !accountKind.success) return c.json({ error: "Invalid conversation query", code: "bad_request" }, 400);
+    try {
+      return c.json(
+        await metaMessages.getMetaConversation(auth.workspaceId, {
+          platform: platform.data,
+          accountKind: accountKind.data,
+          conversationId: decodeURIComponent(c.req.param("id")),
+        }),
+      );
+    } catch (error) {
+      return socialError(c, error);
+    }
+  });
+
+  app.post("/api/v1/social/conversations/:id/messages", async (c) => {
+    const auth = getAuth(c);
+    if (!can(auth, "social:write")) return c.json(forbidden(), 403);
+    const parsed = socialSendDirectMessageInputSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ error: "Write a message to send", code: "bad_request" }, 400);
+    try {
+      return c.json(await metaMessages.sendMetaDirectMessage(auth.workspaceId, parsed.data));
+    } catch (error) {
+      return socialError(c, error);
+    }
+  });
+
   app.get("/api/v1/social/discover/posts", async (c) => {
     const auth = getAuth(c);
     if (!can(auth, "social:read")) return c.json(forbidden(), 403);
@@ -1348,6 +1397,59 @@ export function registerSocialRoutes(app: Hono) {
       }
     });
   }
+
+  app.get(metaWebhook.META_WEBHOOK_PATH, async (c) => {
+    const challenge = await metaWebhook.verifyMetaWebhook({
+      mode: c.req.query("hub.mode"),
+      token: c.req.query("hub.verify_token"),
+      challenge: c.req.query("hub.challenge"),
+    });
+    return challenge ? c.text(challenge) : c.body(null, 403);
+  });
+
+  app.post(metaWebhook.META_WEBHOOK_PATH, async (c) => {
+    const rawBody = await c.req.text();
+    const workspaceId = await metaWebhook.metaWebhookWorkspace(rawBody, c.req.header("x-hub-signature-256"));
+    if (!workspaceId) return c.body(null, 401);
+    let delivery: unknown = null;
+    try {
+      delivery = JSON.parse(rawBody);
+    } catch {
+      return c.body(null, 400);
+    }
+    const mentions = metaWebhook.mentionsIn(delivery as Parameters<typeof metaWebhook.mentionsIn>[0]);
+    // Answer Meta right away; look the mentions up after.
+    void Promise.all(
+      mentions.map(mention =>
+        metaWebhook.recordMention(workspaceId, mention).catch(error => {
+          console.warn("[meta-webhook] mention not recorded", error instanceof Error ? error.message : error);
+        }),
+      ),
+    );
+    return c.body(null, 200);
+  });
+
+  app.post("/api/v1/settings/social/meta/webhook-subscribe", async (c) => {
+    const auth = getAuth(c);
+    if (!can(auth, "settings:write")) return c.json(forbidden(), 403);
+    try {
+      return c.json(await metaWebhook.subscribeMetaWebhooks(auth.workspaceId));
+    } catch (error) {
+      return socialError(c, error);
+    }
+  });
+
+  app.post("/api/v1/social/notifications/reply", async (c) => {
+    const auth = getAuth(c);
+    if (!can(auth, "social:write")) return c.json(forbidden(), 403);
+    const parsed = socialNotificationReplyInputSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ error: "Write a reply", code: "bad_request" }, 400);
+    try {
+      return c.json(await metaWebhook.replyToMention(auth.workspaceId, parsed.data));
+    } catch (error) {
+      return socialError(c, error);
+    }
+  });
 
   app.post("/api/v1/webhooks/social/zernio", async (c) => {
     const rawBody = await c.req.text();
