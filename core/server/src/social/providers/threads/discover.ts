@@ -56,10 +56,14 @@ export function threadsSearchPost(
 function permissionError(what: string, permission: string) {
   return (error: unknown): never => {
     if (error instanceof ThreadsApiError && (error.status === 403 || /permission|scope|\(#10\)|\(#200\)/i.test(error.message))) {
+      // Meta says "app review may be required" when the permission is there but not approved yet.
+      const needsReview = /review|beoordeling|access level|toegangsniveau/i.test(error.message);
       throw new ThreadsApiError(
         403,
-        `Threads didn't allow ${what}. Add ${permission} to your Meta app's Threads use case, then reconnect Threads in Settings.`,
-        "threads_permission",
+        needsReview
+          ? `Threads only allows ${what} after Meta approves ${permission} in App Review.`
+          : `Threads didn't allow ${what}. Add ${permission} to your Meta app's Threads use case, then reconnect Threads in Settings.`,
+        needsReview ? "threads_review_required" : "threads_permission",
       );
     }
     throw error;
