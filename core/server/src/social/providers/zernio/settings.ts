@@ -17,7 +17,7 @@ import { previewCursorApiKey } from "../../../services/cursor-settings.js";
 import { ZernioOwnedAccountAdapter } from "./adapter.js";
 import { ZernioApiError, ZernioClient } from "./client.js";
 import { setZernioAccountCount } from "./request-gate.js";
-import { blueskyAccountKinds } from "../bluesky/store.js";
+import { directAccountKinds } from "../direct-kinds.js";
 
 const WEBHOOK_EVENTS = [
   "comment.received",
@@ -123,7 +123,7 @@ export async function getSocialSettings(
         isNull(socialAccounts.deletedAt),
       ),
     );
-  const blueskyKinds = await blueskyAccountKinds(workspaceId);
+  const directKinds = await directAccountKinds(workspaceId);
 
   return {
     apiKeyConfigured: Boolean(creds.apiKey),
@@ -146,7 +146,7 @@ export async function getSocialSettings(
       capabilities: row.capabilities as SocialSettings["accounts"][number]["capabilities"],
       provider: row.provider,
       accountKind:
-        blueskyKinds.get(row.id) ??
+        directKinds.get(row.id) ??
         (/_(org|page)$/.test(row.platform) || row.platform === "google_business"
           ? "business"
           : "personal"),

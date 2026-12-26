@@ -24,6 +24,10 @@ import {
   updateSocialPlannedPostSchema,
   updateSocialSettingsSchema,
   connectBlueskyAccountInputSchema,
+  metaAssignInputSchema,
+  metaAuthorizeInputSchema,
+  metaCallbackInputSchema,
+  updateMetaSettingsInputSchema,
   socialDiscoverPostsQuerySchema,
   socialFollowInputSchema,
   socialPlannedPostAccountKindSchema,
@@ -49,6 +53,17 @@ import {
   unfollowBlueskyProfile,
   unlikeBlueskyPost,
 } from "../social/providers/bluesky/index.js";
+import {
+  MetaApiError,
+  assignMetaPage,
+  authorizeMeta,
+  completeMetaCallback,
+  disconnectMetaAccount,
+  getMetaSettings,
+  metaService,
+  signOutMeta,
+  updateMetaSettings,
+} from "../social/providers/meta/index.js";
 
 import {
   createSocialPlannedPost,
@@ -152,7 +167,10 @@ export function registerSocialRoutes(app: Hono) {
       if (!can(auth, "settings:write")) return c.json(forbidden(), 403);
       const accountId = decodeURIComponent(c.req.param("accountId"));
       try {
-        if (await disconnectBlueskyAccount(auth.workspaceId, accountId)) {
+        if (
+          (await disconnectBlueskyAccount(auth.workspaceId, accountId)) ||
+          (await disconnectMetaAccount(auth.workspaceId, accountId))
+        ) {
           return c.json(await getSocialSettings(auth.workspaceId));
         }
         return c.json(await disconnectSocialAccount(auth.workspaceId, accountId));
@@ -178,6 +196,8 @@ export function registerSocialRoutes(app: Hono) {
     try {
       return c.json((parsed.data.platform === "bluesky"
           ? await listBlueskyFeedPosts(auth.workspaceId, parsed.data)
+          : isMetaPlatform(parsed.data.platform)
+            ? await metaService.listMetaFeedPosts(auth.workspaceId, { ...parsed.data, platform: parsed.data.platform })
           : await listSocialFeedPosts(auth.workspaceId, parsed.data)));
     } catch (error) {
       return socialError(c, error);
@@ -201,6 +221,8 @@ export function registerSocialRoutes(app: Hono) {
     try {
       return c.json((parsed.data.platform === "bluesky"
           ? await getBlueskyAnalytics(auth.workspaceId, parsed.data)
+          : isMetaPlatform(parsed.data.platform)
+            ? await metaService.getMetaAnalytics(auth.workspaceId, { ...parsed.data, platform: parsed.data.platform })
           : await getSocialAnalytics(auth.workspaceId, parsed.data)));
     } catch (error) {
       return socialError(c, error);
@@ -225,6 +247,8 @@ export function registerSocialRoutes(app: Hono) {
       return c.json(
         (parsed.data.platform === "bluesky"
           ? await listBlueskyComments(auth.workspaceId, parsed.data)
+          : isMetaPlatform(parsed.data.platform)
+            ? await metaService.listMetaComments(auth.workspaceId, { ...parsed.data, platform: parsed.data.platform })
           : await listSocialFeedComments(auth.workspaceId, parsed.data)),
       );
     } catch (error) {
@@ -245,6 +269,8 @@ export function registerSocialRoutes(app: Hono) {
     try {
       return c.json((parsed.data.platform === "bluesky"
           ? await publishBlueskyPost(auth.workspaceId, parsed.data)
+          : isMetaPlatform(parsed.data.platform)
+            ? await metaService.publishMetaPost(auth.workspaceId, { ...parsed.data, platform: parsed.data.platform })
           : await publishSocialPost(auth.workspaceId, parsed.data)));
     } catch (error) {
       return socialError(c, error);
@@ -264,6 +290,8 @@ export function registerSocialRoutes(app: Hono) {
     try {
       return c.json((parsed.data.platform === "bluesky"
           ? await likeBlueskyPost(auth.workspaceId, parsed.data)
+          : isMetaPlatform(parsed.data.platform)
+            ? await metaService.likeMetaObject(auth.workspaceId, { ...parsed.data, platform: parsed.data.platform })
           : await likeSocialFeedPost(auth.workspaceId, parsed.data)));
     } catch (error) {
       return socialError(c, error);
@@ -285,6 +313,8 @@ export function registerSocialRoutes(app: Hono) {
     try {
       return c.json((parsed.data.platform === "bluesky"
           ? await unlikeBlueskyPost(auth.workspaceId, parsed.data)
+          : isMetaPlatform(parsed.data.platform)
+            ? await metaService.unlikeMetaObject(auth.workspaceId, { ...parsed.data, platform: parsed.data.platform })
           : await unlikeSocialFeedPost(auth.workspaceId, parsed.data)));
     } catch (error) {
       return socialError(c, error);
@@ -311,6 +341,8 @@ export function registerSocialRoutes(app: Hono) {
       return c.json(
         (parsed.data.platform === "bluesky"
           ? await createBlueskyComment(auth.workspaceId, parsed.data)
+          : isMetaPlatform(parsed.data.platform)
+            ? await metaService.createMetaComment(auth.workspaceId, { ...parsed.data, platform: parsed.data.platform })
           : await createSocialFeedComment(auth.workspaceId, parsed.data)),
         201,
       );
@@ -339,6 +371,8 @@ export function registerSocialRoutes(app: Hono) {
       return c.json(
         (parsed.data.platform === "bluesky"
           ? await deleteBlueskyComment(auth.workspaceId, parsed.data)
+          : isMetaPlatform(parsed.data.platform)
+            ? await metaService.deleteMetaComment(auth.workspaceId, { ...parsed.data, platform: parsed.data.platform })
           : await deleteSocialFeedComment(auth.workspaceId, parsed.data)),
       );
     } catch (error) {
@@ -365,6 +399,8 @@ export function registerSocialRoutes(app: Hono) {
     try {
       return c.json((parsed.data.platform === "bluesky"
           ? await deleteBlueskyPost(auth.workspaceId, parsed.data)
+          : isMetaPlatform(parsed.data.platform)
+            ? await metaService.deleteMetaPost(auth.workspaceId, { ...parsed.data, platform: parsed.data.platform })
           : await deleteSocialFeedPost(auth.workspaceId, parsed.data)));
     } catch (error) {
       return socialError(c, error);
@@ -384,6 +420,8 @@ export function registerSocialRoutes(app: Hono) {
     try {
       return c.json((parsed.data.platform === "bluesky"
           ? rejectBlueskyEdit()
+          : isMetaPlatform(parsed.data.platform)
+            ? await metaService.editMetaPost(auth.workspaceId, { ...parsed.data, platform: parsed.data.platform })
           : await editSocialFeedPost(auth.workspaceId, parsed.data)));
     } catch (error) {
       return socialError(c, error);
@@ -408,6 +446,16 @@ export function registerSocialRoutes(app: Hono) {
               accountKind: parsed.data.accountKind,
               postId: parsed.data.commentId,
             })
+          : isMetaPlatform(parsed.data.platform)
+            ? await metaService.likeMetaObject(
+                auth.workspaceId,
+                {
+                  platform: parsed.data.platform,
+                  accountKind: parsed.data.accountKind,
+                  postId: parsed.data.commentId,
+                },
+                "comment",
+              )
           : await likeSocialFeedComment(auth.workspaceId, parsed.data)));
     } catch (error) {
       return socialError(c, error);
@@ -433,6 +481,16 @@ export function registerSocialRoutes(app: Hono) {
               accountKind: parsed.data.accountKind,
               postId: parsed.data.commentId,
             })
+          : isMetaPlatform(parsed.data.platform)
+            ? await metaService.unlikeMetaObject(
+                auth.workspaceId,
+                {
+                  platform: parsed.data.platform,
+                  accountKind: parsed.data.accountKind,
+                  postId: parsed.data.commentId,
+                },
+                "comment",
+              )
           : await unlikeSocialFeedComment(auth.workspaceId, parsed.data)),
       );
     } catch (error) {
@@ -459,6 +517,8 @@ export function registerSocialRoutes(app: Hono) {
       return c.json(
         (parsed.data.platform === "bluesky"
           ? await listBlueskyReactions(auth.workspaceId, parsed.data)
+          : isMetaPlatform(parsed.data.platform)
+            ? await metaService.listMetaReactions(auth.workspaceId, { ...parsed.data, platform: parsed.data.platform })
           : await listSocialFeedPostReactions(auth.workspaceId, parsed.data)),
       );
     } catch (error) {
@@ -576,6 +636,85 @@ export function registerSocialRoutes(app: Hono) {
    * Provider webhook ingest. Signature-verified; auth middleware skips this path.
    * Ack fast (204); work runs in a background job.
    */
+  app.get("/api/v1/settings/social/meta", async (c) => {
+    const auth = getAuth(c);
+    if (!can(auth, "settings:read")) return c.json(forbidden(), 403);
+    try {
+      return c.json(await getMetaSettings(auth.workspaceId));
+    } catch (error) {
+      return socialError(c, error);
+    }
+  });
+
+  app.patch("/api/v1/settings/social/meta", async (c) => {
+    const auth = getAuth(c);
+    if (!can(auth, "settings:write")) return c.json(forbidden(), 403);
+    const parsed = updateMetaSettingsInputSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) {
+      return c.json(
+        { error: parsed.error.issues[0]?.message ?? "Invalid Meta settings", code: "bad_request" },
+        400,
+      );
+    }
+    try {
+      return c.json(await updateMetaSettings(auth.workspaceId, parsed.data));
+    } catch (error) {
+      return socialError(c, error);
+    }
+  });
+
+  app.post("/api/v1/settings/social/meta/authorize", async (c) => {
+    const auth = getAuth(c);
+    if (!can(auth, "settings:write")) return c.json(forbidden(), 403);
+    const parsed = metaAuthorizeInputSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) {
+      return c.json({ error: "Invalid redirect URI", code: "bad_request" }, 400);
+    }
+    try {
+      return c.json(await authorizeMeta(auth.workspaceId, parsed.data.redirectUri));
+    } catch (error) {
+      return socialError(c, error);
+    }
+  });
+
+  app.post("/api/v1/settings/social/meta/callback", async (c) => {
+    const auth = getAuth(c);
+    if (!can(auth, "settings:write")) return c.json(forbidden(), 403);
+    const parsed = metaCallbackInputSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) {
+      return c.json({ error: "Invalid Facebook sign-in response", code: "bad_request" }, 400);
+    }
+    try {
+      return c.json(await completeMetaCallback(auth.workspaceId, parsed.data));
+    } catch (error) {
+      return socialError(c, error);
+    }
+  });
+
+  app.post("/api/v1/settings/social/meta/assign", async (c) => {
+    const auth = getAuth(c);
+    if (!can(auth, "settings:write")) return c.json(forbidden(), 403);
+    const parsed = metaAssignInputSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) {
+      return c.json({ error: "Invalid Page choice", code: "bad_request" }, 400);
+    }
+    try {
+      return c.json(await assignMetaPage(auth.workspaceId, parsed.data));
+    } catch (error) {
+      return socialError(c, error);
+    }
+  });
+
+  app.post("/api/v1/settings/social/meta/sign-out", async (c) => {
+    const auth = getAuth(c);
+    if (!can(auth, "settings:write")) return c.json(forbidden(), 403);
+    try {
+      return c.json(await signOutMeta(auth.workspaceId));
+    } catch (error) {
+      return socialError(c, error);
+    }
+  });
+
   app.post("/api/v1/settings/social/bluesky", async (c) => {
     const auth = getAuth(c);
     if (!can(auth, "settings:write")) return c.json(forbidden(), 403);
@@ -705,6 +844,10 @@ export function registerSocialRoutes(app: Hono) {
   });
 }
 
+function isMetaPlatform(platform: string): platform is "facebook" | "instagram" {
+  return platform === "facebook" || platform === "instagram";
+}
+
 function rejectBlueskyEdit(): never {
   throw new BlueskyApiError(
     400,
@@ -714,12 +857,13 @@ function rejectBlueskyEdit(): never {
 }
 
 function socialError(c: Context, error: unknown) {
-  if (error instanceof BlueskyApiError) {
+  if (error instanceof BlueskyApiError || error instanceof MetaApiError) {
     const status =
       error.status === 401 ||
       error.status === 403 ||
       error.status === 404 ||
-      error.status === 409
+      error.status === 409 ||
+      error.status === 429
         ? error.status
         : error.status >= 500
           ? 502

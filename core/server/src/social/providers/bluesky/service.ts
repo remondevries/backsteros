@@ -29,6 +29,7 @@ import {
   type BlueskyThreadNode,
 } from "./map.js";
 import { BLUESKY_MAX_GRAPHEMES, buildBlueskyFacets, countGraphemes } from "./richtext.js";
+import { buildBasicAnalytics } from "../basic-analytics.js";
 import { blueskyClientFor, upsertBlueskyAccount, type AccountKind } from "./store.js";
 
 type Kind = { accountKind: AccountKind };
@@ -366,8 +367,6 @@ export async function getBlueskyAnalytics(
   now = new Date(),
 ): Promise<SocialAnalyticsSnapshot> {
   const client = await blueskyClientFor(workspaceId, query.accountKind);
-  const days = query.period === "30d" ? 30 : 7;
-  const since = now.getTime() - days * DAY;
   const [profile, feed] = await Promise.all([
     profileOf(client),
     client.get<{ feed: BlueskyFeedItem[] }>("app.bsky.feed.getAuthorFeed", {
@@ -379,100 +378,18 @@ export async function getBlueskyAnalytics(
   const own = feed.feed.filter(item => !item.reason && item.post.author.did === client.did);
   const interactions = (post: BlueskyPostView) =>
     (post.likeCount ?? 0) + (post.repostCount ?? 0) + (post.quoteCount ?? 0) + (post.replyCount ?? 0);
-  const inPeriod = own.filter(item => Date.parse(item.post.record.createdAt ?? "") >= since);
-  const before = own.filter(item => {
-    const at = Date.parse(item.post.record.createdAt ?? "");
-    return at < since && at >= since - days * DAY;
-  });
-
-  const byDay = new Map<string, number>();
-  for (const item of inPeriod) {
-    const key = dayKey(new Date(item.post.record.createdAt ?? 0));
-    byDay.set(key, (byDay.get(key) ?? 0) + interactions(item.post));
-  }
-  const series: SocialAnalyticsPoint[] = [];
-  for (let index = days - 1; index >= 0; index -= 1) {
-    const date = new Date(now.getTime() - index * DAY);
-    const key = dayKey(date);
-    series.push({
-      date: key,
-      label: days === 7 ? date.toLocaleDateString("en", { weekday: "short" }) : String(date.getUTCDate()),
-      value: byDay.get(key) ?? 0,
-    });
-  }
-  const total = inPeriod.reduce((sum, item) => sum + interactions(item.post), 0);
-  const previous = before.reduce((sum, item) => sum + interactions(item.post), 0);
-  const change = previous > 0 ? Math.round(((total - previous) / previous) * 100) : null;
-  const followers = profile.followersCount ?? 0;
-  const count = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
-
-  const metrics: SocialAnalyticsMetric[] = [
-    {
-      id: "engagement",
-      label: "Interactions",
-      valueLabel: count.format(total),
-      deltaLabel: change === null ? "—" : `${change >= 0 ? "+" : ""}${change}%`,
-      delta: change === null || change === 0 ? "flat" : change > 0 ? "up" : "down",
-      valueFormat: "count",
-      series,
-    },
-    {
-      id: "reach",
-      label: "Posts",
-      valueLabel: String(inPeriod.length),
-      deltaLabel: `${before.length} before`,
-      delta: inPeriod.length > before.length ? "up" : inPeriod.length < before.length ? "down" : "flat",
-      valueFormat: "count",
-      series: series.map(point => ({
-        ...point,
-        value: inPeriod.filter(item => dayKey(new Date(item.post.record.createdAt ?? 0)) === point.date).length,
-      })),
-    },
-    {
-      id: "followers",
-      label: "Followers",
-      valueLabel: count.format(followers),
-      deltaLabel: "—",
-      delta: "flat",
-      valueFormat: "count",
-      series: series.map(point => ({ ...point, value: followers })),
-    },
-  ];
-
-  const top = [...inPeriod]
-    .sort((a, b) => interactions(b.post) - interactions(a.post))
-    .slice(0, 5)
-    .map(item => ({
-      id: `top:${item.post.uri}`,
-      postId: blueskyId(item.post.uri),
-      title: (item.post.record.text ?? "").slice(0, 80) || "Untitled post",
-      platform: "bluesky" as const,
-      impressionsLabel: "—",
-      engagementLabel: count.format(interactions(item.post)),
-      engagementRateLabel: "—",
-    }));
-
-  return {
-    source: "live",
+  return buildBasicAnalytics({
+    platform: "bluesky",
+    platformLabel: "Bluesky",
     accountKind: query.accountKind,
     period: query.period,
-    platform: "bluesky",
-    subtitle: `${query.accountKind === "business" ? "Business" : "Personal"} · Bluesky`,
-    periodLabel: days === 7 ? "Last 7 days" : "Last 30 days",
-    hasAnalyticsAccess: true,
-    metrics,
-    platformBreakdown: [
-      {
-        id: "bluesky",
-        label: "Bluesky",
-        impressionsLabel: "—",
-        engagementLabel: count.format(total),
-        followersLabel: count.format(followers),
-        sharePercent: 100,
-      },
-    ],
-    topPosts: top,
-    topPostSeries: series,
-    topPostTitle: top[0]?.title ?? null,
-  };
+    followers: profile.followersCount ?? 0,
+    now,
+    posts: own.map(item => ({
+      postId: blueskyId(item.post.uri),
+      title: item.post.record.text ?? "",
+      createdAt: item.post.record.createdAt ?? new Date(0).toISOString(),
+      interactions: interactions(item.post),
+    })),
+  });
 }

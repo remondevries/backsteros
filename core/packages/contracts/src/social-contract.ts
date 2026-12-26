@@ -111,7 +111,12 @@ export const socialPlannedPostAccountKindSchema = z.enum([
  * (direct AT Protocol). Feed actions accept these; capabilities per account
  * decide what each one allows.
  */
-export const socialLivePlatformSchema = z.enum(["linkedin", "bluesky"]);
+export const socialLivePlatformSchema = z.enum([
+  "linkedin",
+  "bluesky",
+  "facebook",
+  "instagram",
+]);
 export type SocialLivePlatform = z.infer<typeof socialLivePlatformSchema>;
 
 /** LinkedIn reaction types (Zernio / LinkedIn API names). */
@@ -374,13 +379,19 @@ export const publishSocialPostInputSchema = z
     reshareUrl: z.string().trim().min(1).nullable().optional(),
     /** Create a LinkedIn poll (mutually exclusive with reshare/media). */
     poll: linkedInPollSchema.nullable().optional(),
+    /**
+     * Public https image link (Facebook photo post; required for Instagram,
+     * which has no text-only posts). Meta downloads it from this URL.
+     */
+    imageUrl: z.string().trim().url().max(2000).nullable().optional(),
   })
   .refine(
     (value) =>
       value.body.trim().length > 0 ||
       Boolean(value.reshareUrl?.trim()) ||
-      Boolean(value.poll),
-    { message: "Body, reshare URL, or poll is required" },
+      Boolean(value.poll) ||
+      Boolean(value.imageUrl),
+    { message: "Body, image, reshare URL, or poll is required" },
   );
 
 export const publishSocialPostResultSchema = z.object({
@@ -613,6 +624,8 @@ export const socialAnalyticsPlatformFilterSchema = z.enum([
   "all",
   "linkedin",
   "bluesky",
+  "facebook",
+  "instagram",
 ]);
 export const socialAnalyticsMetricIdSchema = z.enum([
   "impressions",
@@ -1110,3 +1123,85 @@ export const socialContract = c.router({
     summary: "Resolve a LinkedIn profile/company URL to @mention markup",
   },
 });
+
+/** A Facebook Page the signed-in Meta user manages (with its Instagram). */
+export const metaPageSchema = z.object({
+  id: z.string().min(1),
+  name: z.string(),
+  pictureUrl: z.string().nullable(),
+  followersCount: z.number().int().nonnegative().nullable(),
+  instagram: z
+    .object({
+      id: z.string().min(1),
+      username: z.string(),
+      pictureUrl: z.string().nullable(),
+      followersCount: z.number().int().nonnegative().nullable(),
+    })
+    .nullable(),
+});
+
+export const metaAssignmentSchema = z.object({
+  pageId: z.string().min(1),
+  facebook: z.boolean(),
+  instagram: z.boolean(),
+});
+
+/** Settings → Facebook & Instagram (Meta app + connected Pages). */
+export const metaSettingsSchema = z.object({
+  appConfigured: z.boolean(),
+  appId: z.string().nullable(),
+  appSecretPreview: z.string().nullable(),
+  /** Facebook Login for Business configuration id (optional). */
+  configId: z.string().nullable(),
+  /** A Meta user signed in and granted Page access. */
+  signedIn: z.boolean(),
+  userName: z.string().nullable(),
+  /** Long-lived user token expiry; Page tokens keep working after it. */
+  userTokenExpiresAt: z.string().nullable(),
+  pages: z.array(metaPageSchema),
+  assignments: z.object({
+    personal: metaAssignmentSchema.nullable(),
+    business: metaAssignmentSchema.nullable(),
+  }),
+  graphVersion: z.string(),
+});
+
+export const updateMetaSettingsInputSchema = z.object({
+  appId: z
+    .string()
+    .trim()
+    .regex(/^\d{5,25}$/, "App ID is the number on your Meta app's dashboard")
+    .optional(),
+  appSecret: z.string().trim().min(16).max(128).optional(),
+  configId: z.string().trim().max(40).nullable().optional(),
+});
+
+export const metaAuthorizeInputSchema = z.object({
+  /** Firm's callback URL; must be listed as a Valid OAuth Redirect URI. */
+  redirectUri: z.string().trim().url().max(500),
+});
+
+export const metaAuthorizeResultSchema = z.object({ url: z.string().url() });
+
+export const metaCallbackInputSchema = z.object({
+  code: z.string().min(1).max(2000),
+  state: z.string().min(1).max(200),
+  /** Optional: core uses the redirect URI it stored with the state. */
+  redirectUri: z.string().trim().url().max(500).optional(),
+});
+
+export const metaAssignInputSchema = z.object({
+  accountKind: socialPlannedPostAccountKindSchema,
+  /** null removes Facebook + Instagram from this bundle. */
+  pageId: z.string().min(1).nullable(),
+  facebook: z.boolean().default(true),
+  instagram: z.boolean().default(true),
+});
+
+export type MetaPage = z.infer<typeof metaPageSchema>;
+export type MetaAssignment = z.infer<typeof metaAssignmentSchema>;
+export type MetaSettings = z.infer<typeof metaSettingsSchema>;
+export type UpdateMetaSettingsInput = z.infer<typeof updateMetaSettingsInputSchema>;
+export type MetaAuthorizeInput = z.infer<typeof metaAuthorizeInputSchema>;
+export type MetaCallbackInput = z.infer<typeof metaCallbackInputSchema>;
+export type MetaAssignInput = z.infer<typeof metaAssignInputSchema>;
