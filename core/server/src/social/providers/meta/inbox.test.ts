@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
 import { test } from "node:test";
 
-import { toConversation, toMessage } from "./messages.js";
 import { mentionNotifications, mentionsIn, metaWebhookBaseUrl, metaWebhookVerifyToken } from "./webhook.js";
 
 test("verify token is stable per app secret and differs between apps", () => {
@@ -52,34 +51,6 @@ test("mention notifications are replyable and unread for a day", () => {
   assert.equal(old.authorHandle, "ana");
   assert.equal(old.body, null);
   assert.equal(old.read, true);
-});
-
-test("conversation maps the other person and who sent the last message", () => {
-  const conversation = toConversation(
-    {
-      id: "t_1",
-      updated_time: "2026-12-26T09:00:00Z",
-      unread_count: 2,
-      participants: { data: [{ id: "page1", name: "Me" }, { id: "9001", name: "Ana", username: "ana" }] },
-      messages: { data: [{ id: "m1", message: "Hello!", from: { id: "9001" } }] },
-    },
-    { pageId: "page1", objectId: "ig1" },
-    { platform: "instagram", accountKind: "personal" },
-  );
-  assert.equal(conversation.participantId, "9001");
-  assert.equal(conversation.participantName, "Ana");
-  assert.equal(conversation.snippet, "Hello!");
-  assert.equal(conversation.snippetFromMe, false);
-  assert.equal(conversation.unreadCount, 2);
-});
-
-test("message marks own messages and picks up images", () => {
-  const mine = new Set(["page1"]);
-  assert.equal(toMessage({ id: "a", message: "yo", from: { id: "page1" } }, mine).fromMe, true);
-  const image = toMessage({ id: "b", from: { id: "x" }, attachments: { data: [{ image_data: { url: "https://cdn/x.jpg" } }] } }, mine);
-  assert.equal(image.fromMe, false);
-  assert.equal(image.imageUrl, "https://cdn/x.jpg");
-  assert.equal(image.text, "");
 });
 
 test("webhook address is a public https origin, else the agents door", () => {

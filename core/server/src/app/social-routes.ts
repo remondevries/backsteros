@@ -47,6 +47,7 @@ import {
   socialExplorePlatformSchema,
   socialRepostInputSchema,
   socialDmPlatformSchema,
+  type SocialDmPlatform,
   socialSendDirectMessageInputSchema,
   socialNotificationReplyInputSchema,
   socialPlannedPostAccountKindSchema,
@@ -73,6 +74,7 @@ import {
   publishBlueskyPost,
   unfollowBlueskyProfile,
   unlikeBlueskyPost,
+  blueskyMessages,
 } from "../social/providers/bluesky/index.js";
 import {
   MetaApiError,
@@ -82,7 +84,6 @@ import {
   disconnectMetaAccount,
   getMetaSettings,
   metaService,
-  metaMessages,
   metaWebhook,
   signOutMeta,
   updateMetaSettings,
@@ -140,6 +141,7 @@ import {
   listMastodonNotifications,
   publishMastodonPost,
   unlikeMastodonStatus,
+  mastodonMessages,
 } from "../social/providers/mastodon/index.js";
 import {
   DevnullApiError,
@@ -161,6 +163,7 @@ import {
   publishDevnullPost,
   starDevnullCommit,
   unstarDevnullCommit,
+  devnullMessages,
 } from "../social/providers/devnull/index.js";
 import { bodyLimit } from "hono/body-limit";
 
@@ -1201,6 +1204,25 @@ export function registerSocialRoutes(app: Hono) {
     }
   });
 
+  const dmProvider = (platform: SocialDmPlatform) =>
+    platform === "bluesky"
+      ? {
+          list: blueskyMessages.listBlueskyConversations,
+          get: blueskyMessages.getBlueskyConversation,
+          send: blueskyMessages.sendBlueskyDirectMessage,
+        }
+      : platform === "mastodon"
+        ? {
+            list: mastodonMessages.listMastodonConversations,
+            get: mastodonMessages.getMastodonConversation,
+            send: mastodonMessages.sendMastodonDirectMessage,
+          }
+        : {
+            list: devnullMessages.listDevnullConversations,
+            get: devnullMessages.getDevnullConversation,
+            send: devnullMessages.sendDevnullDirectMessage,
+          };
+
   app.get("/api/v1/social/conversations", async (c) => {
     const auth = getAuth(c);
     if (!can(auth, "social:read")) return c.json(forbidden(), 403);
@@ -1208,7 +1230,7 @@ export function registerSocialRoutes(app: Hono) {
     const accountKind = socialPlannedPostAccountKindSchema.safeParse(c.req.query("accountKind"));
     if (!platform.success || !accountKind.success) return c.json({ error: "Invalid conversations query", code: "bad_request" }, 400);
     try {
-      return c.json(await metaMessages.listMetaConversations(auth.workspaceId, { platform: platform.data, accountKind: accountKind.data }));
+      return c.json(await dmProvider(platform.data).list(auth.workspaceId, { accountKind: accountKind.data }));
     } catch (error) {
       return socialError(c, error);
     }
@@ -1222,8 +1244,7 @@ export function registerSocialRoutes(app: Hono) {
     if (!platform.success || !accountKind.success) return c.json({ error: "Invalid conversation query", code: "bad_request" }, 400);
     try {
       return c.json(
-        await metaMessages.getMetaConversation(auth.workspaceId, {
-          platform: platform.data,
+        await dmProvider(platform.data).get(auth.workspaceId, {
           accountKind: accountKind.data,
           conversationId: decodeURIComponent(c.req.param("id")),
         }),
@@ -1239,7 +1260,14 @@ export function registerSocialRoutes(app: Hono) {
     const parsed = socialSendDirectMessageInputSchema.safeParse(await c.req.json().catch(() => null));
     if (!parsed.success) return c.json({ error: "Write a message to send", code: "bad_request" }, 400);
     try {
-      return c.json(await metaMessages.sendMetaDirectMessage(auth.workspaceId, parsed.data));
+      return c.json(
+        await dmProvider(parsed.data.platform).send(auth.workspaceId, {
+          accountKind: parsed.data.accountKind,
+          conversationId: decodeURIComponent(c.req.param("id")),
+          replyToId: parsed.data.replyToId,
+          text: parsed.data.text,
+        }),
+      );
     } catch (error) {
       return socialError(c, error);
     }

@@ -1474,8 +1474,8 @@ export const devnullDisconnectInputSchema = z.object({
 export type DevnullAccount = z.infer<typeof devnullAccountSchema>;
 export type DevnullSettings = z.infer<typeof devnullSettingsSchema>;
 
-/** Direct messages (Facebook Page Messenger and Instagram), for the account owner's own inbox. */
-export const socialDmPlatformSchema = z.enum(["facebook", "instagram"]);
+/** Direct messages in Network. Facebook and Instagram DMs come through Chatwoot on the Messages page. */
+export const socialDmPlatformSchema = z.enum(["bluesky", "mastodon", "dev-null"]);
 export const socialConversationSchema = z.object({
   id: z.string().min(1),
   platform: socialDmPlatformSchema,
@@ -1483,6 +1483,7 @@ export const socialConversationSchema = z.object({
   participantId: z.string(),
   participantName: z.string(),
   participantHandle: z.string().nullable(),
+  participantAvatarUrl: z.string().nullable(),
   snippet: z.string().nullable(),
   snippetFromMe: z.boolean(),
   updatedAt: z.string(),
@@ -1507,9 +1508,11 @@ export const socialConversationMessagesSchema = z.object({
 export const socialSendDirectMessageInputSchema = z.object({
   platform: socialDmPlatformSchema,
   accountKind: socialPlannedPostAccountKindSchema,
-  recipientId: z.string().min(1).max(100),
-  text: z.string().trim().min(1).max(1000),
+  /** Newest message in the thread (Mastodon replies to it). */
+  replyToId: z.string().max(200).optional(),
+  text: z.string().trim().min(1).max(4000),
 });
+export type SocialDmPlatform = z.infer<typeof socialDmPlatformSchema>;
 export type SocialConversation = z.infer<typeof socialConversationSchema>;
 export type SocialConversationsList = z.infer<typeof socialConversationsListSchema>;
 export type SocialDirectMessage = z.infer<typeof socialDirectMessageSchema>;

@@ -34,7 +34,7 @@ const BASE_CAPABILITIES: SocialCapabilities = {
   replyComments: true,
   hideComments: false,
   deleteComments: true,
-  dms: true,
+  dms: false,
   dmWebhooks: false,
   analytics: "basic",
   reviews: false,

@@ -150,7 +150,11 @@ export class BlueskyClient {
     return this.session.handle;
   }
 
-  async get<T>(nsid: string, params: Record<string, string | number | string[] | undefined> = {}) {
+  async get<T>(
+    nsid: string,
+    params: Record<string, string | number | string[] | undefined> = {},
+    headers: Record<string, string> = {},
+  ) {
     const query = new URLSearchParams();
     for (const [key, value] of Object.entries(params)) {
       if (value === undefined) continue;
@@ -158,15 +162,15 @@ export class BlueskyClient {
       else query.set(key, String(value));
     }
     const suffix = query.toString() ? `?${query}` : "";
-    return this.call<T>(() => ({ path: `/xrpc/${nsid}${suffix}`, init: { method: "GET" } }));
+    return this.call<T>(() => ({ path: `/xrpc/${nsid}${suffix}`, init: { method: "GET", headers } }));
   }
 
-  async post<T>(nsid: string, body: unknown) {
+  async post<T>(nsid: string, body: unknown, headers: Record<string, string> = {}) {
     return this.call<T>(() => ({
       path: `/xrpc/${nsid}`,
       init: {
         method: "POST",
-        headers: { "content-type": "application/json" },
+        headers: { "content-type": "application/json", ...headers },
         body: JSON.stringify(body),
       },
     }));
