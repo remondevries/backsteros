@@ -1532,6 +1532,12 @@ export const socialSavedItemSchema = z.object({
   /** For an account. */
   account: z.object({ handle: z.string(), name: z.string(), avatarUrl: z.string().nullable() }).nullable(),
   createdAt: z.string(),
+  /** Searches and accounts: posts newer than the last time it was opened. */
+  newCount: z.number(),
+  lastSeenAt: z.string().nullable(),
+  checkedAt: z.string().nullable(),
+  /** Why the last check failed, when it did. */
+  checkError: z.string().nullable(),
 });
 export const socialSavedListSchema = z.object({ items: z.array(socialSavedItemSchema) });
 export const socialSaveInputSchema = z.discriminatedUnion("kind", [

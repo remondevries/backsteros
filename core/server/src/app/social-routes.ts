@@ -169,7 +169,8 @@ import {
   unstarDevnullCommit,
   devnullMessages,
 } from "../social/providers/devnull/index.js";
-import { listSavedItems, saveItem, unsaveItem } from "../social/saved.js";
+import { discoverPosts } from "../social/discover.js";
+import { listSavedItems, markSavedSeen, refreshSavedCounts, saveItem, unsaveItem } from "../social/saved.js";
 import { bodyLimit } from "hono/body-limit";
 
 import {
@@ -1242,6 +1243,22 @@ export function registerSocialRoutes(app: Hono) {
     return c.json(await saveItem(auth.workspaceId, parsed.data));
   });
 
+  /** Re-check saved searches and accounts for new posts (each at most every 15 minutes). */
+  app.post("/api/v1/social/saved/refresh", async (c) => {
+    const auth = getAuth(c);
+    if (!can(auth, "social:read")) return c.json(forbidden(), 403);
+    return c.json({ items: await refreshSavedCounts(auth.workspaceId) });
+  });
+
+  app.post("/api/v1/social/saved/seen", async (c) => {
+    const auth = getAuth(c);
+    if (!can(auth, "social:write")) return c.json(forbidden(), 403);
+    const parsed = socialUnsaveInputSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ error: "Invalid saved item", code: "bad_request" }, 400);
+    const item = await markSavedSeen(auth.workspaceId, parsed.data.id);
+    return item ? c.json(item) : c.json({ error: "Saved item not found", code: "not_found" }, 404);
+  });
+
   app.post("/api/v1/social/saved/delete", async (c) => {
     const auth = getAuth(c);
     if (!can(auth, "social:write")) return c.json(forbidden(), 403);
@@ -1317,18 +1334,7 @@ export function registerSocialRoutes(app: Hono) {
       );
     }
     try {
-      const { platform, ...rest } = parsed.data;
-      return c.json(
-        platform === "mastodon"
-          ? await listMastodonDiscoverPosts(auth.workspaceId, rest)
-          : platform === "dev-null"
-            ? await listDevnullDiscoverPosts(auth.workspaceId, rest)
-          : platform === "instagram"
-            ? await metaService.listInstagramDiscoverPosts(auth.workspaceId, rest)
-          : platform === "threads"
-            ? await listThreadsDiscoverPosts(auth.workspaceId, rest)
-            : await listBlueskyDiscoverPosts(auth.workspaceId, rest),
-      );
+      return c.json(await discoverPosts(auth.workspaceId, parsed.data));
     } catch (error) {
       return socialError(c, error);
     }

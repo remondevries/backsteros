@@ -28,3 +28,21 @@ test("rows map back to typed saved items", () => {
   const saved = toSavedItem({ id: "p", kind: "post", platform: "bluesky", accountKind: "personal", data: { post }, createdAt: created });
   assert.equal(saved.post?.body, "hi");
 });
+
+import { countNewPosts, savedQuery } from "./saved.js";
+
+test("new posts count only others' posts after the last visit", () => {
+  const posts = [
+    { createdAt: "2026-12-26T12:00:00Z" },
+    { createdAt: "2026-12-26T09:00:00Z" },
+    { createdAt: "2026-12-26T13:00:00Z", own: true },
+  ];
+  assert.equal(countNewPosts(posts, "2026-12-26T10:00:00Z"), 1);
+  assert.equal(countNewPosts(posts, null), 0);
+});
+
+test("a saved account searches as @handle; a search as typed", () => {
+  assert.equal(savedQuery({ kind: "account", query: null, account: { handle: "natgeo", name: "NatGeo", avatarUrl: null } }), "@natgeo");
+  assert.equal(savedQuery({ kind: "search", query: "#design", account: null }), "#design");
+  assert.equal(savedQuery({ kind: "post", query: null, account: null }), null);
+});
