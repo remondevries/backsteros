@@ -539,7 +539,8 @@ export async function listInstagramDiscoverPosts(
   query: { accountKind: AccountKind; q?: string; cursor?: string },
 ): Promise<SocialDiscoverPostsList> {
   const target = await metaTargetFor(workspaceId, "instagram", query.accountKind);
-  const username = query.q?.trim().replace(/^@/, "") ?? "";
+  // Instagram usernames are lowercase; Meta's lookup doesn't match other casing.
+  const username = query.q?.trim().replace(/^@/, "").toLowerCase() ?? "";
   if (username) {
     if (!IG_USERNAME.test(username)) refuse("instagram", "Enter an Instagram username, like @natgeo");
     if (query.cursor && !/^[A-Za-z0-9_=-]{1,500}$/.test(query.cursor)) refuse("instagram", "Invalid page cursor");
