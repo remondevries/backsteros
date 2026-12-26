@@ -13,10 +13,10 @@ function toRecord(post: SocialPlannedPost): SocialPlannedPostRecord {
     id: post.id,
     body: post.body,
     accountKind: post.accountKind,
-    // Bluesky and Threads targets are Firm-only; desktop keeps its own platform set.
+    // Bluesky, Threads and Mastodon targets are Firm-only; desktop keeps its own platform set.
     platforms: post.platforms.filter(
-      (platform): platform is Exclude<typeof platform, "bluesky" | "threads"> =>
-        platform !== "bluesky" && platform !== "threads",
+      (platform): platform is Exclude<typeof platform, "bluesky" | "threads" | "mastodon"> =>
+        platform !== "bluesky" && platform !== "threads" && platform !== "mastodon",
     ),
     media: post.media ?? [],
     scheduledAt: post.scheduledAt,

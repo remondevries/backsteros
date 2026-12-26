@@ -96,6 +96,7 @@ export const socialPlannedPostPlatformSchema = z.enum([
   "facebook",
   "instagram",
   "threads",
+  "mastodon",
   "x",
   "linkedin",
   "bluesky",
@@ -118,6 +119,7 @@ export const socialLivePlatformSchema = z.enum([
   "facebook",
   "instagram",
   "threads",
+  "mastodon",
 ]);
 export type SocialLivePlatform = z.infer<typeof socialLivePlatformSchema>;
 
@@ -664,6 +666,7 @@ export const socialAnalyticsPlatformFilterSchema = z.enum([
   "facebook",
   "instagram",
   "threads",
+  "mastodon",
 ]);
 export const socialAnalyticsMetricIdSchema = z.enum([
   "impressions",
@@ -805,7 +808,7 @@ export const socialNotificationSchema = z.object({
 });
 export const socialNotificationsListSchema = z.object({
   source: z.literal("live"),
-  platform: z.enum(["bluesky", "facebook", "instagram", "threads"]),
+  platform: z.enum(["bluesky", "facebook", "instagram", "threads", "mastodon"]),
   notifications: z.array(socialNotificationSchema),
 });
 export type SocialNotification = z.infer<typeof socialNotificationSchema>;
@@ -1348,3 +1351,46 @@ export type ThreadsAccount = z.infer<typeof threadsAccountSchema>;
 export type ThreadsSettings = z.infer<typeof threadsSettingsSchema>;
 export type UpdateThreadsSettingsInput = z.infer<typeof updateThreadsSettingsInputSchema>;
 export type ThreadsCallbackInput = z.infer<typeof threadsCallbackInputSchema>;
+
+/** Direct Mastodon (any server; Firm registers itself there on sign-in). */
+export const mastodonInstanceSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .transform(value => value.replace(/^https?:\/\//, "").replace(/\/.*$/, ""))
+  .pipe(z.string().regex(/^(?=.{4,253}$)([a-z0-9-]+\.)+[a-z]{2,63}$/, "Enter a server like mastodon.social"));
+
+export const mastodonAccountSchema = z.object({
+  instance: z.string(),
+  accountId: z.string(),
+  username: z.string(),
+  displayName: z.string(),
+  avatarUrl: z.string().nullable(),
+  url: z.string().nullable(),
+});
+
+export const mastodonSettingsSchema = z.object({
+  accounts: z.object({
+    personal: mastodonAccountSchema.nullable(),
+    business: mastodonAccountSchema.nullable(),
+  }),
+  scopes: z.array(z.string()),
+});
+
+export const mastodonAuthorizeInputSchema = z.object({
+  instance: mastodonInstanceSchema,
+  redirectUri: z.string().url().max(500),
+  accountKind: socialPlannedPostAccountKindSchema,
+});
+
+export const mastodonCallbackInputSchema = z.object({
+  code: z.string().min(1).max(2000),
+  state: z.string().min(1).max(200),
+});
+
+export const mastodonDisconnectInputSchema = z.object({
+  accountKind: socialPlannedPostAccountKindSchema,
+});
+
+export type MastodonAccount = z.infer<typeof mastodonAccountSchema>;
+export type MastodonSettings = z.infer<typeof mastodonSettingsSchema>;

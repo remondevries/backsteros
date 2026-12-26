@@ -18,12 +18,13 @@ import { LOCAL_PLANNED_PROVIDER, parseDirectPublish } from "./planned-posts-map.
 import { publishBlueskyPost } from "./providers/bluesky/index.js";
 import { hasDirectLinkedIn, publishLinkedInPost } from "./providers/linkedin/index.js";
 import { publishThreadsPost } from "./providers/threads/index.js";
+import { publishMastodonPost } from "./providers/mastodon/index.js";
 import { plannedPostScheduledOnZernio } from "./planned-posts.js";
 import { publishMetaPost } from "./providers/meta/service.js";
 import { MAX_POST_IMAGES, type PostImage } from "./providers/publish-images.js";
 import { sniffVideo, type PostVideo } from "./providers/publish-video.js";
 
-export const DIRECT_PLANNED_PLATFORMS = ["bluesky", "facebook", "instagram", "threads", "linkedin"] as const;
+export const DIRECT_PLANNED_PLATFORMS = ["bluesky", "facebook", "instagram", "threads", "mastodon", "linkedin"] as const;
 type DirectPlatform = (typeof DIRECT_PLANNED_PLATFORMS)[number];
 
 /** Posts more than this late are left alone (the core was off too long). */
@@ -151,6 +152,8 @@ async function publishTo(
           ? await publishLinkedInPost(row.workspaceId, { accountKind, body: row.text, firstComment, images, video })
           : platform === "threads"
             ? await publishThreadsPost(row.workspaceId, { accountKind, body: row.text, firstComment, images, video })
+          : platform === "mastodon"
+            ? await publishMastodonPost(row.workspaceId, { accountKind, body: row.text, firstComment, images, video })
           : await publishMetaPost(row.workspaceId, { platform, accountKind, body: row.text, firstComment, images, video });
     return { platform, ok: true, postId: result.posts[0]?.id ?? null, error: null };
   } catch (error) {
@@ -211,7 +214,7 @@ export async function publishDuePlannedPosts(now = new Date()): Promise<number> 
         sql`${socialPosts.deletedAt} IS NULL`,
         sql`${socialPosts.scheduledAt} <= ${now}`,
         sql`${socialPosts.scheduledAt} >= ${new Date(now.getTime() - LATE_LIMIT_MS)}`,
-        sql`${socialPosts.targetPlatforms} ?| array['bluesky','facebook','instagram','threads','linkedin']`,
+        sql`${socialPosts.targetPlatforms} ?| array['bluesky','facebook','instagram','threads','mastodon','linkedin']`,
         sql`(${socialPosts.engagement}->'directPublish' IS NULL OR ${socialPosts.engagement}->'directPublish'->>'state' = 'retry')`,
       ),
     )
