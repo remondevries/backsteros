@@ -245,6 +245,21 @@ export const REPLICATED_UNIQUE_FORKS: readonly {
       "One row per provider message; ids are not referenced. Stable ids (chatMessageIdFor) stop new forks.",
   },
   {
+    table: "social_accounts",
+    constraint: "social_accounts_workspace_provider_external_uidx",
+    columns: ["workspace_id", "provider", "external_id"],
+    policy: "dead_letter",
+    reason:
+      "Ids derive from provider + external id on both cores; credentials reference social_accounts.id, so never merge twins.",
+  },
+  {
+    table: "social_provider_credentials",
+    constraint: "social_provider_credentials_workspace_id_provider_account_kind_pk",
+    columns: ["workspace_id", "provider", "account_kind"],
+    policy: "pk_is_unique",
+    reason: "Composite primary key is the business key.",
+  },
+  {
     table: "time_entries",
     constraint: "time_entries_legacy_start_activity_uidx",
     columns: ["workspace_id", "legacy_start_activity_id"],

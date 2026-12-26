@@ -1,5 +1,5 @@
 import { randomBytes, timingSafeEqual } from "node:crypto";
-import { and, eq, inArray } from "drizzle-orm";
+import { and, eq, inArray, isNull } from "drizzle-orm";
 
 import type {
   MetaAssignInput,
@@ -63,8 +63,17 @@ function credentialWhere(workspaceId: string, provider: string, accountKind?: st
   return and(
     eq(socialProviderCredentials.workspaceId, workspaceId),
     eq(socialProviderCredentials.provider, provider),
+    isNull(socialProviderCredentials.deletedAt),
     ...(accountKind ? [eq(socialProviderCredentials.accountKind, accountKind)] : []),
   );
+}
+
+/** Soft delete (replicates to the peer core) and drop the token right away. */
+async function softDeleteCredential(workspaceId: string, provider: string, accountKind: string) {
+  await db
+    .update(socialProviderCredentials)
+    .set({ secret: "", session: null, socialAccountId: null, deletedAt: new Date(), updatedAt: new Date() })
+    .where(credentialWhere(workspaceId, provider, accountKind));
 }
 
 async function appRow(workspaceId: string): Promise<CredentialRow | null> {
@@ -99,6 +108,7 @@ async function pageCredentials(workspaceId: string): Promise<CredentialRow[]> {
       and(
         eq(socialProviderCredentials.workspaceId, workspaceId),
         inArray(socialProviderCredentials.provider, [FACEBOOK_PROVIDER, INSTAGRAM_PROVIDER]),
+        isNull(socialProviderCredentials.deletedAt),
       ),
     );
 }
@@ -166,7 +176,7 @@ export async function updateMetaSettings(workspaceId: string, patch: UpdateMetaS
         socialProviderCredentials.provider,
         socialProviderCredentials.accountKind,
       ],
-      set: { identifier: appId, secret: appSecret, session: nextSession, updatedAt: new Date() },
+      set: { identifier: appId, secret: appSecret, session: nextSession, deletedAt: null, updatedAt: new Date() },
     });
   if (changedApp) await removeAllMetaAccounts(workspaceId);
   return getMetaSettings(workspaceId);
@@ -358,7 +368,7 @@ async function storeCredential(
         socialProviderCredentials.provider,
         socialProviderCredentials.accountKind,
       ],
-      set: { ...values, updatedAt: new Date() },
+      set: { ...values, deletedAt: null, updatedAt: new Date() },
     });
 }
 
@@ -373,7 +383,7 @@ async function hideAccounts(workspaceId: string, ids: string[]) {
 async function clearKind(workspaceId: string, accountKind: AccountKind) {
   const creds = (await pageCredentials(workspaceId)).filter(cred => cred.accountKind === accountKind);
   for (const cred of creds) {
-    await db.delete(socialProviderCredentials).where(credentialWhere(workspaceId, cred.provider, accountKind));
+    await softDeleteCredential(workspaceId, cred.provider, accountKind);
   }
   await hideAccounts(
     workspaceId,
@@ -483,7 +493,7 @@ export async function disconnectMetaAccount(workspaceId: string, accountId: stri
   if (!accountId.startsWith("facebook-page:") && !accountId.startsWith("instagram-account:")) return false;
   const creds = (await pageCredentials(workspaceId)).filter(cred => cred.socialAccountId === accountId);
   for (const cred of creds) {
-    await db.delete(socialProviderCredentials).where(credentialWhere(workspaceId, cred.provider, cred.accountKind));
+    await softDeleteCredential(workspaceId, cred.provider, cred.accountKind);
   }
   await hideAccounts(workspaceId, [accountId]);
   return true;

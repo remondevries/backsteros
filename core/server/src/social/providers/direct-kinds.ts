@@ -1,4 +1,4 @@
-import { and, eq, isNotNull } from "drizzle-orm";
+import { and, eq, isNotNull, isNull } from "drizzle-orm";
 
 import { db } from "../../db/index.js";
 import { socialProviderCredentials } from "../../db/schema.js";
@@ -18,6 +18,7 @@ export async function directAccountKinds(workspaceId: string): Promise<Map<strin
       and(
         eq(socialProviderCredentials.workspaceId, workspaceId),
         isNotNull(socialProviderCredentials.socialAccountId),
+        isNull(socialProviderCredentials.deletedAt),
       ),
     );
   const map = new Map<string, "personal" | "business">();

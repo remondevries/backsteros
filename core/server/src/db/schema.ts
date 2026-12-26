@@ -3351,6 +3351,8 @@ export const socialProviderCredentials = pgTable(
     updatedAt: timestamp("updated_at", { withTimezone: true })
       .notNull()
       .defaultNow(),
+    /** Soft delete so a disconnect replicates to the peer core. */
+    deletedAt: timestamp("deleted_at", { withTimezone: true }),
   },
   (table) => [
     primaryKey({

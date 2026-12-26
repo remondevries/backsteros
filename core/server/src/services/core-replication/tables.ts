@@ -102,6 +102,10 @@ const TABLE_SPECS: TableSpec[] = [
   spec("chat_conversations", ["id"], "updated_at", { optional: true }),
   spec("chat_messages", ["id"], "updated_at", { optional: true }),
   spec("chat_webhook_events", ["id"], "processed_at", { optional: true }),
+  spec("social_accounts", ["id"], "updated_at", { optional: true }),
+  spec("social_provider_credentials", ["workspace_id", "provider", "account_kind"], "updated_at", {
+    optional: true,
+  }),
 ];
 
 const specByName = new Map<KnownTable, TableSpec>(

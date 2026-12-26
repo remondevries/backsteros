@@ -77,6 +77,13 @@ export const REPLICATED_TABLES = [
   "chat_conversations",
   "chat_messages",
   "chat_webhook_events",
+  /**
+   * Network accounts (Zernio, Bluesky, Facebook, Instagram). Ids are derived
+   * from provider + external id, so both cores write the same row.
+   */
+  "social_accounts",
+  /** Direct-provider sign-ins (Bluesky app password, Meta app + Page tokens). */
+  "social_provider_credentials",
 ] as const;
 
 export type ReplicatedTable = (typeof REPLICATED_TABLES)[number];

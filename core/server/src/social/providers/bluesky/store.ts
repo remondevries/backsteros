@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 
 import type { SocialCapabilities } from "@backsteros/contracts";
 
@@ -59,6 +59,7 @@ export async function listBlueskyCredentials(workspaceId: string): Promise<Crede
       and(
         eq(socialProviderCredentials.workspaceId, workspaceId),
         eq(socialProviderCredentials.provider, BLUESKY_PROVIDER),
+        isNull(socialProviderCredentials.deletedAt),
       ),
     );
 }
@@ -72,6 +73,7 @@ async function getCredentialRow(workspaceId: string, accountKind: AccountKind) {
         eq(socialProviderCredentials.workspaceId, workspaceId),
         eq(socialProviderCredentials.provider, BLUESKY_PROVIDER),
         eq(socialProviderCredentials.accountKind, accountKind),
+        isNull(socialProviderCredentials.deletedAt),
       ),
     )
     .limit(1);
@@ -221,6 +223,7 @@ export async function connectBlueskyAccount(
         secret: input.appPassword,
         session: stored,
         socialAccountId,
+        deletedAt: null,
         updatedAt: new Date(),
       },
     });
@@ -230,8 +233,10 @@ export async function connectBlueskyAccount(
 /** Remove the sign-in and hide the account. Returns false when it isn't Bluesky. */
 export async function disconnectBlueskyAccount(workspaceId: string, accountId: string) {
   if (!accountId.startsWith("bluesky-account:")) return false;
+  // Soft delete so the disconnect replicates to the peer core.
   await db
-    .delete(socialProviderCredentials)
+    .update(socialProviderCredentials)
+    .set({ secret: "", session: null, socialAccountId: null, deletedAt: new Date(), updatedAt: new Date() })
     .where(
       and(
         eq(socialProviderCredentials.workspaceId, workspaceId),

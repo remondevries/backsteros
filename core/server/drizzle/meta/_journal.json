@@ -1653,6 +1653,13 @@
       "when": 1796851000000,
       "tag": "0234_pagespeed_integration",
       "breakpoints": true
+    },
+    {
+      "idx": 236,
+      "version": "7",
+      "when": 1796852000000,
+      "tag": "0235_social_credentials_soft_delete",
+      "breakpoints": true
     }
   ]
 }
