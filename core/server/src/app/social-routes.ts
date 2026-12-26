@@ -32,6 +32,10 @@ import {
   linkedInAuthorizeInputSchema,
   linkedInCallbackInputSchema,
   updateLinkedInSettingsInputSchema,
+  threadsAuthorizeInputSchema,
+  threadsCallbackInputSchema,
+  threadsDisconnectInputSchema,
+  updateThreadsSettingsInputSchema,
   socialDiscoverPostsQuerySchema,
   socialFollowInputSchema,
   socialPlannedPostAccountKindSchema,
@@ -81,6 +85,22 @@ import {
   signOutLinkedIn,
   updateLinkedInSettings,
 } from "../social/providers/linkedin/index.js";
+import {
+  ThreadsApiError,
+  authorizeThreads,
+  completeThreadsCallback,
+  createThreadsReply,
+  deleteThreadsObject,
+  disconnectThreadsAccount,
+  disconnectThreadsKind,
+  getThreadsAnalytics,
+  getThreadsSettings,
+  listThreadsComments,
+  listThreadsFeedPosts,
+  listThreadsNotifications,
+  publishThreadsPost,
+  updateThreadsSettings,
+} from "../social/providers/threads/index.js";
 
 import {
   createSocialPlannedPost,
@@ -188,7 +208,8 @@ export function registerSocialRoutes(app: Hono) {
         if (
           (await disconnectBlueskyAccount(auth.workspaceId, accountId)) ||
           (await disconnectMetaAccount(auth.workspaceId, accountId)) ||
-          (await disconnectLinkedInAccount(auth.workspaceId, accountId))
+          (await disconnectLinkedInAccount(auth.workspaceId, accountId)) ||
+          (await disconnectThreadsAccount(auth.workspaceId, accountId))
         ) {
           return c.json(await getSocialSettings(auth.workspaceId));
         }
@@ -215,6 +236,8 @@ export function registerSocialRoutes(app: Hono) {
     try {
       return c.json((parsed.data.platform === "bluesky"
           ? await listBlueskyFeedPosts(auth.workspaceId, parsed.data)
+          : parsed.data.platform === "threads"
+            ? await listThreadsFeedPosts(auth.workspaceId, parsed.data)
           : isMetaPlatform(parsed.data.platform)
             ? await metaService.listMetaFeedPosts(auth.workspaceId, { ...parsed.data, platform: parsed.data.platform })
           : await listSocialFeedPosts(auth.workspaceId, parsed.data)));
@@ -240,6 +263,8 @@ export function registerSocialRoutes(app: Hono) {
     try {
       return c.json((parsed.data.platform === "bluesky"
           ? await getBlueskyAnalytics(auth.workspaceId, parsed.data)
+          : parsed.data.platform === "threads"
+            ? await getThreadsAnalytics(auth.workspaceId, parsed.data)
           : isMetaPlatform(parsed.data.platform)
             ? await metaService.getMetaAnalytics(auth.workspaceId, { ...parsed.data, platform: parsed.data.platform })
           : await getSocialAnalytics(auth.workspaceId, parsed.data)));
@@ -266,6 +291,8 @@ export function registerSocialRoutes(app: Hono) {
       return c.json(
         (parsed.data.platform === "bluesky"
           ? await listBlueskyComments(auth.workspaceId, parsed.data)
+          : parsed.data.platform === "threads"
+            ? await listThreadsComments(auth.workspaceId, parsed.data)
           : isMetaPlatform(parsed.data.platform)
             ? await metaService.listMetaComments(auth.workspaceId, { ...parsed.data, platform: parsed.data.platform })
           : await listSocialFeedComments(auth.workspaceId, parsed.data)),
@@ -304,6 +331,8 @@ export function registerSocialRoutes(app: Hono) {
       }
       return c.json((parsed.data.platform === "bluesky"
           ? await publishBlueskyPost(auth.workspaceId, { ...parsed.data, images })
+          : parsed.data.platform === "threads"
+            ? await publishThreadsPost(auth.workspaceId, { ...parsed.data, images })
           : isMetaPlatform(parsed.data.platform)
             ? await metaService.publishMetaPost(auth.workspaceId, {
                 ...parsed.data,
@@ -329,6 +358,8 @@ export function registerSocialRoutes(app: Hono) {
     try {
       return c.json((parsed.data.platform === "bluesky"
           ? await likeBlueskyPost(auth.workspaceId, parsed.data)
+          : parsed.data.platform === "threads"
+            ? threadsUnsupported("Threads doesn't allow likes through its API.")
           : isMetaPlatform(parsed.data.platform)
             ? await metaService.likeMetaObject(auth.workspaceId, { ...parsed.data, platform: parsed.data.platform })
           : await likeSocialFeedPost(auth.workspaceId, parsed.data)));
@@ -352,6 +383,8 @@ export function registerSocialRoutes(app: Hono) {
     try {
       return c.json((parsed.data.platform === "bluesky"
           ? await unlikeBlueskyPost(auth.workspaceId, parsed.data)
+          : parsed.data.platform === "threads"
+            ? threadsUnsupported("Threads doesn't allow likes through its API.")
           : isMetaPlatform(parsed.data.platform)
             ? await metaService.unlikeMetaObject(auth.workspaceId, { ...parsed.data, platform: parsed.data.platform })
           : await unlikeSocialFeedPost(auth.workspaceId, parsed.data)));
@@ -380,6 +413,8 @@ export function registerSocialRoutes(app: Hono) {
       return c.json(
         (parsed.data.platform === "bluesky"
           ? await createBlueskyComment(auth.workspaceId, parsed.data)
+          : parsed.data.platform === "threads"
+            ? await createThreadsReply(auth.workspaceId, parsed.data)
           : isMetaPlatform(parsed.data.platform)
             ? await metaService.createMetaComment(auth.workspaceId, { ...parsed.data, platform: parsed.data.platform })
           : await createSocialFeedComment(auth.workspaceId, parsed.data)),
@@ -410,6 +445,8 @@ export function registerSocialRoutes(app: Hono) {
       return c.json(
         (parsed.data.platform === "bluesky"
           ? await deleteBlueskyComment(auth.workspaceId, parsed.data)
+          : parsed.data.platform === "threads"
+            ? await deleteThreadsObject(auth.workspaceId, { accountKind: parsed.data.accountKind, id: parsed.data.commentId })
           : isMetaPlatform(parsed.data.platform)
             ? await metaService.deleteMetaComment(auth.workspaceId, { ...parsed.data, platform: parsed.data.platform })
           : await deleteSocialFeedComment(auth.workspaceId, parsed.data)),
@@ -442,6 +479,8 @@ export function registerSocialRoutes(app: Hono) {
       }
       return c.json((parsed.data.platform === "bluesky"
           ? await deleteBlueskyPost(auth.workspaceId, parsed.data)
+          : parsed.data.platform === "threads"
+            ? await deleteThreadsObject(auth.workspaceId, { accountKind: parsed.data.accountKind, id: parsed.data.postId })
           : isMetaPlatform(parsed.data.platform)
             ? await metaService.deleteMetaPost(auth.workspaceId, { ...parsed.data, platform: parsed.data.platform })
           : await deleteSocialFeedPost(auth.workspaceId, parsed.data)));
@@ -463,6 +502,8 @@ export function registerSocialRoutes(app: Hono) {
     try {
       return c.json((parsed.data.platform === "bluesky"
           ? rejectBlueskyEdit()
+          : parsed.data.platform === "threads"
+            ? threadsUnsupported("Threads posts can't be edited. Delete it and post again.")
           : isMetaPlatform(parsed.data.platform)
             ? await metaService.editMetaPost(auth.workspaceId, { ...parsed.data, platform: parsed.data.platform })
           : await editSocialFeedPost(auth.workspaceId, parsed.data)));
@@ -489,6 +530,8 @@ export function registerSocialRoutes(app: Hono) {
               accountKind: parsed.data.accountKind,
               postId: parsed.data.commentId,
             })
+          : parsed.data.platform === "threads"
+            ? threadsUnsupported("Threads doesn't allow likes through its API.")
           : isMetaPlatform(parsed.data.platform)
             ? await metaService.likeMetaObject(
                 auth.workspaceId,
@@ -524,6 +567,8 @@ export function registerSocialRoutes(app: Hono) {
               accountKind: parsed.data.accountKind,
               postId: parsed.data.commentId,
             })
+          : parsed.data.platform === "threads"
+            ? threadsUnsupported("Threads doesn't allow likes through its API.")
           : isMetaPlatform(parsed.data.platform)
             ? await metaService.unlikeMetaObject(
                 auth.workspaceId,
@@ -560,6 +605,8 @@ export function registerSocialRoutes(app: Hono) {
       return c.json(
         (parsed.data.platform === "bluesky"
           ? await listBlueskyReactions(auth.workspaceId, parsed.data)
+          : parsed.data.platform === "threads"
+            ? { source: "live" as const, platform: "threads" as const, accountKind: parsed.data.accountKind, postId: parsed.data.postId, reactions: [] }
           : isMetaPlatform(parsed.data.platform)
             ? await metaService.listMetaReactions(auth.workspaceId, { ...parsed.data, platform: parsed.data.platform })
           : await listSocialFeedPostReactions(auth.workspaceId, parsed.data)),
@@ -837,6 +884,66 @@ export function registerSocialRoutes(app: Hono) {
     }
   });
 
+  app.get("/api/v1/settings/social/threads", async (c) => {
+    const auth = getAuth(c);
+    if (!can(auth, "settings:read")) return c.json(forbidden(), 403);
+    try {
+      return c.json(await getThreadsSettings(auth.workspaceId));
+    } catch (error) {
+      return socialError(c, error);
+    }
+  });
+
+  app.patch("/api/v1/settings/social/threads", async (c) => {
+    const auth = getAuth(c);
+    if (!can(auth, "settings:write")) return c.json(forbidden(), 403);
+    const parsed = updateThreadsSettingsInputSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) {
+      return c.json({ error: parsed.error.issues[0]?.message ?? "Invalid Threads settings", code: "bad_request" }, 400);
+    }
+    try {
+      return c.json(await updateThreadsSettings(auth.workspaceId, parsed.data));
+    } catch (error) {
+      return socialError(c, error);
+    }
+  });
+
+  app.post("/api/v1/settings/social/threads/authorize", async (c) => {
+    const auth = getAuth(c);
+    if (!can(auth, "settings:write")) return c.json(forbidden(), 403);
+    const parsed = threadsAuthorizeInputSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ error: "Invalid Threads sign-in request", code: "bad_request" }, 400);
+    try {
+      return c.json(await authorizeThreads(auth.workspaceId, parsed.data));
+    } catch (error) {
+      return socialError(c, error);
+    }
+  });
+
+  app.post("/api/v1/settings/social/threads/callback", async (c) => {
+    const auth = getAuth(c);
+    if (!can(auth, "settings:write")) return c.json(forbidden(), 403);
+    const parsed = threadsCallbackInputSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ error: "Invalid Threads sign-in response", code: "bad_request" }, 400);
+    try {
+      return c.json(await completeThreadsCallback(auth.workspaceId, parsed.data));
+    } catch (error) {
+      return socialError(c, error);
+    }
+  });
+
+  app.post("/api/v1/settings/social/threads/disconnect", async (c) => {
+    const auth = getAuth(c);
+    if (!can(auth, "settings:write")) return c.json(forbidden(), 403);
+    const parsed = threadsDisconnectInputSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ error: "Invalid Threads account", code: "bad_request" }, 400);
+    try {
+      return c.json(await disconnectThreadsKind(auth.workspaceId, parsed.data.accountKind));
+    } catch (error) {
+      return socialError(c, error);
+    }
+  });
+
   app.post("/api/v1/settings/social/bluesky", async (c) => {
     const auth = getAuth(c);
     if (!can(auth, "settings:write")) return c.json(forbidden(), 403);
@@ -912,7 +1019,10 @@ export function registerSocialRoutes(app: Hono) {
     );
     const platform = c.req.query("platform");
     if (
-      (platform !== "bluesky" && platform !== "facebook" && platform !== "instagram") ||
+      (platform !== "bluesky" &&
+        platform !== "facebook" &&
+        platform !== "instagram" &&
+        platform !== "threads") ||
       !accountKind.success
     ) {
       return c.json(
@@ -926,6 +1036,8 @@ export function registerSocialRoutes(app: Hono) {
           ? await listBlueskyNotifications(auth.workspaceId, {
               accountKind: accountKind.data,
             })
+          : platform === "threads"
+            ? await listThreadsNotifications(auth.workspaceId, { accountKind: accountKind.data })
           : await metaService.listMetaNotifications(auth.workspaceId, {
               platform,
               accountKind: accountKind.data,
@@ -975,6 +1087,10 @@ export function registerSocialRoutes(app: Hono) {
   });
 }
 
+function threadsUnsupported(message: string): never {
+  throw new ThreadsApiError(400, message, "threads_unsupported");
+}
+
 function isMetaPlatform(platform: string): platform is "facebook" | "instagram" {
   return platform === "facebook" || platform === "instagram";
 }
@@ -991,7 +1107,8 @@ function socialError(c: Context, error: unknown) {
   if (
     error instanceof BlueskyApiError ||
     error instanceof MetaApiError ||
-    error instanceof LinkedInApiError
+    error instanceof LinkedInApiError ||
+    error instanceof ThreadsApiError
   ) {
     const status =
       error.status === 401 ||

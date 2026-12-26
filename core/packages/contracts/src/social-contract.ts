@@ -95,6 +95,7 @@ export type SocialConnectAccountResult = z.infer<
 export const socialPlannedPostPlatformSchema = z.enum([
   "facebook",
   "instagram",
+  "threads",
   "x",
   "linkedin",
   "bluesky",
@@ -116,6 +117,7 @@ export const socialLivePlatformSchema = z.enum([
   "bluesky",
   "facebook",
   "instagram",
+  "threads",
 ]);
 export type SocialLivePlatform = z.infer<typeof socialLivePlatformSchema>;
 
@@ -661,6 +663,7 @@ export const socialAnalyticsPlatformFilterSchema = z.enum([
   "bluesky",
   "facebook",
   "instagram",
+  "threads",
 ]);
 export const socialAnalyticsMetricIdSchema = z.enum([
   "impressions",
@@ -802,7 +805,7 @@ export const socialNotificationSchema = z.object({
 });
 export const socialNotificationsListSchema = z.object({
   source: z.literal("live"),
-  platform: z.enum(["bluesky", "facebook", "instagram"]),
+  platform: z.enum(["bluesky", "facebook", "instagram", "threads"]),
   notifications: z.array(socialNotificationSchema),
 });
 export type SocialNotification = z.infer<typeof socialNotificationSchema>;
@@ -1300,3 +1303,48 @@ export type LinkedInSettings = z.infer<typeof linkedInSettingsSchema>;
 export type UpdateLinkedInSettingsInput = z.infer<typeof updateLinkedInSettingsInputSchema>;
 export type LinkedInCallbackInput = z.infer<typeof linkedInCallbackInputSchema>;
 export type LinkedInAssignInput = z.infer<typeof linkedInAssignInputSchema>;
+
+/** Direct Threads (the Threads use case of your Meta app). */
+export const threadsAccountSchema = z.object({
+  userId: z.string(),
+  username: z.string(),
+  avatarUrl: z.string().nullable(),
+  tokenExpiresAt: z.string().nullable(),
+});
+
+export const threadsSettingsSchema = z.object({
+  appConfigured: z.boolean(),
+  appId: z.string().nullable(),
+  appSecretPreview: z.string().nullable(),
+  accounts: z.object({
+    personal: threadsAccountSchema.nullable(),
+    business: threadsAccountSchema.nullable(),
+  }),
+  scopes: z.array(z.string()),
+});
+
+export const updateThreadsSettingsInputSchema = z
+  .object({
+    appId: z.string().trim().regex(/^\d{5,25}$/).optional(),
+    appSecret: z.string().trim().min(16).max(128).optional(),
+  })
+  .refine((value) => Object.keys(value).length > 0, { message: "Nothing to update" });
+
+export const threadsAuthorizeInputSchema = z.object({
+  redirectUri: z.string().url().max(500),
+  accountKind: socialPlannedPostAccountKindSchema,
+});
+
+export const threadsCallbackInputSchema = z.object({
+  code: z.string().min(1).max(2000),
+  state: z.string().min(1).max(200),
+});
+
+export const threadsDisconnectInputSchema = z.object({
+  accountKind: socialPlannedPostAccountKindSchema,
+});
+
+export type ThreadsAccount = z.infer<typeof threadsAccountSchema>;
+export type ThreadsSettings = z.infer<typeof threadsSettingsSchema>;
+export type UpdateThreadsSettingsInput = z.infer<typeof updateThreadsSettingsInputSchema>;
+export type ThreadsCallbackInput = z.infer<typeof threadsCallbackInputSchema>;

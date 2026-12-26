@@ -23,12 +23,12 @@ import type {
 import type { BacksterosApiClient } from "@backsteros/api-client";
 
 type DesktopFeedPost = SocialFeedPost & {
-  platform: Exclude<SocialFeedPost["platform"], "bluesky">;
+  platform: Exclude<SocialFeedPost["platform"], "bluesky" | "threads">;
 };
 
 /** Bluesky lives in Firm's Network; the desktop feed only shows its own platforms. */
 function isDesktopFeedPost(post: SocialFeedPost): post is DesktopFeedPost {
-  return post.platform !== "bluesky";
+  return post.platform !== "bluesky" && post.platform !== "threads";
 }
 
 function toMockPost(post: DesktopFeedPost): SocialMockPost {
