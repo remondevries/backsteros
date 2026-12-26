@@ -1218,6 +1218,8 @@ export function registerSocialRoutes(app: Hono) {
           ? await listMastodonDiscoverPosts(auth.workspaceId, rest)
           : platform === "dev-null"
             ? await listDevnullDiscoverPosts(auth.workspaceId, rest)
+          : platform === "instagram"
+            ? await metaService.listInstagramDiscoverPosts(auth.workspaceId, rest)
             : await listBlueskyDiscoverPosts(auth.workspaceId, rest),
       );
     } catch (error) {
@@ -1245,6 +1247,8 @@ export function registerSocialRoutes(app: Hono) {
           ? await getMastodonDiscoverSummary(auth.workspaceId, input)
           : platform.data === "dev-null"
             ? await getDevnullDiscoverSummary(auth.workspaceId, input)
+          : platform.data === "instagram"
+            ? metaService.instagramDiscoverSummary()
             : await getBlueskyDiscoverSummary(auth.workspaceId, input),
       );
     } catch (error) {
@@ -1310,6 +1314,9 @@ export function registerSocialRoutes(app: Hono) {
       }
       try {
         const follow = action === "follow";
+        if (parsed.data.platform === "instagram") {
+          return c.json({ error: "Instagram doesn't let apps follow accounts. Open the profile on Instagram.", code: "not_supported" }, 400);
+        }
         const run =
           parsed.data.platform === "mastodon"
             ? follow ? followMastodonProfile : unfollowMastodonProfile

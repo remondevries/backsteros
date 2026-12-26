@@ -1,4 +1,6 @@
 import type {
+  SocialDiscoverPostsList,
+  SocialDiscoverSummary,
   CreateSocialFeedCommentResult,
   PublishSocialPostResult,
   SocialAnalyticsSnapshot,
@@ -510,4 +512,82 @@ export async function getMetaAnalytics(
       impressions: postViews.get(post.id) ?? null,
     })),
   });
+}
+
+// --- Instagram Explore: Business Discovery and posts you're tagged in -------
+
+const IG_OTHER_MEDIA_FIELDS = "id,caption,media_type,media_url,thumbnail_url,permalink,timestamp,like_count,comments_count";
+const IG_EXPLORE_PAGE = 24;
+const IG_USERNAME = /^[A-Za-z0-9._]{1,30}$/;
+
+type DiscoveredAccount = {
+  username?: string;
+  name?: string;
+  profile_picture_url?: string;
+  followers_count?: number;
+  media?: { data?: InstagramMediaNode[]; paging?: { cursors?: { after?: string } } };
+};
+type TaggedMedia = InstagramMediaNode & { username?: string };
+
+/**
+ * Instagram has no home feed or search for apps. With `q` (a username) this is
+ * that business or creator account's recent posts; without, posts you're tagged in.
+ * Both are read-only: Meta doesn't let apps like or comment on other people's media.
+ */
+export async function listInstagramDiscoverPosts(
+  workspaceId: string,
+  query: { accountKind: AccountKind; q?: string; cursor?: string },
+): Promise<SocialDiscoverPostsList> {
+  const target = await metaTargetFor(workspaceId, "instagram", query.accountKind);
+  const username = query.q?.trim().replace(/^@/, "") ?? "";
+  if (username) {
+    if (!IG_USERNAME.test(username)) refuse("instagram", "Enter an Instagram username, like @natgeo");
+    if (query.cursor && !/^[A-Za-z0-9_=-]{1,500}$/.test(query.cursor)) refuse("instagram", "Invalid page cursor");
+    const media = `media${query.cursor ? `.after(${query.cursor})` : ""}.limit(${IG_EXPLORE_PAGE}){${IG_OTHER_MEDIA_FIELDS}}`;
+    const body = await metaGraph
+      .get<{ business_discovery?: DiscoveredAccount }>(
+        target.objectId,
+        { fields: `business_discovery.username(${username}){username,name,profile_picture_url,followers_count,${media}}` },
+        target.auth,
+      )
+      .catch((error: unknown) => {
+        if (error instanceof MetaApiError && error.status < 500 && ![401, 403, 429].includes(error.status)) {
+          throw new MetaApiError(404, `No public business or creator account @${username} on Instagram`, "not_found");
+        }
+        throw error;
+      });
+    const account = body.business_discovery;
+    if (!account) throw new MetaApiError(404, `No public business or creator account @${username} on Instagram`, "not_found");
+    const who = {
+      name: account.name?.trim() || account.username || username,
+      handle: account.username ?? username,
+      avatarUrl: account.profile_picture_url ?? null,
+      followersCount: account.followers_count ?? null,
+    };
+    return {
+      source: "live",
+      platform: "instagram",
+      posts: (account.media?.data ?? []).map(item => ({ ...instagramMediaToFeedPost(item, who, query.accountKind), own: false })),
+      cursor: account.media?.paging?.cursors?.after ?? null,
+    };
+  }
+  const tagged = await metaGraph.get<{ data?: TaggedMedia[]; paging?: { cursors?: { after?: string }; next?: string } }>(
+    `${target.objectId}/tags`,
+    { fields: `${IG_OTHER_MEDIA_FIELDS},username`, limit: IG_EXPLORE_PAGE, after: query.cursor },
+    target.auth,
+  );
+  return {
+    source: "live",
+    platform: "instagram",
+    posts: (tagged.data ?? []).map(item => ({
+      ...instagramMediaToFeedPost(item, { name: item.username ?? "instagram", handle: item.username ?? "instagram", avatarUrl: null, followersCount: null }, query.accountKind),
+      own: false,
+    })),
+    cursor: tagged.data?.length ? (tagged.paging?.cursors?.after ?? null) : null,
+  };
+}
+
+/** Instagram offers apps no trending topics or follow suggestions. */
+export function instagramDiscoverSummary(): SocialDiscoverSummary {
+  return { source: "live", platform: "instagram", trending: [], suggestions: [] };
 }

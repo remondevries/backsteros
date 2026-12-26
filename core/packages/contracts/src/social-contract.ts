@@ -769,7 +769,7 @@ export type ConnectBlueskyAccountInput = z.infer<
 >;
 
 /** Platforms with Explore: other people's posts, search, trending, follow. */
-export const socialExplorePlatformSchema = z.enum(["bluesky", "mastodon", "dev-null"]);
+export const socialExplorePlatformSchema = z.enum(["bluesky", "mastodon", "dev-null", "instagram"]);
 export type SocialExplorePlatform = z.infer<typeof socialExplorePlatformSchema>;
 
 /** Other people's posts: search results or the home timeline. */
