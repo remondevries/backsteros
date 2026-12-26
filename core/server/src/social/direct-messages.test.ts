@@ -23,7 +23,7 @@ test("Bluesky convo: other member, last sender, unread", () => {
   assert.equal(blueskyChatMessage({ id: "m2", text: "yo", sender: { did: "did:ana" } }, "did:me").fromMe, false);
 });
 
-test("Mastodon conversation is addressed by its newest post and strips DM mentions", () => {
+test("Mastodon conversation is addressed by its conversation id and strips DM mentions", () => {
   const convo = mastodonConversation(
     {
       id: "9",
@@ -35,7 +35,7 @@ test("Mastodon conversation is addressed by its newest post and strips DM mentio
     "personal",
   );
   assert.ok(convo);
-  assert.equal(convo.id, "555");
+  assert.equal(convo.id, "9");
   assert.equal(convo.participantHandle, "ana@fosstodon.org");
   assert.equal(convo.unreadCount, 1);
   assert.equal(mastodonConversation({ id: "x", last_status: null }, "1", "personal"), null);

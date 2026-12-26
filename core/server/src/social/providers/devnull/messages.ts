@@ -69,7 +69,7 @@ function requireHandle(handle: string) {
 
 export async function listDevnullConversations(workspaceId: string, input: { accountKind: AccountKind }): Promise<SocialConversationsList> {
   const target = await devnullTargetFor(workspaceId, input.accountKind);
-  const body = await devnullRequest<{ data?: Remote[] }>(target.key, "GET", "remotes").catch(remotesError);
+  const body = await devnullRequest<{ data?: Remote[] }>(target.key, "GET", "/api/v1/remotes").catch(remotesError);
   return {
     source: "live",
     platform: "dev-null",
@@ -86,10 +86,10 @@ export async function getDevnullConversation(
   const body = await devnullRequest<{ data?: { messages?: Message[] }; messages?: Message[] }>(
     target.key,
     "GET",
-    `remotes/@${handle}/messages`,
+    `/api/v1/remotes/@${handle}/messages`,
   ).catch(remotesError);
   const messages = (body.data?.messages ?? body.messages ?? []).filter(message => !message.event);
-  await devnullRequest(target.key, "PUT", `remotes/@${handle}/read`).catch(() => undefined);
+  await devnullRequest(target.key, "PUT", `/api/v1/remotes/@${handle}/read`).catch(() => undefined);
   return { conversationId: handle, messages: messages.map(message => devnullDirectMessage(message, target.account.userId)) };
 }
 
@@ -99,7 +99,7 @@ export async function sendDevnullDirectMessage(
 ): Promise<SocialDirectMessage> {
   const handle = requireHandle(input.conversationId);
   const target = await devnullTargetFor(workspaceId, input.accountKind);
-  const sent = await devnullRequest<{ data?: Message } & Message>(target.key, "POST", `remotes/@${handle}/messages`, {
+  const sent = await devnullRequest<{ data?: Message } & Message>(target.key, "POST", `/api/v1/remotes/@${handle}/messages`, {
     body: { body: input.text, client_id: randomUUID() },
   }).catch(remotesError);
   return devnullDirectMessage(sent.data ?? sent, target.account.userId);

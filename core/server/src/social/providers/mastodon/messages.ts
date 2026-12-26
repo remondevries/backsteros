@@ -26,7 +26,7 @@ type Conversation = { id: string; unread?: boolean; accounts?: Account[]; last_s
 const api = <T>(target: MastodonTarget, method: "GET" | "POST", path: string, options: Parameters<typeof mastodonRequest>[3] = {}) =>
   mastodonRequest<T>(target.instance, method, path, { ...options, token: target.token });
 
-/** The thread is addressed by its newest post id: that's what Mastodon can expand into a conversation. */
+/** Addressed by Mastodon's conversation id; its newest post can be gone (deleted remotely), so threads build from the conversation. */
 export function mastodonConversation(conversation: Conversation, ownAccountId: string, accountKind: AccountKind): SocialConversation | null {
   const last = conversation.last_status;
   if (!last) return null;
@@ -35,7 +35,7 @@ export function mastodonConversation(conversation: Conversation, ownAccountId: s
   const name = others.map(account => account.display_name?.trim() || account.username || account.acct).join(", ");
   const text = mastodonText(last.content);
   return {
-    id: last.id,
+    id: conversation.id,
     platform: "mastodon",
     accountKind,
     participantId: first?.id ?? "",
@@ -71,17 +71,27 @@ export async function listMastodonConversations(workspaceId: string, input: { ac
   };
 }
 
+async function findConversation(target: MastodonTarget, conversationId: string): Promise<Conversation> {
+  if (!STATUS_ID.test(conversationId)) throw new MastodonApiError(400, "Not a conversation id", "bad_request");
+  const conversations = await api<Conversation[]>(target, "GET", "/api/v1/conversations", { query: { limit: 40 } });
+  const found = conversations.find(conversation => conversation.id === conversationId);
+  if (!found?.last_status) throw new MastodonApiError(404, "That conversation is gone", "not_found");
+  return found;
+}
+
 export async function getMastodonConversation(
   workspaceId: string,
   input: { accountKind: AccountKind; conversationId: string },
 ): Promise<SocialConversationMessages> {
-  if (!STATUS_ID.test(input.conversationId)) throw new MastodonApiError(400, "Not a conversation id", "bad_request");
   const target = await mastodonTargetFor(workspaceId, input.accountKind);
-  const [status, context] = await Promise.all([
-    api<Status>(target, "GET", `/api/v1/statuses/${input.conversationId}`),
-    api<{ ancestors?: Status[]; descendants?: Status[] }>(target, "GET", `/api/v1/statuses/${input.conversationId}/context`),
-  ]);
-  const thread = [...(context.ancestors ?? []), status, ...(context.descendants ?? [])].filter(item => item.visibility === "direct");
+  const conversation = await findConversation(target, input.conversationId);
+  const last = conversation.last_status as Status;
+  // The rest of the thread, when the server still has it.
+  const context = await api<{ ancestors?: Status[]; descendants?: Status[] }>(target, "GET", `/api/v1/statuses/${last.id}/context`).catch(() => null);
+  const thread = [...(context?.ancestors ?? []), last, ...(context?.descendants ?? [])].filter(item => item.visibility === "direct");
+  if (conversation.unread) {
+    await api(target, "POST", `/api/v1/conversations/${conversation.id}/read`).catch(() => undefined);
+  }
   return { conversationId: input.conversationId, messages: thread.map(item => mastodonDirectMessage(item, target.account.accountId)) };
 }
 
@@ -89,17 +99,21 @@ export async function sendMastodonDirectMessage(
   workspaceId: string,
   input: { accountKind: AccountKind; conversationId: string; replyToId?: string; text: string },
 ): Promise<SocialDirectMessage> {
-  const replyTo = input.replyToId && STATUS_ID.test(input.replyToId) ? input.replyToId : input.conversationId;
-  if (!STATUS_ID.test(replyTo)) throw new MastodonApiError(400, "Not a conversation id", "bad_request");
   const target = await mastodonTargetFor(workspaceId, input.accountKind);
-  const previous = await api<Status>(target, "GET", `/api/v1/statuses/${replyTo}`);
+  const conversation = await findConversation(target, input.conversationId);
   const own = target.account.accountId;
-  const people = new Map<string, string>();
-  if (previous.account && previous.account.id !== own) people.set(previous.account.id, previous.account.acct);
-  for (const mention of previous.mentions ?? []) if (mention.id !== own) people.set(mention.id, mention.acct);
-  const address = [...people.values()].map(acct => `@${acct}`).join(" ");
-  const sent = await api<Status>(target, "POST", "/api/v1/statuses", {
-    body: { status: address ? `${address} ${input.text}` : input.text, visibility: "direct", in_reply_to_id: replyTo },
+  const address = (conversation.accounts ?? [])
+    .filter(account => account.id !== own)
+    .map(account => `@${account.acct}`)
+    .join(" ");
+  const replyTo = input.replyToId && STATUS_ID.test(input.replyToId) ? input.replyToId : conversation.last_status?.id;
+  const status = address ? `${address} ${input.text}` : input.text;
+  const post = (inReplyTo?: string) =>
+    api<Status>(target, "POST", "/api/v1/statuses", { body: { status, visibility: "direct", ...(inReplyTo ? { in_reply_to_id: inReplyTo } : {}) } });
+  // A reply to a post the server lost fails; send it as a new DM to the same people instead.
+  const sent = await post(replyTo).catch((error: unknown) => {
+    if (replyTo && error instanceof MastodonApiError && (error.status === 404 || error.status === 400)) return post();
+    throw error;
   });
   return mastodonDirectMessage(sent, own);
 }
