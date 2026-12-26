@@ -1467,6 +1467,16 @@ export function registerSocialRoutes(app: Hono) {
     }
   });
 
+  /** Stored Instagram mentions only (no Meta call), for Firm's unread dot. */
+  app.get("/api/v1/social/notifications/mentions", async (c) => {
+    const auth = getAuth(c);
+    if (!can(auth, "social:read")) return c.json(forbidden(), 403);
+    const accountKind = socialPlannedPostAccountKindSchema.safeParse(c.req.query("accountKind"));
+    if (!accountKind.success) return c.json({ error: "Invalid mentions query", code: "bad_request" }, 400);
+    const mentions = await metaWebhook.storedMentions(auth.workspaceId, accountKind.data);
+    return c.json({ mentions: mentions.map(mention => ({ id: mention.id, createdAt: mention.createdAt })) });
+  });
+
   app.post("/api/v1/social/notifications/reply", async (c) => {
     const auth = getAuth(c);
     if (!can(auth, "social:write")) return c.json(forbidden(), 403);
