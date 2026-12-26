@@ -1,0 +1,273 @@
+import type {
+  CreateSocialFeedCommentResult,
+  PublishSocialPostResult,
+  SocialAnalyticsSnapshot,
+  SocialFeedComment,
+  SocialFeedCommentsList,
+  SocialFeedList,
+  SocialFeedPost,
+  SocialNotification,
+  SocialNotificationsList,
+} from "@backsteros/contracts";
+
+import { buildBasicAnalytics } from "../basic-analytics.js";
+import type { PostImage } from "../publish-images.js";
+import type { PostVideo } from "../publish-video.js";
+import { DevnullApiError, devnullRequest } from "./client.js";
+import { devnullTargetFor, type AccountKind, type DevnullTarget } from "./store.js";
+
+const PREFIX = "dev-null:";
+const UNREAD_WINDOW_MS = 24 * 60 * 60 * 1000;
+/** dev-null takes up to 3 JPEG, PNG or WebP images of 10 MB each. */
+export const DEVNULL_MAX_IMAGES = 3;
+const IMAGE_TYPES = new Set(["image/jpeg", "image/png", "image/webp"]);
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+export const devnullPostId = (id: string) => `${PREFIX}${id}`;
+export function devnullCommitId(postId: string): string | null {
+  const id = postId.startsWith(PREFIX) ? postId.slice(PREFIX.length) : postId;
+  return UUID.test(id) ? id : null;
+}
+function requireCommit(postId: string) {
+  const id = devnullCommitId(postId);
+  if (!id) throw new DevnullApiError(400, "Not a dev-null commit id", "bad_request");
+  return id;
+}
+
+type Profile = { handle?: string; name?: string | null; avatar_url?: string | null };
+export type DevnullCommit = {
+  id: string;
+  body?: string | null;
+  parent_id?: string | null;
+  html_url?: string | null;
+  created_at?: string;
+  deleted_at?: string | null;
+  stars_count?: number;
+  replies_count?: number;
+  starred?: boolean;
+  images?: Array<{ url?: string | null }>;
+  author?: Profile | null;
+};
+type Page<T> = { data?: T[]; meta?: { next_cursor?: string | null } };
+
+const api = <T>(target: DevnullTarget, method: "GET" | "POST" | "PUT" | "DELETE", path: string, options: Parameters<typeof devnullRequest>[3] = {}) =>
+  devnullRequest<T>(target.key, method, path, options);
+
+export function devnullToFeedPost(commit: DevnullCommit, author: DevnullTarget["account"], accountKind: AccountKind): SocialFeedPost {
+  return {
+    id: devnullPostId(commit.id),
+    authorName: author.name,
+    authorHandle: author.handle,
+    authorAvatarUrl: author.avatarUrl,
+    authorFollowersCount: author.followersCount,
+    platform: "dev-null",
+    accountKind,
+    body: commit.body ?? "",
+    imageUrl: commit.images?.[0]?.url ?? null,
+    createdAt: commit.created_at ?? new Date(0).toISOString(),
+    replyCount: commit.replies_count ?? 0,
+    repostCount: 0,
+    likeCount: commit.stars_count ?? 0,
+    saveCount: 0,
+    permalink: commit.html_url ?? null,
+    feed: "both",
+    own: true,
+    ...(commit.starred !== undefined ? { viewerLiked: commit.starred } : {}),
+  };
+}
+
+async function ownCommits(target: DevnullTarget, pages = 1) {
+  const commits: DevnullCommit[] = [];
+  let cursor: string | undefined;
+  for (let page = 0; page < pages; page += 1) {
+    const result = await api<Page<DevnullCommit>>(target, "GET", `/api/v1/users/${encodeURIComponent(target.account.handle)}/commits`, {
+      query: { cursor },
+    });
+    commits.push(...(result.data ?? []).filter(commit => !commit.deleted_at));
+    cursor = result.meta?.next_cursor ?? undefined;
+    if (!cursor) break;
+  }
+  return commits;
+}
+
+export async function listDevnullFeedPosts(workspaceId: string, query: { accountKind: AccountKind }): Promise<SocialFeedList> {
+  const target = await devnullTargetFor(workspaceId, query.accountKind);
+  const commits = await ownCommits(target);
+  return {
+    source: "live",
+    platform: "dev-null",
+    accountKind: query.accountKind,
+    posts: commits.map(commit => devnullToFeedPost(commit, target.account, query.accountKind)),
+  };
+}
+
+export function devnullComments(postId: string, commits: readonly DevnullCommit[]): SocialFeedComment[] {
+  return commits
+    .filter(commit => !commit.deleted_at)
+    .map(commit => ({
+      id: commit.id,
+      postId,
+      authorName: commit.author?.name?.trim() || commit.author?.handle || "dev-null",
+      authorHandle: commit.author?.handle ?? "dev-null",
+      authorAvatarUrl: commit.author?.avatar_url ?? null,
+      body: commit.body ?? "",
+      createdAt: commit.created_at ?? new Date(0).toISOString(),
+      likeCount: commit.stars_count ?? 0,
+    }));
+}
+
+export async function listDevnullComments(
+  workspaceId: string,
+  query: { accountKind: AccountKind; postId: string },
+): Promise<SocialFeedCommentsList> {
+  const target = await devnullTargetFor(workspaceId, query.accountKind);
+  const replies = await api<Page<DevnullCommit>>(target, "GET", `/api/v1/commits/${requireCommit(query.postId)}/replies`);
+  return {
+    source: "live",
+    platform: "dev-null",
+    accountKind: query.accountKind,
+    postId: query.postId,
+    comments: devnullComments(query.postId, replies.data ?? []),
+  };
+}
+
+async function commit(target: DevnullTarget, body: Record<string, unknown>, images: readonly PostImage[] = []) {
+  const created = await api<{ data?: DevnullCommit }>(target, "POST", "/api/v1/commits", {
+    body: images.length ? { ...body, image_descriptions: images.map(image => image.alt || null) } : body,
+    images: images.map(({ bytes, contentType, filename }) => ({ bytes, contentType, filename })),
+    timeoutMs: images.length ? 120_000 : undefined,
+  });
+  if (!created.data?.id) throw new DevnullApiError(502, "dev-null didn't confirm the commit", "devnull_bad_request");
+  return created.data;
+}
+
+export async function publishDevnullPost(
+  workspaceId: string,
+  input: { accountKind: AccountKind; body: string; firstComment?: string | null; images?: readonly PostImage[]; video?: PostVideo | null },
+): Promise<PublishSocialPostResult> {
+  if (input.video) throw new DevnullApiError(400, "dev-null doesn't take videos. Post images or text.", "bad_request");
+  const images = input.images ?? [];
+  if (images.length > DEVNULL_MAX_IMAGES) throw new DevnullApiError(400, `dev-null takes up to ${DEVNULL_MAX_IMAGES} images`, "bad_request");
+  if (images.some(image => !IMAGE_TYPES.has(image.contentType))) {
+    throw new DevnullApiError(400, "dev-null takes JPEG, PNG or WebP images", "bad_request");
+  }
+  const target = await devnullTargetFor(workspaceId, input.accountKind);
+  const text = input.body.trim();
+  if (!text && !images.length) throw new DevnullApiError(400, "Write something to post", "bad_request");
+  const created = await commit(target, { body: text || null }, images);
+  const firstComment = input.firstComment?.trim();
+  if (firstComment) await commit(target, { body: firstComment, parent_id: created.id });
+  return {
+    posts: [{ id: devnullPostId(created.id), platform: "dev-null", accountId: target.account.id, status: "published", text, postedAt: new Date().toISOString() }],
+  };
+}
+
+export async function createDevnullReply(
+  workspaceId: string,
+  input: { accountKind: AccountKind; postId: string; body: string; parentCommentId?: string | null },
+): Promise<CreateSocialFeedCommentResult> {
+  const target = await devnullTargetFor(workspaceId, input.accountKind);
+  const parentId = input.parentCommentId ? requireCommit(input.parentCommentId) : requireCommit(input.postId);
+  const created = await commit(target, { body: input.body, parent_id: parentId });
+  return {
+    id: created.id,
+    postId: input.postId,
+    authorName: target.account.name,
+    authorHandle: target.account.handle,
+    authorAvatarUrl: target.account.avatarUrl,
+    body: created.body ?? input.body,
+    createdAt: created.created_at ?? new Date().toISOString(),
+    likeCount: 0,
+  };
+}
+
+/** dev-null's likes are stars. */
+export async function starDevnullCommit(workspaceId: string, input: { accountKind: AccountKind; postId: string }) {
+  const target = await devnullTargetFor(workspaceId, input.accountKind);
+  await api(target, "POST", `/api/v1/commits/${requireCommit(input.postId)}/star`);
+  return { liked: true, alreadyReacted: false, reactionType: "LIKE" };
+}
+
+export async function unstarDevnullCommit(workspaceId: string, input: { accountKind: AccountKind; postId: string }) {
+  const target = await devnullTargetFor(workspaceId, input.accountKind);
+  await api(target, "DELETE", `/api/v1/commits/${requireCommit(input.postId)}/star`);
+  return { liked: false as const };
+}
+
+/** Deletes your own commit or reply. */
+export async function deleteDevnullCommit(workspaceId: string, input: { accountKind: AccountKind; id: string }) {
+  const target = await devnullTargetFor(workspaceId, input.accountKind);
+  await api(target, "DELETE", `/api/v1/commits/${requireCommit(input.id)}`);
+  return { deleted: true as const };
+}
+
+type NotificationNode = {
+  id: string;
+  type: string;
+  created_at: string;
+  read_at?: string | null;
+  actor?: Profile | null;
+  commit?: DevnullCommit | null;
+};
+
+const REASONS: Record<string, SocialNotification["reason"]> = {
+  followed: "follow",
+  replied: "reply",
+  mentioned: "mention",
+  quoted: "quote",
+  starred: "like",
+};
+
+export function devnullNotifications(nodes: readonly NotificationNode[], now: Date): SocialNotification[] {
+  return nodes.map(node => {
+    const reason = REASONS[node.type] ?? "other";
+    return {
+      id: `dev-null:notification:${node.id}`,
+      reason,
+      authorName: node.actor?.name?.trim() || node.actor?.handle || "dev-null",
+      authorHandle: node.actor?.handle ?? "dev-null",
+      authorAvatarUrl: node.actor?.avatar_url ?? null,
+      body: reason === "reply" || reason === "mention" || reason === "quote" ? node.commit?.body || null : null,
+      postId: node.commit ? devnullPostId(node.commit.parent_id ?? node.commit.id) : null,
+      createdAt: node.created_at,
+      // Listing marks them read on dev-null, so go by age like the other platforms.
+      read: now.getTime() - Date.parse(node.created_at) > UNREAD_WINDOW_MS,
+    };
+  });
+}
+
+export async function listDevnullNotifications(
+  workspaceId: string,
+  query: { accountKind: AccountKind },
+  now = new Date(),
+): Promise<SocialNotificationsList> {
+  const target = await devnullTargetFor(workspaceId, query.accountKind);
+  const page = await api<Page<NotificationNode>>(target, "GET", "/api/v1/notifications");
+  return { source: "live", platform: "dev-null", notifications: devnullNotifications(page.data ?? [], now) };
+}
+
+export async function getDevnullAnalytics(
+  workspaceId: string,
+  query: { accountKind: AccountKind; period: "7d" | "30d" },
+  now = new Date(),
+): Promise<SocialAnalyticsSnapshot> {
+  const target = await devnullTargetFor(workspaceId, query.accountKind);
+  const [commits, me] = await Promise.all([
+    ownCommits(target, 2),
+    api<{ data?: { followers_count?: number } }>(target, "GET", "/api/v1/me").catch(() => null),
+  ]);
+  return buildBasicAnalytics({
+    platform: "dev-null",
+    platformLabel: "Dev-null",
+    accountKind: query.accountKind,
+    period: query.period,
+    followers: me?.data?.followers_count ?? target.account.followersCount ?? 0,
+    now,
+    posts: commits.map(item => ({
+      postId: devnullPostId(item.id),
+      title: item.body ?? "",
+      createdAt: item.created_at ?? new Date(0).toISOString(),
+      interactions: (item.stars_count ?? 0) + (item.replies_count ?? 0),
+    })),
+  });
+}

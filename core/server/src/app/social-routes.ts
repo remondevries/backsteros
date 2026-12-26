@@ -36,6 +36,9 @@ import {
   threadsCallbackInputSchema,
   threadsDisconnectInputSchema,
   updateThreadsSettingsInputSchema,
+  devnullAuthorizeInputSchema,
+  devnullCallbackInputSchema,
+  devnullDisconnectInputSchema,
   mastodonAuthorizeInputSchema,
   mastodonCallbackInputSchema,
   mastodonDisconnectInputSchema,
@@ -123,6 +126,23 @@ import {
   publishMastodonPost,
   unlikeMastodonStatus,
 } from "../social/providers/mastodon/index.js";
+import {
+  DevnullApiError,
+  authorizeDevnull,
+  completeDevnullCallback,
+  createDevnullReply,
+  deleteDevnullCommit,
+  disconnectDevnullAccount,
+  disconnectDevnullKind,
+  getDevnullAnalytics,
+  getDevnullSettings,
+  listDevnullComments,
+  listDevnullFeedPosts,
+  listDevnullNotifications,
+  publishDevnullPost,
+  starDevnullCommit,
+  unstarDevnullCommit,
+} from "../social/providers/devnull/index.js";
 import { bodyLimit } from "hono/body-limit";
 
 import {
@@ -234,7 +254,8 @@ export function registerSocialRoutes(app: Hono) {
           (await disconnectMetaAccount(auth.workspaceId, accountId)) ||
           (await disconnectLinkedInAccount(auth.workspaceId, accountId)) ||
           (await disconnectThreadsAccount(auth.workspaceId, accountId)) ||
-          (await disconnectMastodonAccount(auth.workspaceId, accountId))
+          (await disconnectMastodonAccount(auth.workspaceId, accountId)) ||
+          (await disconnectDevnullAccount(auth.workspaceId, accountId))
         ) {
           return c.json(await getSocialSettings(auth.workspaceId));
         }
@@ -261,6 +282,8 @@ export function registerSocialRoutes(app: Hono) {
     try {
       return c.json((parsed.data.platform === "bluesky"
           ? await listBlueskyFeedPosts(auth.workspaceId, parsed.data)
+          : parsed.data.platform === "dev-null"
+            ? await listDevnullFeedPosts(auth.workspaceId, parsed.data)
           : parsed.data.platform === "mastodon"
             ? await listMastodonFeedPosts(auth.workspaceId, parsed.data)
           : parsed.data.platform === "threads"
@@ -290,6 +313,8 @@ export function registerSocialRoutes(app: Hono) {
     try {
       return c.json((parsed.data.platform === "bluesky"
           ? await getBlueskyAnalytics(auth.workspaceId, parsed.data)
+          : parsed.data.platform === "dev-null"
+            ? await getDevnullAnalytics(auth.workspaceId, parsed.data)
           : parsed.data.platform === "mastodon"
             ? await getMastodonAnalytics(auth.workspaceId, parsed.data)
           : parsed.data.platform === "threads"
@@ -320,6 +345,8 @@ export function registerSocialRoutes(app: Hono) {
       return c.json(
         (parsed.data.platform === "bluesky"
           ? await listBlueskyComments(auth.workspaceId, parsed.data)
+          : parsed.data.platform === "dev-null"
+            ? await listDevnullComments(auth.workspaceId, parsed.data)
           : parsed.data.platform === "mastodon"
             ? await listMastodonComments(auth.workspaceId, parsed.data)
           : parsed.data.platform === "threads"
@@ -362,6 +389,8 @@ export function registerSocialRoutes(app: Hono) {
       }
       return c.json((parsed.data.platform === "bluesky"
           ? await publishBlueskyPost(auth.workspaceId, { ...parsed.data, images })
+          : parsed.data.platform === "dev-null"
+            ? await publishDevnullPost(auth.workspaceId, { ...parsed.data, images })
           : parsed.data.platform === "mastodon"
             ? await publishMastodonPost(auth.workspaceId, { ...parsed.data, images })
           : parsed.data.platform === "threads"
@@ -391,6 +420,8 @@ export function registerSocialRoutes(app: Hono) {
     try {
       return c.json((parsed.data.platform === "bluesky"
           ? await likeBlueskyPost(auth.workspaceId, parsed.data)
+          : parsed.data.platform === "dev-null"
+            ? await starDevnullCommit(auth.workspaceId, parsed.data)
           : parsed.data.platform === "mastodon"
             ? await likeMastodonStatus(auth.workspaceId, parsed.data)
           : parsed.data.platform === "threads"
@@ -418,6 +449,8 @@ export function registerSocialRoutes(app: Hono) {
     try {
       return c.json((parsed.data.platform === "bluesky"
           ? await unlikeBlueskyPost(auth.workspaceId, parsed.data)
+          : parsed.data.platform === "dev-null"
+            ? await unstarDevnullCommit(auth.workspaceId, parsed.data)
           : parsed.data.platform === "mastodon"
             ? await unlikeMastodonStatus(auth.workspaceId, parsed.data)
           : parsed.data.platform === "threads"
@@ -450,6 +483,8 @@ export function registerSocialRoutes(app: Hono) {
       return c.json(
         (parsed.data.platform === "bluesky"
           ? await createBlueskyComment(auth.workspaceId, parsed.data)
+          : parsed.data.platform === "dev-null"
+            ? await createDevnullReply(auth.workspaceId, parsed.data)
           : parsed.data.platform === "mastodon"
             ? await createMastodonReply(auth.workspaceId, parsed.data)
           : parsed.data.platform === "threads"
@@ -484,6 +519,8 @@ export function registerSocialRoutes(app: Hono) {
       return c.json(
         (parsed.data.platform === "bluesky"
           ? await deleteBlueskyComment(auth.workspaceId, parsed.data)
+          : parsed.data.platform === "dev-null"
+            ? await deleteDevnullCommit(auth.workspaceId, { accountKind: parsed.data.accountKind, id: parsed.data.commentId })
           : parsed.data.platform === "mastodon"
             ? await deleteMastodonStatus(auth.workspaceId, { accountKind: parsed.data.accountKind, id: parsed.data.commentId })
           : parsed.data.platform === "threads"
@@ -520,6 +557,8 @@ export function registerSocialRoutes(app: Hono) {
       }
       return c.json((parsed.data.platform === "bluesky"
           ? await deleteBlueskyPost(auth.workspaceId, parsed.data)
+          : parsed.data.platform === "dev-null"
+            ? await deleteDevnullCommit(auth.workspaceId, { accountKind: parsed.data.accountKind, id: parsed.data.postId })
           : parsed.data.platform === "mastodon"
             ? await deleteMastodonStatus(auth.workspaceId, { accountKind: parsed.data.accountKind, id: parsed.data.postId })
           : parsed.data.platform === "threads"
@@ -545,6 +584,8 @@ export function registerSocialRoutes(app: Hono) {
     try {
       return c.json((parsed.data.platform === "bluesky"
           ? rejectBlueskyEdit()
+          : parsed.data.platform === "dev-null"
+            ? threadsUnsupported("dev-null commits can't be edited. Delete it and commit again.")
           : parsed.data.platform === "mastodon"
             ? await editMastodonPost(auth.workspaceId, parsed.data)
           : parsed.data.platform === "threads"
@@ -575,6 +616,8 @@ export function registerSocialRoutes(app: Hono) {
               accountKind: parsed.data.accountKind,
               postId: parsed.data.commentId,
             })
+          : parsed.data.platform === "dev-null"
+            ? await starDevnullCommit(auth.workspaceId, { accountKind: parsed.data.accountKind, postId: parsed.data.commentId })
           : parsed.data.platform === "mastodon"
             ? await likeMastodonStatus(auth.workspaceId, { accountKind: parsed.data.accountKind, postId: parsed.data.commentId })
           : parsed.data.platform === "threads"
@@ -614,6 +657,8 @@ export function registerSocialRoutes(app: Hono) {
               accountKind: parsed.data.accountKind,
               postId: parsed.data.commentId,
             })
+          : parsed.data.platform === "dev-null"
+            ? await unstarDevnullCommit(auth.workspaceId, { accountKind: parsed.data.accountKind, postId: parsed.data.commentId })
           : parsed.data.platform === "mastodon"
             ? await unlikeMastodonStatus(auth.workspaceId, { accountKind: parsed.data.accountKind, postId: parsed.data.commentId })
           : parsed.data.platform === "threads"
@@ -654,6 +699,8 @@ export function registerSocialRoutes(app: Hono) {
       return c.json(
         (parsed.data.platform === "bluesky"
           ? await listBlueskyReactions(auth.workspaceId, parsed.data)
+          : parsed.data.platform === "dev-null"
+            ? { source: "live" as const, platform: "dev-null" as const, accountKind: parsed.data.accountKind, postId: parsed.data.postId, reactions: [] }
           : parsed.data.platform === "mastodon"
             ? { source: "live" as const, platform: "mastodon" as const, accountKind: parsed.data.accountKind, postId: parsed.data.postId, reactions: [] }
           : parsed.data.platform === "threads"
@@ -961,6 +1008,52 @@ export function registerSocialRoutes(app: Hono) {
     }
   });
 
+  app.get("/api/v1/settings/social/devnull", async (c) => {
+    const auth = getAuth(c);
+    if (!can(auth, "settings:read")) return c.json(forbidden(), 403);
+    try {
+      return c.json(await getDevnullSettings(auth.workspaceId));
+    } catch (error) {
+      return socialError(c, error);
+    }
+  });
+
+  app.post("/api/v1/settings/social/devnull/authorize", async (c) => {
+    const auth = getAuth(c);
+    if (!can(auth, "settings:write")) return c.json(forbidden(), 403);
+    const parsed = devnullAuthorizeInputSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ error: "Invalid dev-null sign-in request", code: "bad_request" }, 400);
+    try {
+      return c.json(await authorizeDevnull(auth.workspaceId, parsed.data));
+    } catch (error) {
+      return socialError(c, error);
+    }
+  });
+
+  app.post("/api/v1/settings/social/devnull/callback", async (c) => {
+    const auth = getAuth(c);
+    if (!can(auth, "settings:write")) return c.json(forbidden(), 403);
+    const parsed = devnullCallbackInputSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ error: "Paste the whole link from your browser's address bar.", code: "bad_request" }, 400);
+    try {
+      return c.json(await completeDevnullCallback(auth.workspaceId, parsed.data));
+    } catch (error) {
+      return socialError(c, error);
+    }
+  });
+
+  app.post("/api/v1/settings/social/devnull/disconnect", async (c) => {
+    const auth = getAuth(c);
+    if (!can(auth, "settings:write")) return c.json(forbidden(), 403);
+    const parsed = devnullDisconnectInputSchema.safeParse(await c.req.json().catch(() => null));
+    if (!parsed.success) return c.json({ error: "Invalid dev-null account", code: "bad_request" }, 400);
+    try {
+      return c.json(await disconnectDevnullKind(auth.workspaceId, parsed.data.accountKind));
+    } catch (error) {
+      return socialError(c, error);
+    }
+  });
+
   app.get("/api/v1/settings/social/mastodon", async (c) => {
     const auth = getAuth(c);
     if (!can(auth, "settings:read")) return c.json(forbidden(), 403);
@@ -1148,7 +1241,8 @@ export function registerSocialRoutes(app: Hono) {
         platform !== "facebook" &&
         platform !== "instagram" &&
         platform !== "threads" &&
-        platform !== "mastodon") ||
+        platform !== "mastodon" &&
+        platform !== "dev-null") ||
       !accountKind.success
     ) {
       return c.json(
@@ -1162,6 +1256,8 @@ export function registerSocialRoutes(app: Hono) {
           ? await listBlueskyNotifications(auth.workspaceId, {
               accountKind: accountKind.data,
             })
+          : platform === "dev-null"
+            ? await listDevnullNotifications(auth.workspaceId, { accountKind: accountKind.data })
           : platform === "mastodon"
             ? await listMastodonNotifications(auth.workspaceId, { accountKind: accountKind.data })
           : platform === "threads"
@@ -1238,6 +1334,7 @@ function socialError(c: Context, error: unknown) {
     error instanceof LinkedInApiError ||
     error instanceof ThreadsApiError ||
     error instanceof MastodonApiError ||
+    error instanceof DevnullApiError ||
     error instanceof PostVideoError
   ) {
     const status =

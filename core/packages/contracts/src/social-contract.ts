@@ -120,6 +120,7 @@ export const socialLivePlatformSchema = z.enum([
   "instagram",
   "threads",
   "mastodon",
+  "dev-null",
 ]);
 export type SocialLivePlatform = z.infer<typeof socialLivePlatformSchema>;
 
@@ -667,6 +668,7 @@ export const socialAnalyticsPlatformFilterSchema = z.enum([
   "instagram",
   "threads",
   "mastodon",
+  "dev-null",
 ]);
 export const socialAnalyticsMetricIdSchema = z.enum([
   "impressions",
@@ -808,7 +810,7 @@ export const socialNotificationSchema = z.object({
 });
 export const socialNotificationsListSchema = z.object({
   source: z.literal("live"),
-  platform: z.enum(["bluesky", "facebook", "instagram", "threads", "mastodon"]),
+  platform: z.enum(["bluesky", "facebook", "instagram", "threads", "mastodon", "dev-null"]),
   notifications: z.array(socialNotificationSchema),
 });
 export type SocialNotification = z.infer<typeof socialNotificationSchema>;
@@ -1394,3 +1396,37 @@ export const mastodonDisconnectInputSchema = z.object({
 
 export type MastodonAccount = z.infer<typeof mastodonAccountSchema>;
 export type MastodonSettings = z.infer<typeof mastodonSettingsSchema>;
+
+/** Direct dev-null.sh: Firm signs in as a device with its own key. */
+export const devnullAccountSchema = z.object({
+  userId: z.string(),
+  handle: z.string(),
+  displayName: z.string(),
+  avatarUrl: z.string().nullable(),
+  url: z.string().nullable(),
+  fingerprint: z.string(),
+});
+
+export const devnullSettingsSchema = z.object({
+  accounts: z.object({
+    personal: devnullAccountSchema.nullable(),
+    business: devnullAccountSchema.nullable(),
+  }),
+});
+
+export const devnullAuthorizeInputSchema = z.object({
+  accountKind: socialPlannedPostAccountKindSchema,
+});
+
+/** The link the browser ended on after approving (http://127.0.0.1:…?code=…&state=…). */
+export const devnullCallbackInputSchema = z.object({
+  accountKind: socialPlannedPostAccountKindSchema,
+  link: z.string().trim().min(1).max(2048),
+});
+
+export const devnullDisconnectInputSchema = z.object({
+  accountKind: socialPlannedPostAccountKindSchema,
+});
+
+export type DevnullAccount = z.infer<typeof devnullAccountSchema>;
+export type DevnullSettings = z.infer<typeof devnullSettingsSchema>;
