@@ -175,11 +175,7 @@ if [[ "${SKIP_PROOF:-0}" != "1" ]]; then
   (cd core/server && pnpm prove:crm-powersync-leader)
 fi
 
-if [[ "${SKIP_DEPLOY_CHECK:-0}" != "1" ]]; then
-  echo "==> deploy:check (cloud)…"
-  CLOUD_CORE_URL="$CLOUD_BASE" node scripts/deploy-check.mjs --only=cloud
-fi
-
+# Before deploy:check: that check exits non-zero on a dirty tree, which would skip this.
 echo "==> Removing old backsteros-cloud images (keeping latest and the ${KEEP_IMAGES:-3} newest)…"
 # Only this repo's images; docker refuses any image a container still uses.
 ssh "$CLOUD_SSH_HOST" "bash -s -- '${KEEP_IMAGES:-3}'" <<'REMOTE' || echo "warning: old image cleanup failed; check disk space on the host" >&2
@@ -196,5 +192,11 @@ docker images backsteros-cloud --format '{{.CreatedAt}}|{{.Tag}}' \
 docker image prune -f >/dev/null 2>&1 || true
 df -h / | awk 'NR==2 {print "  disk: " $3 " used, " $4 " free (" $5 ")"}'
 REMOTE
+
+if [[ "${SKIP_DEPLOY_CHECK:-0}" != "1" ]]; then
+  echo "==> deploy:check (cloud)…"
+  CLOUD_CORE_URL="$CLOUD_BASE" node scripts/deploy-check.mjs --only=cloud
+fi
+
 
 echo "==> Deploy complete (backsteros-cloud:${IMAGE_TAG}). Roll back with: $0 --rollback=<previous-tag>"
