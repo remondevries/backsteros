@@ -31,6 +31,7 @@ import {
 import { BLUESKY_MAX_GRAPHEMES, buildBlueskyFacets, countGraphemes } from "./richtext.js";
 import { buildBasicAnalytics } from "../basic-analytics.js";
 import { blueskyClientFor, upsertBlueskyAccount, type AccountKind } from "./store.js";
+import type { PostImage } from "../publish-images.js";
 
 type Kind = { accountKind: AccountKind };
 
@@ -131,7 +132,7 @@ async function postRecord(
   extra: Record<string, unknown> = {},
 ) {
   const body = text.trim();
-  if (!body) throw new BlueskyApiError(400, "Write something to post", "bad_request");
+  if (!body && !extra.embed) throw new BlueskyApiError(400, "Write something to post", "bad_request");
   if (countGraphemes(body) > BLUESKY_MAX_GRAPHEMES) {
     throw new BlueskyApiError(
       400,
@@ -156,12 +157,32 @@ async function postRecord(
   });
 }
 
+/** Bluesky's blob limit for post images. */
+const BLUESKY_IMAGE_MAX_BYTES = 1_000_000;
+
+async function imagesEmbed(client: BlueskyClient, images: readonly PostImage[]) {
+  if (!images.length) return {};
+  const uploaded = [];
+  for (const image of images) {
+    if (image.bytes.byteLength > BLUESKY_IMAGE_MAX_BYTES) {
+      throw new BlueskyApiError(400, "Bluesky images must be 1 MB or smaller", "image_too_large");
+    }
+    const { blob } = await client.upload<{ blob: unknown }>(
+      "com.atproto.repo.uploadBlob",
+      image.bytes,
+      image.contentType,
+    );
+    uploaded.push({ alt: image.alt, image: blob });
+  }
+  return { embed: { $type: "app.bsky.embed.images", images: uploaded } };
+}
+
 export async function publishBlueskyPost(
   workspaceId: string,
-  input: Kind & { body: string; firstComment?: string | null },
+  input: Kind & { body: string; firstComment?: string | null; images?: readonly PostImage[] },
 ): Promise<PublishSocialPostResult> {
   const client = await blueskyClientFor(workspaceId, input.accountKind);
-  const created = await postRecord(client, input.body);
+  const created = await postRecord(client, input.body, await imagesEmbed(client, input.images ?? []));
   const firstComment = input.firstComment?.trim();
   if (firstComment) {
     const ref = { uri: created.uri, cid: created.cid };

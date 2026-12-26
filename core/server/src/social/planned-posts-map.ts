@@ -140,7 +140,35 @@ export function rowToSocialPlannedPost(
     firstComment: extras.firstComment,
     poll: extras.poll,
     geoCountries: extras.geoCountries,
+    published: parseDirectPublish(row.engagement),
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
+  };
+}
+
+type DirectPublish = NonNullable<SocialPlannedPost["published"]>;
+const PUBLISH_STATES = new Set(["publishing", "done", "partial", "failed", "retry"]);
+
+/** `engagement.directPublish`, written by the scheduled publisher. */
+export function parseDirectPublish(engagement: unknown): DirectPublish | null {
+  const root = asRecord(engagement);
+  const value = asRecord(root?.directPublish);
+  if (!value || typeof value.state !== "string" || !PUBLISH_STATES.has(value.state)) return null;
+  const results = Array.isArray(value.results) ? value.results : [];
+  return {
+    state: value.state as DirectPublish["state"],
+    finishedAt: typeof value.finishedAt === "string" ? value.finishedAt : null,
+    results: results.flatMap((entry) => {
+      const item = asRecord(entry);
+      if (!item || typeof item.platform !== "string") return [];
+      return [
+        {
+          platform: item.platform,
+          ok: item.ok === true,
+          postId: typeof item.postId === "string" ? item.postId : null,
+          error: typeof item.error === "string" ? item.error : null,
+        },
+      ];
+    }),
   };
 }

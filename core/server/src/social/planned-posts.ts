@@ -24,6 +24,7 @@ import {
 import {
   LOCAL_PLANNED_PROVIDER,
   normalizeSocialPlannedPlatforms,
+  parseDirectPublish,
   rowToSocialPlannedPost,
 } from "./planned-posts-map.js";
 
@@ -314,6 +315,20 @@ export async function updateSocialPlannedPost(
       poll,
       geoCountries,
     });
+  }
+
+  // Rescheduling a post that failed (or partly failed) retries the platforms
+  // that didn't go out. A post that went out everywhere is never re-sent.
+  const published = parseDirectPublish(engagement);
+  if (
+    patch.scheduledAt &&
+    published &&
+    (published.state === "failed" || published.state === "partial")
+  ) {
+    engagement = {
+      ...(engagement ?? {}),
+      directPublish: { ...published, state: "retry" },
+    };
   }
 
   await db

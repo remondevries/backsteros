@@ -17,6 +17,7 @@ import { startCoreReplicationWorker } from "./services/core-replication/worker.j
 import { startInvoiceReminderScheduler } from "./lib/moneybird-invoice-reminders.js";
 import { startMeetingPortalReminderScheduler } from "./services/meeting-portal-emails.js";
 import { startRecurringTaskRunner } from "./services/recurring-tasks.js";
+import { startPlannedPostPublisher } from "./social/planned-publish.js";
 import { startAutoReviewWebhookWorker } from "./services/auto-review-webhook.js";
 import { startBunqPaymentSweeper } from "./services/bunq-payment-proposals.js";
 import { startBunqTransactionSyncScheduler } from "./services/finance/bunq-transaction-sync-scheduler.js";
@@ -97,6 +98,7 @@ serve(
     console.log(`OpenAPI: http://${host}:${info.port}/api/v1/openapi.json`);
     startRecurringTaskRunner();
     startMeetingPortalReminderScheduler();
+    startPlannedPostPublisher();
     void startInvoiceReminderScheduler().catch((error) => {
       console.error(
         "invoice reminder scheduler failed to start",

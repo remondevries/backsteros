@@ -170,6 +170,18 @@ export class BlueskyClient {
     }));
   }
 
+  /** Raw-bytes upload (com.atproto.repo.uploadBlob). */
+  async upload<T>(nsid: string, bytes: Uint8Array, contentType: string) {
+    return this.call<T>(() => ({
+      path: `/xrpc/${nsid}`,
+      init: {
+        method: "POST",
+        headers: { "content-type": contentType },
+        body: bytes as unknown as BodyInit,
+      },
+    }));
+  }
+
   private async call<T>(build: () => { path: string; init: RequestInit }): Promise<T> {
     const send = async () => {
       const { path, init } = build();

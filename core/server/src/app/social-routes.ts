@@ -99,6 +99,7 @@ import {
   ZernioApiError,
 } from "../social/providers/zernio/index.js";
 import { can, forbidden, getAuth, notFound } from "./route-helpers.js";
+import { decodePostImages } from "../social/providers/publish-images.js";
 
 export function registerSocialRoutes(app: Hono) {
   app.get("/api/v1/settings/social", async (c) => {
@@ -267,10 +268,21 @@ export function registerSocialRoutes(app: Hono) {
       );
     }
     try {
+      const images = decodePostImages(parsed.data.images);
+      if (images.length && parsed.data.platform === "linkedin") {
+        return c.json(
+          { error: "Image upload isn't available for LinkedIn yet", code: "bad_request" },
+          400,
+        );
+      }
       return c.json((parsed.data.platform === "bluesky"
-          ? await publishBlueskyPost(auth.workspaceId, parsed.data)
+          ? await publishBlueskyPost(auth.workspaceId, { ...parsed.data, images })
           : isMetaPlatform(parsed.data.platform)
-            ? await metaService.publishMetaPost(auth.workspaceId, { ...parsed.data, platform: parsed.data.platform })
+            ? await metaService.publishMetaPost(auth.workspaceId, {
+                ...parsed.data,
+                platform: parsed.data.platform,
+                images,
+              })
           : await publishSocialPost(auth.workspaceId, parsed.data)));
     } catch (error) {
       return socialError(c, error);
@@ -788,7 +800,11 @@ export function registerSocialRoutes(app: Hono) {
     const accountKind = socialPlannedPostAccountKindSchema.safeParse(
       c.req.query("accountKind"),
     );
-    if (c.req.query("platform") !== "bluesky" || !accountKind.success) {
+    const platform = c.req.query("platform");
+    if (
+      (platform !== "bluesky" && platform !== "facebook" && platform !== "instagram") ||
+      !accountKind.success
+    ) {
       return c.json(
         { error: "Invalid notifications query", code: "bad_request" },
         400,
@@ -796,9 +812,14 @@ export function registerSocialRoutes(app: Hono) {
     }
     try {
       return c.json(
-        await listBlueskyNotifications(auth.workspaceId, {
-          accountKind: accountKind.data,
-        }),
+        platform === "bluesky"
+          ? await listBlueskyNotifications(auth.workspaceId, {
+              accountKind: accountKind.data,
+            })
+          : await metaService.listMetaNotifications(auth.workspaceId, {
+              platform,
+              accountKind: accountKind.data,
+            }),
       );
     } catch (error) {
       return socialError(c, error);

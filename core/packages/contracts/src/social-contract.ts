@@ -186,6 +186,25 @@ export const socialPlannedPostSchema = z.object({
   poll: linkedInPollSchema.nullable().optional(),
   /** Org geo-restriction countries (ISO alpha-2). */
   geoCountries: z.array(z.string()).nullable().optional(),
+  /**
+   * Core's own publish at scheduledAt (Bluesky, Facebook, Instagram).
+   * LinkedIn goes through Zernio and isn't listed here.
+   */
+  published: z
+    .object({
+      state: z.enum(["publishing", "done", "partial", "failed", "retry"]),
+      finishedAt: z.string().nullable(),
+      results: z.array(
+        z.object({
+          platform: z.string(),
+          ok: z.boolean(),
+          postId: z.string().nullable(),
+          error: z.string().nullable(),
+        }),
+      ),
+    })
+    .nullable()
+    .optional(),
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
 });
@@ -384,13 +403,29 @@ export const publishSocialPostInputSchema = z
      * which has no text-only posts). Meta downloads it from this URL.
      */
     imageUrl: z.string().trim().url().max(2000).nullable().optional(),
+    /**
+     * Uploaded images (base64 or data URL), up to 4: Bluesky, Facebook and
+     * Instagram (a carousel when more than one). Used instead of imageUrl.
+     */
+    images: z
+      .array(
+        z.object({
+          data: z.string().min(1),
+          contentType: z.string().optional(),
+          filename: z.string().optional(),
+          alt: z.string().trim().max(1000).optional(),
+        }),
+      )
+      .max(4)
+      .optional(),
   })
   .refine(
     (value) =>
       value.body.trim().length > 0 ||
       Boolean(value.reshareUrl?.trim()) ||
       Boolean(value.poll) ||
-      Boolean(value.imageUrl),
+      Boolean(value.imageUrl) ||
+      Boolean(value.images?.length),
     { message: "Body, image, reshare URL, or poll is required" },
   );
 
@@ -767,7 +802,7 @@ export const socialNotificationSchema = z.object({
 });
 export const socialNotificationsListSchema = z.object({
   source: z.literal("live"),
-  platform: z.literal("bluesky"),
+  platform: z.enum(["bluesky", "facebook", "instagram"]),
   notifications: z.array(socialNotificationSchema),
 });
 export type SocialNotification = z.infer<typeof socialNotificationSchema>;

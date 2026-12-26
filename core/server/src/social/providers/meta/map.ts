@@ -1,4 +1,4 @@
-import type { SocialFeedComment, SocialFeedPost } from "@backsteros/contracts";
+import type { SocialFeedComment, SocialFeedPost, SocialNotification } from "@backsteros/contracts";
 
 import type { MetaPlatform } from "./store.js";
 
@@ -159,4 +159,33 @@ export function flattenInstagramComments(postId: string, nodes: readonly Instagr
   };
   for (const node of nodes) add(node);
   return out;
+}
+
+const UNREAD_WINDOW_MS = 24 * 60 * 60 * 1000;
+
+/**
+ * Other people's comments as notifications, newest first (50 at most). The
+ * account's own comments are left out; one from the last 24 hours is unread.
+ */
+export function commentNotifications(
+  platform: "facebook" | "instagram",
+  comments: readonly SocialFeedComment[],
+  options: { ownIds: readonly (string | null | undefined)[]; now: Date },
+): SocialNotification[] {
+  const own = new Set(options.ownIds.filter((id): id is string => Boolean(id)));
+  return comments
+    .filter(comment => !own.has(comment.authorHandle))
+    .map(comment => ({
+      id: `${platform}:comment:${comment.id}`,
+      reason: "reply" as const,
+      authorName: comment.authorName,
+      authorHandle: comment.authorHandle,
+      authorAvatarUrl: comment.authorAvatarUrl ?? null,
+      body: comment.body || null,
+      postId: comment.postId,
+      createdAt: comment.createdAt,
+      read: options.now.getTime() - Date.parse(comment.createdAt) > UNREAD_WINDOW_MS,
+    }))
+    .sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))
+    .slice(0, 50);
 }

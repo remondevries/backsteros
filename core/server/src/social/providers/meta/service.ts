@@ -4,12 +4,16 @@ import type {
   SocialAnalyticsSnapshot,
   SocialFeedCommentsList,
   SocialFeedList,
+  SocialFeedComment,
   SocialFeedPostReactionsList,
+  SocialNotificationsList,
 } from "@backsteros/contracts";
 
 import { buildBasicAnalytics } from "../basic-analytics.js";
+import { publicImageUrl, type PostImage } from "../publish-images.js";
 import { MetaApiError, metaGraph } from "./client.js";
 import {
+  commentNotifications,
   facebookPostToFeedPost,
   flattenFacebookComments,
   flattenInstagramComments,
@@ -148,6 +152,50 @@ export async function listMetaReactions(
   };
 }
 
+/** Recent posts checked for comments. */
+const NOTIFY_POSTS = 10;
+
+async function commentsOn(target: MetaTarget, postId: string): Promise<SocialFeedComment[]> {
+  const objectId = objectIdOf(target.platform, postId);
+  if (target.platform === "facebook") {
+    const body = await metaGraph.get<{ data?: FacebookCommentNode[] }>(
+      `${objectId}/comments`,
+      { fields: FB_COMMENT_FIELDS, filter: "stream", order: "reverse_chronological", limit: 25 },
+      target.auth,
+    );
+    return flattenFacebookComments(postId, body.data ?? []);
+  }
+  const body = await metaGraph.get<{ data?: InstagramCommentNode[] }>(
+    `${objectId}/comments`,
+    { fields: `${IG_COMMENT_FIELDS},replies{${IG_COMMENT_FIELDS}}`, limit: 25 },
+    target.auth,
+  );
+  return flattenInstagramComments(postId, body.data ?? []);
+}
+
+/**
+ * Pages and Instagram have no notifications feed, so this lists other
+ * people's comments on the account's recent posts, newest first. A comment
+ * from the last 24 hours shows as unread.
+ */
+export async function listMetaNotifications(
+  workspaceId: string,
+  query: Input,
+  now = new Date(),
+): Promise<SocialNotificationsList> {
+  const target = await metaTargetFor(workspaceId, query.platform, query.accountKind);
+  const posts = (await loadPosts(target, NOTIFY_POSTS)).filter(post => post.replyCount > 0);
+  const batches = await Promise.all(posts.map(post => commentsOn(target, post.id).catch(() => [])));
+  return {
+    source: "live",
+    platform: query.platform,
+    notifications: commentNotifications(query.platform, batches.flat(), {
+      ownIds: [target.objectId, target.pageId, target.account.handle],
+      now,
+    }),
+  };
+}
+
 async function waitForInstagramContainer(target: MetaTarget, containerId: string) {
   for (let attempt = 0; attempt < 10; attempt += 1) {
     const status = await metaGraph.get<{ status_code?: string; status?: string }>(
@@ -164,15 +212,56 @@ async function waitForInstagramContainer(target: MetaTarget, containerId: string
   throw new MetaApiError(504, "Instagram is still processing the image. Try again in a minute.", "instagram_media_pending");
 }
 
+async function publishFacebookPhotos(target: MetaTarget, body: string, images: readonly PostImage[]) {
+  const file = (image: PostImage) => ({ bytes: image.bytes, contentType: image.contentType, filename: image.filename });
+  if (images.length === 1 && images[0]) {
+    const photo = await metaGraph.upload<{ id: string; post_id?: string }>(
+      `${target.objectId}/photos`,
+      { message: body || undefined, published: true },
+      file(images[0]),
+      target.auth,
+    );
+    return photo.post_id ?? photo.id;
+  }
+  // Several photos: upload each unpublished, then one post that holds them.
+  const params: Record<string, string> = {};
+  for (const [index, image] of images.entries()) {
+    const photo = await metaGraph.upload<{ id: string }>(
+      `${target.objectId}/photos`,
+      { published: false },
+      file(image),
+      target.auth,
+    );
+    params[`attached_media[${index}]`] = JSON.stringify({ media_fbid: photo.id });
+  }
+  return (
+    await metaGraph.post<{ id: string }>(`${target.objectId}/feed`, { ...params, message: body || undefined }, target.auth)
+  ).id;
+}
+
+async function instagramContainer(target: MetaTarget, params: Record<string, string | boolean | undefined>) {
+  const container = await metaGraph.post<{ id: string }>(`${target.objectId}/media`, params, target.auth);
+  await waitForInstagramContainer(target, container.id);
+  return container.id;
+}
+
 export async function publishMetaPost(
   workspaceId: string,
-  input: Input & { body: string; firstComment?: string | null; imageUrl?: string | null },
+  input: Input & {
+    body: string;
+    firstComment?: string | null;
+    imageUrl?: string | null;
+    images?: readonly PostImage[];
+  },
 ): Promise<PublishSocialPostResult> {
   const target = await metaTargetFor(workspaceId, input.platform, input.accountKind);
   const body = input.body.trim();
+  const images = input.images ?? [];
   let objectId: string;
   if (input.platform === "facebook") {
-    if (input.imageUrl) {
+    if (images.length) {
+      objectId = await publishFacebookPhotos(target, body, images);
+    } else if (input.imageUrl) {
       const photo = await metaGraph.post<{ id: string; post_id?: string }>(
         `${target.objectId}/photos`,
         { url: input.imageUrl, message: body || undefined, published: true },
@@ -184,20 +273,28 @@ export async function publishMetaPost(
       objectId = (await metaGraph.post<{ id: string }>(`${target.objectId}/feed`, { message: body }, target.auth)).id;
     }
   } else {
-    if (!input.imageUrl) {
-      refuse("instagram", "Instagram posts need an image. Add an image link (a public https URL).");
+    if (!images.length && !input.imageUrl) {
+      refuse("instagram", "Instagram posts need an image. Add one to the post.");
     }
     if ([...body].length > INSTAGRAM_CAPTION_MAX) {
       refuse("instagram", `Instagram captions are at most ${INSTAGRAM_CAPTION_MAX} characters`);
     }
-    const container = await metaGraph.post<{ id: string }>(
-      `${target.objectId}/media`,
-      { image_url: input.imageUrl, caption: body || undefined },
-      target.auth,
-    );
-    await waitForInstagramContainer(target, container.id);
+    const urls = images.length
+      ? await Promise.all(images.map(image => publicImageUrl(workspaceId, image)))
+      : [input.imageUrl as string];
+    const caption = body || undefined;
+    const creationId =
+      urls.length === 1
+        ? await instagramContainer(target, { image_url: urls[0], caption })
+        : await instagramContainer(target, {
+            media_type: "CAROUSEL",
+            caption,
+            children: (
+              await Promise.all(urls.map(url => instagramContainer(target, { image_url: url, is_carousel_item: true })))
+            ).join(","),
+          });
     objectId = (
-      await metaGraph.post<{ id: string }>(`${target.objectId}/media_publish`, { creation_id: container.id }, target.auth)
+      await metaGraph.post<{ id: string }>(`${target.objectId}/media_publish`, { creation_id: creationId }, target.auth)
     ).id;
   }
   const firstComment = input.firstComment?.trim();

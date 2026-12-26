@@ -6,11 +6,13 @@ import {
   socialFeedCommentSchema,
   socialFeedPostSchema,
   socialAnalyticsSnapshotSchema,
+  socialNotificationSchema,
 } from "@backsteros/contracts";
 
 import { buildBasicAnalytics } from "../basic-analytics.js";
 import { appSecretProof, META_GRAPH_VERSION, META_SCOPES, metaDialogUrl, metaErrorFrom } from "./client.js";
 import {
+  commentNotifications,
   facebookPostToFeedPost,
   flattenFacebookComments,
   flattenInstagramComments,
@@ -104,6 +106,40 @@ describe("meta comments", () => {
       { id: "i1", text: "Love it", username: "ann", replies: { data: [{ id: "i2", text: "!", from: { username: "lemo" } }] } },
     ]);
     assert.deepEqual(comments.map(comment => comment.authorHandle), ["ann", "lemo"]);
+  });
+});
+
+describe("meta notifications", () => {
+  it("lists other people's comments newest first and skips the Page's own", () => {
+    const comment = (id: string, handle: string, createdAt: string) => ({
+      id,
+      postId: "facebook:1_2",
+      authorName: handle,
+      authorHandle: handle,
+      authorAvatarUrl: null,
+      body: `hi from ${handle}`,
+      createdAt,
+      likeCount: 0,
+    });
+    const items = commentNotifications(
+      "facebook",
+      [
+        comment("c1", "anna", "2026-12-20T10:00:00Z"),
+        comment("c2", "page-1", "2026-12-26T09:00:00Z"),
+        comment("c3", "bram", "2026-12-26T08:00:00Z"),
+      ],
+      { ownIds: ["page-1", null], now: new Date("2026-12-26T12:00:00Z") },
+    );
+    assert.deepEqual(
+      items.map(item => [item.id, item.read]),
+      [
+        ["facebook:comment:c3", false],
+        ["facebook:comment:c1", true],
+      ],
+    );
+    assert.equal(items[0]?.postId, "facebook:1_2");
+    assert.equal(items[0]?.reason, "reply");
+    for (const item of items) socialNotificationSchema.parse(item);
   });
 });
 

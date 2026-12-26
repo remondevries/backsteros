@@ -69,20 +69,36 @@ function withAuth(params: Params, auth: MetaAuth | null): URLSearchParams {
   return search;
 }
 
-async function send<T>(method: "GET" | "POST" | "DELETE", path: string, params: Params, auth: MetaAuth | null): Promise<T> {
+export type MetaFile = { bytes: Uint8Array; contentType: string; filename: string };
+
+async function send<T>(
+  method: "GET" | "POST" | "DELETE",
+  path: string,
+  params: Params,
+  auth: MetaAuth | null,
+  file?: MetaFile,
+): Promise<T> {
   const search = withAuth(params, auth);
   const url = `${GRAPH}/${path.replace(/^\/+/, "")}`;
   let response: Response;
   try {
-    response =
-      method === "POST"
-        ? await fetch(url, {
-            method,
-            headers: { "content-type": "application/x-www-form-urlencoded" },
-            body: search,
-            signal: AbortSignal.timeout(TIMEOUT_MS),
-          })
-        : await fetch(`${url}?${search}`, { method, signal: AbortSignal.timeout(TIMEOUT_MS) });
+    if (file) {
+      // Multipart upload: the photo goes in `source`, the rest as fields.
+      const form = new FormData();
+      for (const [key, value] of search) form.set(key, value);
+      form.set("source", new Blob([file.bytes as BlobPart], { type: file.contentType }), file.filename);
+      response = await fetch(url, { method: "POST", body: form, signal: AbortSignal.timeout(TIMEOUT_MS * 2) });
+    } else {
+      response =
+        method === "POST"
+          ? await fetch(url, {
+              method,
+              headers: { "content-type": "application/x-www-form-urlencoded" },
+              body: search,
+              signal: AbortSignal.timeout(TIMEOUT_MS),
+            })
+          : await fetch(`${url}?${search}`, { method, signal: AbortSignal.timeout(TIMEOUT_MS) });
+    }
   } catch (error) {
     throw new MetaApiError(
       502,
@@ -99,6 +115,8 @@ export const metaGraph = {
   get: <T>(path: string, params: Params, auth: MetaAuth | null) => send<T>("GET", path, params, auth),
   post: <T>(path: string, params: Params, auth: MetaAuth | null) => send<T>("POST", path, params, auth),
   delete: <T>(path: string, params: Params, auth: MetaAuth | null) => send<T>("DELETE", path, params, auth),
+  upload: <T>(path: string, params: Params, file: MetaFile, auth: MetaAuth | null) =>
+    send<T>("POST", path, params, auth, file),
 };
 
 /** Permissions Firm asks for: Pages (posts, comments, insights) + Instagram. */

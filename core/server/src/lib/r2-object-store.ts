@@ -160,6 +160,18 @@ export async function presignR2PutObject(
   });
 }
 
+/** Short-lived public GET URL (Instagram downloads post images from one). */
+export async function presignR2GetObject(
+  key: string,
+  expiresInSeconds = 3600,
+): Promise<string> {
+  const { client: s3, bucket } = r2Client();
+  const command = new GetObjectCommand({ Bucket: bucket, Key: key });
+  return getSignedUrl(s3 as never, command as never, {
+    expiresIn: expiresInSeconds,
+  });
+}
+
 export type R2ObjectStream = {
   body: Readable;
   statusCode: number;
