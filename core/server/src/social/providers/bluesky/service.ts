@@ -424,3 +424,23 @@ export async function getBlueskyAnalytics(
     })),
   });
 }
+
+export async function repostBlueskyPost(workspaceId: string, input: Kind & { postId: string }) {
+  const client = await blueskyClientFor(workspaceId, input.accountKind);
+  const post = await getPost(client, requireUri(input.postId));
+  if (!post.viewer?.repost) {
+    await client.post("com.atproto.repo.createRecord", {
+      repo: client.did,
+      collection: "app.bsky.feed.repost",
+      record: { $type: "app.bsky.feed.repost", subject: { uri: post.uri, cid: post.cid }, createdAt: new Date().toISOString() },
+    });
+  }
+  return { reposted: true };
+}
+
+export async function unrepostBlueskyPost(workspaceId: string, input: Kind & { postId: string }) {
+  const client = await blueskyClientFor(workspaceId, input.accountKind);
+  const post = await getPost(client, requireUri(input.postId));
+  if (post.viewer?.repost) await deleteRecordAt(client, post.viewer.repost, "repost");
+  return { reposted: false };
+}

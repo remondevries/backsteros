@@ -5,7 +5,7 @@ import { describe, it } from "node:test";
 import { socialFeedPostSchema, socialNotificationSchema } from "@backsteros/contracts";
 
 import { DEVNULL_REDIRECT_URI, deviceFingerprint, generateDeviceKey, parseDevnullCallback, pkcePair, sshSign } from "./client.js";
-import { devnullCommitId, devnullNotifications, devnullPostId, devnullToFeedPost } from "./service.js";
+import { devnullCommitId, devnullCommitToPost, devnullNotifications, devnullPostId, devnullToFeedPost } from "./service.js";
 
 const ID = "0198f2a4-1c2b-7d3e-8f40-123456789abc";
 const AUTHOR = { id: "devnull-account:u", userId: "u", name: "Remon", handle: "remon", avatarUrl: null, followersCount: 5 };
@@ -76,5 +76,18 @@ describe("dev-null", () => {
     assert.equal(reply!.read, false);
     assert.equal(star!.reason, "like");
     assert.equal(star!.read, true);
+  });
+});
+
+describe("dev-null explore", () => {
+  it("maps someone else's commit with its author", () => {
+    const post = devnullCommitToPost(
+      { id: ID, body: "hello", starred: true, author: { handle: "nunomaduro", name: "Nuno", avatar_url: "https://a" } },
+      { accountKind: "personal", ownHandle: "remon" },
+    );
+    socialFeedPostSchema.parse(post);
+    assert.equal(post.authorHandle, "nunomaduro");
+    assert.equal(post.viewerLiked, true);
+    assert.equal(post.own, false);
   });
 });

@@ -4,7 +4,7 @@ import { describe, it } from "node:test";
 import { mastodonInstanceSchema, socialFeedPostSchema, socialNotificationSchema } from "@backsteros/contracts";
 
 import { mastodonAuthorizeUrl } from "./client.js";
-import { mastodonNotifications, mastodonPostId, mastodonStatusId, mastodonText, mastodonToFeedPost } from "./service.js";
+import { mastodonNotifications, mastodonPostId, mastodonStatusId, mastodonStatusToPost, mastodonText, mastodonToFeedPost } from "./service.js";
 
 const AUTHOR = { id: "mastodon-account:1@fosstodon.org", accountId: "1", name: "Remon", handle: "remon@fosstodon.org", avatarUrl: null, followersCount: 10 };
 
@@ -71,5 +71,25 @@ describe("mastodon", () => {
     const url = new URL(mastodonAuthorizeUrl({ instance: "fosstodon.org", clientId: "c", redirectUri: "https://x.test/cb", state: "s" }));
     assert.equal(url.host, "fosstodon.org");
     assert.equal(url.searchParams.get("scope"), "read write");
+  });
+});
+
+describe("mastodon explore", () => {
+  it("shows the boosted status with its own author and your state", () => {
+    const post = mastodonStatusToPost(
+      {
+        id: "9",
+        account: { id: "1", acct: "remon", username: "remon" },
+        reblog: { id: "7", content: "<p>hi #rust</p>", favourited: true, reblogged: true, account: { id: "2", acct: "ana@mastodon.social", username: "ana", display_name: "Ana" } },
+      },
+      { accountKind: "personal", ownId: "1" },
+    );
+    socialFeedPostSchema.parse(post);
+    assert.equal(post.id, "mastodon:7");
+    assert.equal(post.authorHandle, "ana@mastodon.social");
+    assert.equal(post.body, "hi #rust");
+    assert.equal(post.viewerLiked, true);
+    assert.equal(post.viewerReposted, true);
+    assert.equal(post.own, false);
   });
 });

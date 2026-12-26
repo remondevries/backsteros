@@ -44,6 +44,8 @@ import {
   mastodonDisconnectInputSchema,
   socialDiscoverPostsQuerySchema,
   socialFollowInputSchema,
+  socialExplorePlatformSchema,
+  socialRepostInputSchema,
   socialPlannedPostAccountKindSchema,
 } from "@backsteros/contracts";
 
@@ -55,6 +57,8 @@ import {
   deleteBlueskyPost,
   disconnectBlueskyAccount,
   followBlueskyProfile,
+  repostBlueskyPost,
+  unrepostBlueskyPost,
   getBlueskyAnalytics,
   getBlueskyDiscoverSummary,
   likeBlueskyPost,
@@ -111,6 +115,12 @@ import { MAX_POST_VIDEO_BYTES, PostVideoError } from "../social/providers/publis
 import {
   MastodonApiError,
   authorizeMastodon,
+  boostMastodonStatus,
+  followMastodonProfile,
+  getMastodonDiscoverSummary,
+  listMastodonDiscoverPosts,
+  unboostMastodonStatus,
+  unfollowMastodonProfile,
   completeMastodonCallback,
   createMastodonReply,
   deleteMastodonStatus,
@@ -129,6 +139,10 @@ import {
 import {
   DevnullApiError,
   authorizeDevnull,
+  followDevnullProfile,
+  getDevnullDiscoverSummary,
+  listDevnullDiscoverPosts,
+  unfollowDevnullProfile,
   completeDevnullCallback,
   createDevnullReply,
   deleteDevnullCommit,
@@ -1198,8 +1212,13 @@ export function registerSocialRoutes(app: Hono) {
       );
     }
     try {
+      const { platform, ...rest } = parsed.data;
       return c.json(
-        await listBlueskyDiscoverPosts(auth.workspaceId, parsed.data),
+        platform === "mastodon"
+          ? await listMastodonDiscoverPosts(auth.workspaceId, rest)
+          : platform === "dev-null"
+            ? await listDevnullDiscoverPosts(auth.workspaceId, rest)
+            : await listBlueskyDiscoverPosts(auth.workspaceId, rest),
       );
     } catch (error) {
       return socialError(c, error);
@@ -1212,17 +1231,21 @@ export function registerSocialRoutes(app: Hono) {
     const accountKind = socialPlannedPostAccountKindSchema.safeParse(
       c.req.query("accountKind"),
     );
-    if (c.req.query("platform") !== "bluesky" || !accountKind.success) {
+    const platform = socialExplorePlatformSchema.safeParse(c.req.query("platform"));
+    if (!platform.success || !accountKind.success) {
       return c.json(
         { error: "Invalid discover query", code: "bad_request" },
         400,
       );
     }
     try {
+      const input = { accountKind: accountKind.data };
       return c.json(
-        await getBlueskyDiscoverSummary(auth.workspaceId, {
-          accountKind: accountKind.data,
-        }),
+        platform.data === "mastodon"
+          ? await getMastodonDiscoverSummary(auth.workspaceId, input)
+          : platform.data === "dev-null"
+            ? await getDevnullDiscoverSummary(auth.workspaceId, input)
+            : await getBlueskyDiscoverSummary(auth.workspaceId, input),
       );
     } catch (error) {
       return socialError(c, error);
@@ -1286,8 +1309,32 @@ export function registerSocialRoutes(app: Hono) {
         );
       }
       try {
+        const follow = action === "follow";
         const run =
-          action === "follow" ? followBlueskyProfile : unfollowBlueskyProfile;
+          parsed.data.platform === "mastodon"
+            ? follow ? followMastodonProfile : unfollowMastodonProfile
+            : parsed.data.platform === "dev-null"
+              ? follow ? followDevnullProfile : unfollowDevnullProfile
+              : follow ? followBlueskyProfile : unfollowBlueskyProfile;
+        return c.json(await run(auth.workspaceId, parsed.data));
+      } catch (error) {
+        return socialError(c, error);
+      }
+    });
+  }
+
+  for (const action of ["repost", "unrepost"] as const) {
+    app.post(`/api/v1/social/feed/${action}`, async (c) => {
+      const auth = getAuth(c);
+      if (!can(auth, "social:write")) return c.json(forbidden(), 403);
+      const parsed = socialRepostInputSchema.safeParse(await c.req.json().catch(() => null));
+      if (!parsed.success) return c.json({ error: `Invalid ${action} request`, code: "bad_request" }, 400);
+      try {
+        const repost = action === "repost";
+        const run =
+          parsed.data.platform === "mastodon"
+            ? repost ? boostMastodonStatus : unboostMastodonStatus
+            : repost ? repostBlueskyPost : unrepostBlueskyPost;
         return c.json(await run(auth.workspaceId, parsed.data));
       } catch (error) {
         return socialError(c, error);

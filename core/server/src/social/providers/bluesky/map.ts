@@ -115,6 +115,7 @@ export function blueskyPostToFeedPost(
     permalink: blueskyPermalink(author.handle, post.uri),
     feed: "both",
     viewerLiked: Boolean(post.viewer?.like),
+    viewerReposted: Boolean(post.viewer?.repost),
     own: author.did === context.ownDid,
   };
 }

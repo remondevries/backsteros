@@ -328,6 +328,8 @@ export const socialFeedPostSchema = z.object({
   feed: z.enum(["for-you", "following", "both"]).default("both"),
   /** The connected account already liked this post (when the provider says). */
   viewerLiked: z.boolean().optional(),
+  /** You reposted (Bluesky) or boosted (Mastodon) it. */
+  viewerReposted: z.boolean().optional(),
   /** Posted by the connected account itself (edit / delete allowed). */
   own: z.boolean().optional(),
 });
@@ -766,9 +768,13 @@ export type ConnectBlueskyAccountInput = z.infer<
   typeof connectBlueskyAccountInputSchema
 >;
 
+/** Platforms with Explore: other people's posts, search, trending, follow. */
+export const socialExplorePlatformSchema = z.enum(["bluesky", "mastodon", "dev-null"]);
+export type SocialExplorePlatform = z.infer<typeof socialExplorePlatformSchema>;
+
 /** Other people's posts: search results or the home timeline. */
 export const socialDiscoverPostsQuerySchema = z.object({
-  platform: z.literal("bluesky"),
+  platform: socialExplorePlatformSchema,
   accountKind: socialPlannedPostAccountKindSchema,
   /** Search text; omit for the account's following timeline. */
   q: z.string().trim().max(200).optional(),
@@ -776,7 +782,7 @@ export const socialDiscoverPostsQuerySchema = z.object({
 });
 export const socialDiscoverPostsListSchema = z.object({
   source: z.literal("live"),
-  platform: z.literal("bluesky"),
+  platform: socialExplorePlatformSchema,
   posts: z.array(socialFeedPostSchema),
   cursor: z.string().nullable(),
 });
@@ -835,7 +841,7 @@ export const socialTrendingTopicSchema = z.object({
 });
 export const socialDiscoverSummarySchema = z.object({
   source: z.literal("live"),
-  platform: z.literal("bluesky"),
+  platform: socialExplorePlatformSchema,
   suggestions: z.array(socialSuggestedProfileSchema),
   trending: z.array(socialTrendingTopicSchema),
 });
@@ -848,10 +854,17 @@ export type SocialDiscoverSummary = z.infer<
 >;
 
 export const socialFollowInputSchema = z.object({
-  platform: z.literal("bluesky"),
+  platform: socialExplorePlatformSchema,
   accountKind: socialPlannedPostAccountKindSchema,
-  /** Profile id (DID) to follow or unfollow. */
-  profileId: z.string().min(1),
+  /** Profile id to follow or unfollow (Bluesky DID, Mastodon account id, dev-null handle). */
+  profileId: z.string().min(1).max(300),
+});
+
+/** Repost (Bluesky) or boost (Mastodon) someone's post. */
+export const socialRepostInputSchema = z.object({
+  platform: z.enum(["bluesky", "mastodon"]),
+  accountKind: socialPlannedPostAccountKindSchema,
+  postId: z.string().min(1).max(500),
 });
 
 const c = initContract();

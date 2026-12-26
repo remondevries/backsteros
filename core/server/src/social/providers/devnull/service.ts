@@ -2,6 +2,8 @@ import type {
   CreateSocialFeedCommentResult,
   PublishSocialPostResult,
   SocialAnalyticsSnapshot,
+  SocialDiscoverPostsList,
+  SocialDiscoverSummary,
   SocialFeedComment,
   SocialFeedCommentsList,
   SocialFeedList,
@@ -270,4 +272,107 @@ export async function getDevnullAnalytics(
       interactions: (item.stars_count ?? 0) + (item.replies_count ?? 0),
     })),
   });
+}
+
+// --- Explore: other people's commits, search, hot topics, follow ------------
+
+type ExploreCommit = DevnullCommit & { author?: (Profile & { followers_count?: number | null }) | null };
+
+/** Anyone's commit as a feed post. */
+export function devnullCommitToPost(commit: ExploreCommit, context: { accountKind: AccountKind; ownHandle: string }): SocialFeedPost {
+  const author = commit.author;
+  return {
+    id: devnullPostId(commit.id),
+    authorName: author?.name?.trim() || author?.handle || "dev-null",
+    authorHandle: author?.handle ?? "dev-null",
+    authorAvatarUrl: author?.avatar_url ?? null,
+    authorFollowersCount: author?.followers_count ?? null,
+    platform: "dev-null",
+    accountKind: context.accountKind,
+    body: commit.body ?? "",
+    imageUrl: commit.images?.[0]?.url ?? null,
+    createdAt: commit.created_at ?? new Date(0).toISOString(),
+    replyCount: commit.replies_count ?? 0,
+    repostCount: 0,
+    likeCount: commit.stars_count ?? 0,
+    saveCount: 0,
+    permalink: commit.html_url ?? null,
+    feed: "both",
+    viewerLiked: Boolean(commit.starred),
+    own: author?.handle?.toLowerCase() === context.ownHandle.toLowerCase(),
+  };
+}
+
+/** Search (3+ characters) or the log of people you follow, falling back to trending. */
+export async function listDevnullDiscoverPosts(
+  workspaceId: string,
+  query: { accountKind: AccountKind; q?: string; cursor?: string },
+): Promise<SocialDiscoverPostsList> {
+  const target = await devnullTargetFor(workspaceId, query.accountKind);
+  const context = { accountKind: query.accountKind, ownHandle: target.account.handle };
+  const q = query.q?.trim().replace(/^#/, "") ?? "";
+  const toPosts = (commits: readonly ExploreCommit[] | undefined) =>
+    (commits ?? []).filter(commit => !commit.deleted_at).map(commit => devnullCommitToPost(commit, context));
+  if (q) {
+    if ([...q].length < 3) throw new DevnullApiError(400, "Search dev-null with at least 3 characters", "bad_request");
+    const found = await api<Page<ExploreCommit>>(target, "GET", "/api/v1/search/commits", { query: { q, limit: 30 } });
+    return { source: "live", platform: "dev-null", posts: toPosts(found.data), cursor: null };
+  }
+  // The cursor remembers which log it pages through: "trending:<cursor>" or a following cursor.
+  const [log, cursor] = query.cursor?.startsWith("trending:") ? ["trending", query.cursor.slice(9)] : ["following", query.cursor];
+  let page = await api<Page<ExploreCommit>>(target, "GET", `/api/v1/log/${log}`, { query: { cursor: cursor || undefined } });
+  let usedLog = log;
+  if (log === "following" && !query.cursor && !page.data?.length) {
+    page = await api<Page<ExploreCommit>>(target, "GET", "/api/v1/log/trending");
+    usedLog = "trending";
+  }
+  const next = page.meta?.next_cursor ?? null;
+  return {
+    source: "live",
+    platform: "dev-null",
+    posts: toPosts(page.data),
+    cursor: next ? (usedLog === "trending" ? `trending:${next}` : next) : null,
+  };
+}
+
+type Headline = { id: string; name: string; summary?: string | null };
+type SuggestedUser = { id: string; handle: string; name?: string | null; bio?: string | null; avatar_url?: string | null; is_followed?: boolean };
+
+export async function getDevnullDiscoverSummary(workspaceId: string, query: { accountKind: AccountKind }): Promise<SocialDiscoverSummary> {
+  const target = await devnullTargetFor(workspaceId, query.accountKind);
+  const [headlines, people] = await Promise.all([
+    api<{ data?: Headline[] }>(target, "GET", "/api/v1/headlines").catch(() => ({ data: [] as Headline[] })),
+    api<{ data?: SuggestedUser[] }>(target, "GET", "/api/v1/me/suggested-users").catch(() => ({ data: [] as SuggestedUser[] })),
+  ]);
+  return {
+    source: "live",
+    platform: "dev-null",
+    trending: (headlines.data ?? []).slice(0, 6).map(item => ({ id: item.id, title: item.name, description: item.summary?.trim() || null, url: null })),
+    suggestions: (people.data ?? []).slice(0, 5).map(person => ({
+      id: person.handle,
+      name: person.name?.trim() || person.handle,
+      handle: person.handle,
+      bio: person.bio?.trim() || null,
+      avatarUrl: person.avatar_url ?? null,
+      following: Boolean(person.is_followed),
+    })),
+  };
+}
+
+const requireHandle = (handle: string) => {
+  const clean = handle.replace(/^@/, "");
+  if (!/^[A-Za-z0-9-]{1,39}$/.test(clean)) throw new DevnullApiError(400, "Not a dev-null handle", "bad_request");
+  return clean;
+};
+
+export async function followDevnullProfile(workspaceId: string, input: { accountKind: AccountKind; profileId: string }) {
+  const target = await devnullTargetFor(workspaceId, input.accountKind);
+  await api(target, "POST", `/api/v1/users/${requireHandle(input.profileId)}/follow`);
+  return { following: true };
+}
+
+export async function unfollowDevnullProfile(workspaceId: string, input: { accountKind: AccountKind; profileId: string }) {
+  const target = await devnullTargetFor(workspaceId, input.accountKind);
+  await api(target, "DELETE", `/api/v1/users/${requireHandle(input.profileId)}/follow`);
+  return { following: false };
 }

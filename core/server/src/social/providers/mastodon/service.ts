@@ -2,6 +2,8 @@ import type {
   CreateSocialFeedCommentResult,
   PublishSocialPostResult,
   SocialAnalyticsSnapshot,
+  SocialDiscoverPostsList,
+  SocialDiscoverSummary,
   SocialFeedComment,
   SocialFeedCommentsList,
   SocialFeedList,
@@ -301,4 +303,143 @@ export async function getMastodonAnalytics(
       interactions: (status.favourites_count ?? 0) + (status.replies_count ?? 0) + (status.reblogs_count ?? 0),
     })),
   });
+}
+
+// --- Explore: other people's posts, hashtags, trending, follow, boost -------
+
+type ExploreStatus = MastodonStatus & {
+  reblogged?: boolean;
+  account?: MastodonAccountNode & { followers_count?: number; note?: string };
+};
+
+/** Anyone's status as a feed post; a boost shows the boosted status. */
+export function mastodonStatusToPost(raw: ExploreStatus, context: { accountKind: AccountKind; ownId: string }): SocialFeedPost {
+  const status = (raw.reblog as ExploreStatus | null | undefined) ?? raw;
+  const author = status.account;
+  const media = status.media_attachments?.[0];
+  return {
+    id: mastodonPostId(status.id),
+    authorName: author?.display_name?.trim() || author?.username || "mastodon",
+    authorHandle: author?.acct ?? "mastodon",
+    authorAvatarUrl: author?.avatar ?? null,
+    authorFollowersCount: author?.followers_count ?? null,
+    platform: "mastodon",
+    accountKind: context.accountKind,
+    body: mastodonText(status.content),
+    imageUrl: media ? (media.preview_url ?? media.url ?? null) : null,
+    createdAt: status.created_at ?? new Date(0).toISOString(),
+    replyCount: status.replies_count ?? 0,
+    repostCount: status.reblogs_count ?? 0,
+    likeCount: status.favourites_count ?? 0,
+    saveCount: 0,
+    permalink: status.url ?? status.uri ?? null,
+    feed: "both",
+    viewerLiked: Boolean(status.favourited),
+    viewerReposted: Boolean(status.reblogged),
+    own: author?.id === context.ownId,
+  };
+}
+
+function uniquePosts(posts: SocialFeedPost[]) {
+  const seen = new Set<string>();
+  return posts.filter(post => (seen.has(post.id) ? false : (seen.add(post.id), true)));
+}
+
+/** Search (`#tag` for a hashtag timeline, words for status search) or the home timeline. */
+export async function listMastodonDiscoverPosts(
+  workspaceId: string,
+  query: { accountKind: AccountKind; q?: string; cursor?: string },
+): Promise<SocialDiscoverPostsList> {
+  const target = await mastodonTargetFor(workspaceId, query.accountKind);
+  const context = { accountKind: query.accountKind, ownId: target.account.accountId };
+  const q = query.q?.trim() ?? "";
+  const tagTimeline = async (tag: string) =>
+    api<ExploreStatus[]>(target, "GET", `/api/v1/timelines/tag/${encodeURIComponent(tag)}`, { query: { limit: 30, max_id: query.cursor } });
+  let statuses: ExploreStatus[];
+  let nextCursor: string | null;
+  if (!q) {
+    statuses = await api<ExploreStatus[]>(target, "GET", "/api/v1/timelines/home", { query: { limit: 30, max_id: query.cursor } });
+    nextCursor = statuses.at(-1)?.id ?? null;
+  } else if (q.startsWith("#") || /^[\p{L}\p{N}_]+$/u.test(q)) {
+    // A hashtag, or one word: show that hashtag's timeline, then matching posts if there are none.
+    statuses = await tagTimeline(q.replace(/^#/, ""));
+    nextCursor = statuses.at(-1)?.id ?? null;
+    if (!statuses.length && !q.startsWith("#") && !query.cursor) {
+      const found = await api<{ statuses?: ExploreStatus[] }>(target, "GET", "/api/v2/search", { query: { q, type: "statuses", limit: 30 } });
+      statuses = found.statuses ?? [];
+      nextCursor = null;
+    }
+  } else {
+    const offset = Number(query.cursor ?? 0) || 0;
+    const found = await api<{ statuses?: ExploreStatus[] }>(target, "GET", "/api/v2/search", { query: { q, type: "statuses", limit: 30, offset } });
+    statuses = found.statuses ?? [];
+    nextCursor = statuses.length === 30 ? String(offset + 30) : null;
+  }
+  return {
+    source: "live",
+    platform: "mastodon",
+    posts: uniquePosts(statuses.map(status => mastodonStatusToPost(status, context))),
+    cursor: nextCursor,
+  };
+}
+
+type TagTrend = { name: string; url?: string; history?: Array<{ uses?: string; accounts?: string }> };
+type Suggestion = { account?: MastodonAccountNode & { note?: string } };
+
+export async function getMastodonDiscoverSummary(workspaceId: string, query: { accountKind: AccountKind }): Promise<SocialDiscoverSummary> {
+  const target = await mastodonTargetFor(workspaceId, query.accountKind);
+  const [tags, suggestions] = await Promise.all([
+    api<TagTrend[]>(target, "GET", "/api/v1/trends/tags", { query: { limit: 6 } }).catch(() => [] as TagTrend[]),
+    api<Suggestion[]>(target, "GET", "/api/v2/suggestions", { query: { limit: 5 } }).catch(() => [] as Suggestion[]),
+  ]);
+  return {
+    source: "live",
+    platform: "mastodon",
+    trending: tags.map(tag => {
+      const people = Number(tag.history?.[0]?.accounts ?? 0);
+      return { id: tag.name, title: `#${tag.name}`, description: people ? `${people} people today` : null, url: tag.url ?? null };
+    }),
+    suggestions: suggestions.flatMap(item =>
+      item.account
+        ? [{
+            id: item.account.id,
+            name: item.account.display_name?.trim() || item.account.username,
+            handle: item.account.acct,
+            bio: mastodonText(item.account.note) || null,
+            avatarUrl: item.account.avatar ?? null,
+            following: false,
+          }]
+        : [],
+    ),
+  };
+}
+
+const requireAccountId = (id: string) => {
+  if (!/^[0-9A-Za-z]+$/.test(id)) throw new MastodonApiError(400, "Not a Mastodon account id", "bad_request");
+  return id;
+};
+
+export async function followMastodonProfile(workspaceId: string, input: { accountKind: AccountKind; profileId: string }) {
+  const target = await mastodonTargetFor(workspaceId, input.accountKind);
+  await api(target, "POST", `/api/v1/accounts/${requireAccountId(input.profileId)}/follow`);
+  return { following: true };
+}
+
+export async function unfollowMastodonProfile(workspaceId: string, input: { accountKind: AccountKind; profileId: string }) {
+  const target = await mastodonTargetFor(workspaceId, input.accountKind);
+  await api(target, "POST", `/api/v1/accounts/${requireAccountId(input.profileId)}/unfollow`);
+  return { following: false };
+}
+
+/** Boost (Mastodon's repost). */
+export async function boostMastodonStatus(workspaceId: string, input: { accountKind: AccountKind; postId: string }) {
+  const target = await mastodonTargetFor(workspaceId, input.accountKind);
+  await api(target, "POST", `/api/v1/statuses/${requireStatus(input.postId)}/reblog`);
+  return { reposted: true };
+}
+
+export async function unboostMastodonStatus(workspaceId: string, input: { accountKind: AccountKind; postId: string }) {
+  const target = await mastodonTargetFor(workspaceId, input.accountKind);
+  await api(target, "POST", `/api/v1/statuses/${requireStatus(input.postId)}/unreblog`);
+  return { reposted: false };
 }
