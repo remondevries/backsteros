@@ -3,7 +3,7 @@ import { createHmac } from "node:crypto";
 import { test } from "node:test";
 
 import { toConversation, toMessage } from "./messages.js";
-import { mentionNotifications, mentionsIn, metaWebhookVerifyToken } from "./webhook.js";
+import { mentionNotifications, mentionsIn, metaWebhookBaseUrl, metaWebhookVerifyToken } from "./webhook.js";
 
 test("verify token is stable per app secret and differs between apps", () => {
   const a = metaWebhookVerifyToken("secret-one-1234567890");
@@ -80,4 +80,11 @@ test("message marks own messages and picks up images", () => {
   assert.equal(image.fromMe, false);
   assert.equal(image.imageUrl, "https://cdn/x.jpg");
   assert.equal(image.text, "");
+});
+
+test("webhook address is a public https origin, else the agents door", () => {
+  assert.equal(metaWebhookBaseUrl({ PUBLIC_API_URL: "http://127.0.0.1:8788" }), "https://agent.backsteros.com");
+  assert.equal(metaWebhookBaseUrl({ CORE_PUBLIC_URL: "https://core.example.com/api" }), "https://core.example.com");
+  assert.equal(metaWebhookBaseUrl({ CORE_PUBLIC_URL: "https://api.local.backsteros.local" }), "https://agent.backsteros.com");
+  assert.equal(metaWebhookBaseUrl({}), "https://agent.backsteros.com");
 });

@@ -29,15 +29,32 @@ export type StoredMention = {
   createdAt: string;
 };
 
-function publicBaseUrl(): string | null {
-  const raw =
-    process.env.BACKSTEROS_PUBLIC_API_URL?.trim() || process.env.CORE_PUBLIC_URL?.trim() || process.env.AGENT_DOOR_PUBLIC_URL?.trim() || "";
-  return raw ? raw.replace(/\/$/, "") : null;
+/** Cloud core's public door; Meta can only reach a public HTTPS address. */
+const AGENTS_DOOR_ORIGIN = "https://agent.backsteros.com";
+
+/** First public HTTPS origin configured, else the agents door (same URL on local and cloud core). */
+export function metaWebhookBaseUrl(env: NodeJS.ProcessEnv = process.env): string {
+  const candidates = [
+    env.BACKSTEROS_PUBLIC_API_URL,
+    env.CORE_PUBLIC_URL,
+    env.AGENT_DOOR_PUBLIC_URL,
+    env.AGENTS_PUBLIC_URL,
+    env.PUBLIC_API_URL,
+  ];
+  for (const raw of candidates) {
+    try {
+      const url = new URL(raw?.trim() ?? "");
+      const local = url.hostname === "localhost" || url.hostname === "127.0.0.1" || url.hostname.endsWith(".local");
+      if (url.protocol === "https:" && !local) return url.origin;
+    } catch {
+      // not a URL; try the next one
+    }
+  }
+  return AGENTS_DOOR_ORIGIN;
 }
 
-export function metaWebhookUrl(): string | null {
-  const base = publicBaseUrl();
-  return base ? `${base}${META_WEBHOOK_PATH}` : null;
+export function metaWebhookUrl(): string {
+  return `${metaWebhookBaseUrl()}${META_WEBHOOK_PATH}`;
 }
 
 /** The verify token Meta's dashboard asks for, derived from the app secret (no extra secret to store). */
