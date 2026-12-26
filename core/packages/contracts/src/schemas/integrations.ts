@@ -510,6 +510,26 @@ export const brandfetchTestConnectionResultSchema = z.object({
   error: z.string().nullable(),
 });
 
+/** Google PageSpeed Insights (website & SEO checks for projects and competitors). */
+export const pagespeedSettingsSchema = z.object({
+  apiKeyConfigured: z.boolean(),
+  apiKeyPreview: z.string().nullable(),
+  /** True when a workspace key or env fallback is configured. */
+  connected: z.boolean(),
+  /** Env `PAGESPEED_API_KEY` is set (bootstrap until Settings is filled). */
+  envKeyConfigured: z.boolean(),
+});
+
+export const updatePagespeedSettingsSchema = z.object({
+  /** Set to a new API key, or empty string to clear. Omit to leave unchanged. */
+  apiKey: z.string().optional(),
+});
+
+export const pagespeedTestConnectionResultSchema = z.object({
+  ok: z.boolean(),
+  error: z.string().nullable(),
+});
+
 /** Chatwoot integration (website chat → Communication Chat). */
 export const chatwootSettingsSchema = z.object({
   baseUrl: z.string().nullable(),
@@ -1504,6 +1524,16 @@ export type RejectBunqPaymentProposalInput = z.infer<
 >;
 
 export type MapboxSettings = z.infer<typeof mapboxSettingsSchema>;
+
+export type PagespeedSettings = z.infer<typeof pagespeedSettingsSchema>;
+
+export type UpdatePagespeedSettingsInput = z.infer<
+  typeof updatePagespeedSettingsSchema
+>;
+
+export type PagespeedTestConnectionResult = z.infer<
+  typeof pagespeedTestConnectionResultSchema
+>;
 
 export type BrandfetchSettings = z.infer<typeof brandfetchSettingsSchema>;
 

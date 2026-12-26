@@ -1646,6 +1646,13 @@
       "when": 1796850000000,
       "tag": "0233_social_provider_credentials",
       "breakpoints": true
+    },
+    {
+      "idx": 235,
+      "version": "7",
+      "when": 1796851000000,
+      "tag": "0234_pagespeed_integration",
+      "breakpoints": true
     }
   ]
 }

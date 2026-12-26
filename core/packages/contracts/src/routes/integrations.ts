@@ -287,6 +287,38 @@ export const integrationsRoutes: AppRouter = c.router({
     },
     summary: "Test Brandfetch Brand API key with a light brand lookup",
   },
+  getPagespeedSettings: {
+    method: "GET",
+    path: "/api/v1/settings/pagespeed",
+    responses: {
+      200: s.pagespeedSettingsSchema,
+      401: errorSchema,
+      403: errorSchema,
+    },
+    summary: "Get Google PageSpeed Insights settings (API key redacted)",
+  },
+  updatePagespeedSettings: {
+    method: "PATCH",
+    path: "/api/v1/settings/pagespeed",
+    body: s.updatePagespeedSettingsSchema,
+    responses: {
+      200: s.pagespeedSettingsSchema,
+      400: badRequestSchema,
+      401: errorSchema,
+      403: errorSchema,
+    },
+    summary: "Update Google PageSpeed Insights API key",
+  },
+  testPagespeedConnection: {
+    method: "GET",
+    path: "/api/v1/settings/pagespeed/test",
+    responses: {
+      200: s.pagespeedTestConnectionResultSchema,
+      401: errorSchema,
+      403: errorSchema,
+    },
+    summary: "Test Google PageSpeed Insights API key with one run",
+  },
   getChatwootSettings: {
     method: "GET",
     path: "/api/v1/settings/chatwoot",

@@ -143,6 +143,8 @@ export const workspaceIntegrationSecrets = pgTable(
     mapboxAccessToken: text("mapbox_access_token"),
     /** Brandfetch Brand API key — persist org logos for CardDAV / API. */
     brandfetchApiKey: text("brandfetch_api_key"),
+    /** Google PageSpeed Insights API key — website & SEO checks. */
+    pagespeedApiKey: text("pagespeed_api_key"),
     /** Chatwoot (website chat) — agent inbox for Communication → Chat. */
     chatwootBaseUrl: text("chatwoot_base_url"),
     chatwootAccountId: text("chatwoot_account_id"),

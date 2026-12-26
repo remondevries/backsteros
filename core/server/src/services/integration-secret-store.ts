@@ -9,6 +9,7 @@ export type IntegrationSecretColumn =
   | "cloudflareApiToken"
   | "githubApiToken"
   | "mapboxAccessToken"
+  | "pagespeedApiKey"
   | "stripeSecretKey";
 
 /** One column of `workspace_integration_secrets`, upserted per workspace. */
