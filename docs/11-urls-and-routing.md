@@ -4,9 +4,9 @@
 
 | URL | Code | Purpose |
 | --- | --- | --- |
-| `http://127.0.0.1:8788` | `core/server/` | REST, sync upload, OpenAPI (desktop / you / PTY) |
+| `http://127.0.0.1:8788` | `core/server/` | REST, sync upload, OpenAPI |
 | `http://127.0.0.1:8080` | Docker PowerSync | Sync stream (or Tailscale MagicDNS `:8080`) |
-| Desktop / mobile shells | `backsteros/`, `mobile/` | UI only — talk to local core |
+| Firm desktop / Firm iOS | FIR, BSH | UI only — talk to core |
 
 ## Always-on agents (laptop may be offline)
 
@@ -18,8 +18,8 @@
 
 Always-on agents must use `https://agent.backsteros.com` (or VPS Tailscale
 `:8788`). Do **not** point them at the Mac — that dies when the laptop sleeps.
-Same `sk_live_…` keys work on cloud (replicated). Desktop / PTY stay on
-local-core `127.0.0.1:8788`. Development’s file-task webhook callback is this
+Same `sk_live_…` keys work on cloud (replicated). Local clients stay on
+local-core `127.0.0.1:8788`. The file-task webhook callback is this
 same door: `POST /api/v1/public/file-task-callbacks/{requestId}?token=…`.
 
 On the VPS, `backsteros-agents` must set `CORE_UPSTREAM_URL=http://127.0.0.1:8788`
@@ -51,7 +51,7 @@ v1 Next apps were moved to `~/code/archive/backsteros-legacy/` (2026-09-09) — 
 
 ## Why separate shell codebases
 
-| | `backsteros/` | `mobile/` |
+| | Firm desktop (FIR) | Firm iOS (BSH) |
 | --- | --- | --- |
 | **User goal** | Do work on macOS | Do work on iPhone / iPad |
 | **Data** | PowerSync + rich editors | PowerSync + mobile layouts |
@@ -64,7 +64,7 @@ v1 Next apps were moved to `~/code/archive/backsteros-legacy/` (2026-09-09) — 
 local computer
   core/server     → http://127.0.0.1:8788
   PowerSync       → http://127.0.0.1:8080  (Docker)
-  backsteros/ / mobile/ → shells against local core (+ Tailscale when needed)
+  Firm desktop / Firm iOS → shells against core (+ Tailscale when needed)
 
 VPS (Hetzner lemodesign — 188.34.196.92 / Tailscale 100.83.125.67)
   cloud-core      → :8788 (Docker; Tailscale peer for replication)

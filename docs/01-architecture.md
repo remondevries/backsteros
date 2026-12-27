@@ -4,11 +4,11 @@
 
 ```
 ┌─────────────────────────────────────────────────────────────────┐
-│                         CLIENTS (UI focus)                       │
+│                    CLIENTS (outside this repo)                   │
 ├──────────────────┬──────────────────┬─────────────────────────────┤
-│ Desktop client   │ Expo (iOS/Android)│ Browser product app       │
-│ Separate runtime │ Expo Router       │ Next.js 16 + React 19      │
-│ API + sync       │ PowerSync RN      │ API + web sync             │
+│ Firm desktop     │ Firm iOS          │ Agents / portals           │
+│ FIR              │ BSH               │ HTTPS + API keys           │
+│ API + sync       │ PowerSync         │ REST                       │
 └────────┬─────────┴────────┬─────────┴───────────┬─────────────┘
          │                  │                     │
          └──────────────────┼─────────────────────┘
@@ -39,11 +39,13 @@
 
 > The product is the **data model + sync protocol**. Apps are views on top.
 
+This repo is the core only. Firm desktop (`~/BacksterOS/Projects/FIR/Codebase`) and Firm iOS (`~/BacksterOS/Projects/BSH/Codebase`) are the apps (ADR-042). BacksterDESIGN lives in PEN (ADR-043).
+
 ## Two access patterns, one backend
 
 | Pattern | Consumers | Purpose |
 | --- | --- | --- |
-| **Sync** (PowerSync) | Expo, Tauri, web | Offline, bulk metadata, fast lists |
+| **Sync** (PowerSync) | Firm desktop, Firm iOS | Offline, bulk metadata, fast lists |
 | **Content API** (OpenAPI REST) | AI agents, portals, scripts | Search, read/write bodies, batch ops |
 | **Live channel** (SSE/WS in API) | Open document editors | Human + agent co-editing |
 
@@ -54,19 +56,16 @@ All paths write to the same Postgres rows and object storage keys.
 Single workspace: **`~/BacksterOS/Projects/OS/Codebase/`** (see [STRUCTURE.md](../STRUCTURE.md))
 
 ```text
-backsteros/
+OS/Codebase/
 ├── docs/                 ← specs
 ├── core/
 │   ├── server/           ← Hono API (local-core + same image as cloud-core)
 │   └── packages/         ← contracts, api-client, powersync-schema, cli
-├── backsteros/           ← Tauri 2 + Vite/React
-├── mobile/               ← Expo
-├── backsterdev/          ← T3 Code agent console (nested)
 └── agents/               ← public HTTPS door (agent.backsteros.com)
 ```
 
 There is **no** public product web at `backsteros.com/app` anymore (410 Gone).
-Day-to-day UI is desktop + mobile against local-core. v1 Next code is archived at
+Day-to-day UI is Firm desktop and Firm iOS. v1 Next code is archived at
 `~/code/archive/backsteros-legacy/`.
 
 ## What does NOT live in clients
@@ -87,7 +86,7 @@ Clients hold: UI state, local SQLite cache (via PowerSync), optional small conte
 | PostgreSQL | Docker Postgres (`localhost:5433`) — metadata, sync, and search (FTS / ILIKE) |
 | Object / file storage | Local vault path (`BACKSTEROS_VAULT_PATH` / Settings → Storage) |
 
-Cloud hosts (Neon, droplet Kamal deploys) are **out of scope** for active v2 work.
+Cloud-core on the VPS is the always-on twin for agents and the portal. See [13-hybrid-cloud-local-core.md](13-hybrid-cloud-local-core.md).
 
 ## Auth model
 

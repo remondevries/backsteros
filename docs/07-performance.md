@@ -8,9 +8,9 @@ Target hardware: **iPhone 16**, **MacBook M1**. Goal: snappy UI, low memory.
 | --- | --- |
 | PowerSync + partial sync | Small local DB; instant list reads |
 | Tier D on demand | No 100 GB on device |
-| Tauri not Electron | ~50–150 MB shell vs 300+ MB |
-| Vite client, no Node sidecar | No 200–500 MB Next server in desktop app |
-| Expo native UI | Not full Next.js in WebView |
+| Native shells, not Electron / Next | Firm desktop and Firm iOS stay thin over core |
+| Vite client, no Node sidecar | No 200–500 MB Next server in the desktop app |
+| Native iOS UI | Not full Next.js in WebView |
 | Postgres FTS / ILIKE on server (`GET /api/v1/search`) | Search not scanning 1500 files on phone |
 
 ## Non-negotiable performance rules
@@ -35,46 +35,30 @@ Desktop may **warm** Tier D markdown via hover / keyboard highlight into a
   PDFs into RAM when that path exists
 - Never bootstrap the full vault or all PDFs
 
-## iPhone (Expo)
+Client UI lives in Firm (ADR-042). The rules below still apply to those apps.
+
+## iPhone (Firm iOS)
 
 | Do | Avoid |
 | --- | --- |
 | Sync task/project/letter **indexes** | Bootstrap all markdown bodies |
 | Fetch content on tap | Keep PDFs in memory after close |
-| Hermes + New Architecture | Duplicate 800-line route shim |
+| Native iOS UI | Duplicate large route shims |
 | PowerSync bounded sync rules | Full vault replica |
 
-Expected: tens to low hundreds MB RAM at idle — normal for React Native.
+Expected: tens to low hundreds MB RAM at idle.
 
-## MacBook M1 (Tauri + Vite)
+## MacBook M1 (Firm desktop)
 
 | Do | Avoid |
 | --- | --- |
-| Load **Vite** product SPA (`backsteros-desktop`) in WebView | Bundle Node + Next standalone |
-| Mirror web product UX; polish shared UI on desktop first | Drift into a second unrelated desktop design; premature Next adoption of unfinished shared views |
-| PowerSync web SQLite for offline metadata | Sync entire Spaces bucket locally |
+| Load the product SPA against core | Bundle Node + Next standalone |
+| Keep desktop UI in the Firm repo | Drift into a second unrelated desktop design |
+| PowerSync SQLite for offline metadata | Sync entire object store locally |
 | Close unused document tabs | Background full-corpus index build |
 
 Legacy Circle desktop (Tauri + Next sidecar) is significantly heavier than target
-architecture. See ADR-019.
-
-### Desktop workspace slice hooks
-
-`useDesktopWorkspaceData()` subscribes to every workspace context, so any row
-change anywhere re-renders the caller. New desktop code should read only the
-slices it needs from `backsteros/src/lib/workspace-data.tsx`:
-
-| Hook | Contents |
-| --- | --- |
-| `useDesktopWorkspaceMeta` | `ready`, `readyBySurface`, `habits`, `meetings`, `areas` |
-| `useDesktopWorkspaceTasks` | `tasks`, `inboxTasks`, `allTasks`, task bodies/details |
-| `useDesktopWorkspaceProjects` | `projects`, `letters`, project/letter bodies and details |
-| `useDesktopWorkspacePeople` | `contacts`, `organizations` and their details |
-| `useDesktopWorkspaceDocuments` | documents, knowledge, journal |
-| `useDesktopWorkspaceActions` | create / patch / delete actions (memoized; no row data) |
-
-Keep the merged hook only for screens that genuinely read most slices
-(communication, contacts, organizations, projects, navigation trail, catalog).
+architecture. See ADR-019. Desktop code no longer lives in this repo.
 
 ## Snappiness = architecture not framework
 

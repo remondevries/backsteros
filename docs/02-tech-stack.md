@@ -6,9 +6,9 @@ Greenfield choices — not constrained by Circle’s current stack. See [10-deci
 
 | Layer | Choice | Runner-up |
 | --- | --- | --- |
-| Mobile | **Expo (SDK 57) + Expo Router** | Flutter + PowerSync |
-| Desktop client | **Tauri 2 + Vite + React** (ADR-019) | Electron; Next sidecar |
-| Product UI (active) | **Tauri desktop + Expo mobile** | Next.js web (retired → `~/code/archive/backsteros-legacy/`) |
+| Mobile | **Firm iOS** (`~/BacksterOS/Projects/BSH/Codebase`) | Flutter + PowerSync |
+| Desktop client | **Firm desktop** (`~/BacksterOS/Projects/FIR/Codebase`) | Electron; Next sidecar |
+| Product UI (active) | **Firm desktop + Firm iOS** (ADR-042) | Next.js web (retired → `~/code/archive/backsteros-legacy/`) |
 | Markdown editor | **CodeMirror 6** | — |
 | Server metadata DB | **PostgreSQL 17** | — |
 | Blob storage | **Backblaze B2** or **Cloudflare R2** | DO Spaces |
@@ -18,25 +18,27 @@ Greenfield choices — not constrained by Circle’s current stack. See [10-deci
 | Realtime (open docs) | **SSE/WebSocket in API** | Supabase Realtime |
 | Auth | **Clerk** (Hobby) | Supabase Auth |
 
-## Mobile — Expo
+## Product clients (outside this repo)
 
-- Native iOS/Android; strong AI docs (Skills, MCP, `AGENTS.md`, llms.txt)
-- PowerSync official React Native SDK
-- Avoid: Tauri iOS, WebView-wrapped Next.js
+This workspace is core only (ADR-042). Client stacks live in Firm:
+
+- **Firm iOS** — `~/BacksterOS/Projects/BSH/Codebase`
+- **Firm desktop** — `~/BacksterOS/Projects/FIR/Codebase`
+
+Share non-UI packages from this repo (`contracts`, `api-client`, `powersync-schema`). No shared visual UI between the two clients.
 
 ## Product web — Next.js (retired)
 
 v1 shipped Next.js at `backsteros.com/app` / `/admin`. Those hosts return **410 Gone**.
 Frozen code: `~/code/archive/backsteros-legacy/` (`backsteros-app/`, `backsteros-admin/`). Do not extend.
 
-## Desktop — Tauri 2 + Vite/React
+## Desktop — Firm
 
-- Folder: `backsteros/` (see ADR-019)
-- Tauri 2 loads a **Vite + React** SPA against **local-core** (`127.0.0.1:8788`)
+- Folder: `~/BacksterOS/Projects/FIR/Codebase` (ADR-019, ADR-042)
+- Talks to core over the API (`127.0.0.1:8788` today) and PowerSync
 - **Does not** package or run a Next.js build / Node sidecar
-- Share non-UI packages with mobile; no shared visual UI
-- **Separate from Expo** (`backsteros-mobile`) — different framework, shared API
-- PowerSync web SDK; Clerk SPA auth; M1-friendly memory target
+- Share non-UI packages with iOS; no shared visual UI
+- **Separate from Firm iOS** — different framework, shared API
 
 ## Backend — PostgreSQL
 

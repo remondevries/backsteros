@@ -1,5 +1,7 @@
 # Tauri IPC profiling (desktop)
 
+**Update 27 Dec 2026:** The BacksterOS Tauri app left this repo (ADR-042). This note is history. Firm desktop lives in `~/BacksterOS/Projects/FIR/Codebase`.
+
 Audit of `invoke` / event traffic between the Vite shell and Rust
 (`backsteros/src-tauri`). Use with the dev-only counters in
 `backsteros/src/lib/tauri-invoke-instrumentation.ts`.

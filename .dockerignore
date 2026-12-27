@@ -12,10 +12,8 @@ dist
 !.env.example
 .DS_Store
 docs
-backsteros-admin
-backsteros-mobile
-backsteros-desktop
-backsteros-sync-demo
+tmp
+.tmp-agent
 docker-compose.yml
 deploy
 config

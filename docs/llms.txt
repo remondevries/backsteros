@@ -14,26 +14,27 @@
 
 - [docs/00-vision.md](00-vision.md): Goals, users, non-goals, success criteria
 - [docs/01-architecture.md](01-architecture.md): System diagram, repos, auth, write pipeline
-- [docs/02-tech-stack.md](02-tech-stack.md): Tool choices — Expo, Tauri, Postgres, PowerSync, Postgres FTS search, Hono
+- [docs/02-tech-stack.md](02-tech-stack.md): Tool choices — Firm clients, Postgres, PowerSync, Postgres FTS search, Hono
 - [docs/03-data-model.md](03-data-model.md): Sync tiers A/B/C/D, entities, version fields
 - [docs/04-api-and-sync.md](04-api-and-sync.md): REST v1, sync bootstrap/pull/push, live documents, agent API (dual-hydrate **deprecated** — see 16)
 - [docs/16-linear-shaped-sync.md](16-linear-shaped-sync.md): Target Linear-style sync — cloud leader, product shells on cloud PowerSync, optional Mac replica, R2 files (ADR-035)
 - [docs/17-desktop-without-docker.md](17-desktop-without-docker.md): Why Docker is not the default to open desktop; boot graph, gaps, slice 1 (ADR-035 addendum)
 - [docs/19-penpot-integration.md](19-penpot-integration.md): BacksterDESIGN — Penpot fork in PEN (`~/BacksterOS/Projects/PEN/Codebase`, local devenv via `@backsteros/design`, runtime map) + BacksterOS integration: identity, MCP/webhooks, design→code, R2, branding, task mapping, deploy, open gaps
-- [docs/20-repo-structure.md](20-repo-structure.md): Repo folder reorganization — backsteros/ (was desktop/), backsterdev/ (was development/), backstermeet/ added (from ~/code/backstermeet), hub/ removed; backsterdesign/→backsterdesign/; open point on local core placement
+- [docs/20-repo-structure.md](20-repo-structure.md): Repo folder history — shells removed (ADR-042); BacksterDESIGN moved to PEN (ADR-043); current map is STRUCTURE.md
 - [docs/21-deployment.md](21-deployment.md): Deployment decision record — `deploy/deploy` CLI (--all / --server / --<section>), server map (production / lemodesign / development), per-section plan, Penpot → lemodesign via GHCR, open decisions; not built yet
 - [docs/06-storage-and-search.md](06-storage-and-search.md): Vault layout today; private R2 target (ADR-035)
 - [docs/13-hybrid-cloud-local-core.md](13-hybrid-cloud-local-core.md): Current hybrid behavior; target routing is ADR-035 / 16
 - [docs/14-client-logic-inventory.md](14-client-logic-inventory.md): Mobile ↔ desktop pure-logic mirrors (contracts extraction backlog)
 - [docs/15-tauri-ipc-profiling.md](15-tauri-ipc-profiling.md): Desktop invoke/event inventory, batching gate, system-stats watch
-- [docs/05-clients.md](05-clients.md): Desktop, mobile, agents door, portal
+- [docs/05-clients.md](05-clients.md): Firm desktop, Firm iOS, agents door, portal, PEN, Meet
 - [docs/11-urls-and-routing.md](11-urls-and-routing.md): Local-core, agent.backsteros.com, contacts.backsteros.com CardDAV, retired 410 hosts
 - [docs/22-carddav-ios-contacts.md](22-carddav-ios-contacts.md): iOS Contacts CardDAV setup (ADR-038)
 - [docs/07-performance.md](07-performance.md): iPhone 16, M1 MacBook, lightweight rules
 - [docs/08-legacy-circle.md](08-legacy-circle.md): Circle monolith reference, migration notes
 - [docs/09-phased-build-plan.md](09-phased-build-plan.md): Implementation phases 0–9
 - [docs/10-decisions-log.md](10-decisions-log.md): ADRs
-- [docs/12-v2-local-computer.md](12-v2-local-computer.md): v2 local-computer core + Expo/Tauri shells (current ops; target is ADR-035)
+- [docs/12-v2-local-computer.md](12-v2-local-computer.md): v2 local-computer core; Firm clients live in other repos (current ops; target is ADR-035)
+- [docs/dev-server.md](dev-server.md): Ubuntu development box — core API, Postgres, PowerSync; never live cores
 
 ## Task routing (quick)
 
@@ -44,8 +45,8 @@
 | Email drafts (PATCH body fields) | 04-api-and-sync (Email agent / draft PATCH — `body`/`to`/`cc`/`subject` only) |
 | Task description/comment images (agents) | 04-api-and-sync (OS-90), agents/README.md, 03-data-model (`task_images`) |
 | PowerSync / offline | 03-data-model, **16-linear-shaped-sync**, **17-desktop-without-docker**, 04-api-and-sync, 07-performance |
-| Expo mobile | 05-clients, 07-performance, 04-api-and-sync, 12-v2-local-computer, 14-client-logic-inventory |
-| Tauri desktop | 05-clients, 07-performance, 10-decisions-log (ADR-019, ADR-020, ADR-035), **16-linear-shaped-sync**, **17-desktop-without-docker**, 15-tauri-ipc-profiling |
+| Firm iOS | 05-clients; code is `~/BacksterOS/Projects/BSH/Codebase/` |
+| Firm desktop | 05-clients, 10-decisions-log (ADR-019, ADR-035, ADR-042), **16-linear-shaped-sync**, **17-desktop-without-docker**; code is `~/BacksterOS/Projects/FIR/Codebase/` |
 | PDFs / markdown / search | 06-storage-and-search, 10-decisions-log (ADR-035), 03-data-model |
 | Changing stack choices | 10-decisions-log, 02-tech-stack |
 | BacksterDESIGN / Penpot fork | **19-penpot-integration**; code is `~/BacksterOS/Projects/PEN/Codebase/` |
@@ -57,5 +58,5 @@
 - Do not revive archived v1 Next apps (`~/code/archive/backsteros-legacy/`)
 - Never bulk-sync Tier C/D content to clients
 - Business logic in `core/server/` only
-- No shared visual UI between mobile and desktop
+- No shared visual UI between Firm desktop and Firm iOS
 - All writes: storage → Postgres version → sync event → Postgres search index (FTS) → realtime

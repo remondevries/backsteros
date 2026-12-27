@@ -18,7 +18,7 @@ ship, but do not use this doc alone for replication correctness.
 
 | Goal | How |
 | --- | --- |
-| **Fast local backsteros/mobile** | Shells keep using **local-core** + PowerSync + local vault |
+| **Fast local Firm clients** | Shells keep using **local-core** + PowerSync + local vault |
 | **Always-on portal** | **cloud-core** on a VPS serves external consumers when the laptop is off |
 | **BacksterOS as portal foundation** | Full Tier A/B Postgres on cloud; portal filters what clients see |
 | **Full API on cloud** | `sk_live_…` keys can access the full workspace API on cloud-core |
@@ -49,15 +49,14 @@ ship, but do not use this doc alone for replication correctness.
                                 ▼
 ┌─────────────────────────────────────────────────────────────────────────┐
 │  local-core (local computer — primary for you)                          │
-│  · LaunchAgent / desktop flag — Docker (Postgres + PowerSync) + API (:8788) │
-│  · PTY (:3101) via `pnpm --filter @backsteros/desktop pty`                │
+│  · LaunchAgent — Docker (Postgres + PowerSync) + API (:8788)            │
 │  · full vault (markdown + PDFs)                                       │
-│  · agent Chat (ACP sidecar) — never on public cloud                   │
+│  · PTY sidecar is not in this repo (ADR-042); core brokers the URL    │
 └───────────────────────────────┬─────────────────────────────────────────┘
                                 │ localhost / Tailscale
                                 ▼
 ┌─────────────────────────────────────────────────────────────────────────┐
-│  Product shells (desktop, mobile)                                       │
+│  Product shells (Firm desktop, Firm iOS)                                │
 │  · PowerSync → local-core only                                        │
 │  · never depend on cloud-core for day-to-day work                       │
 └─────────────────────────────────────────────────────────────────────────┘
@@ -67,7 +66,7 @@ ship, but do not use this doc alone for replication correctness.
 
 | Host | Primary consumers | When laptop is off |
 | --- | --- | --- |
-| **local-core** | Desktop, mobile, you, agents (via Tailscale) | Shells use cached SQLite; new writes queue locally |
+| **local-core** | Firm desktop, Firm iOS, you, agents (via Tailscale) | Shells use cached SQLite; new writes queue locally |
 | **cloud-core** | Client portal, public API keys, automation | Portal keeps working |
 
 cloud-core is **not** a “backup mode” for desktop — it is the **always-on bridge**
@@ -110,7 +109,7 @@ on `content_version` / `updated_at` unless local-core is online and wins ties.
 
 ### Never on cloud-core
 
-- **PTY / Cursor ACP** agent processes ([12-v2-local-computer.md](12-v2-local-computer.md))
+- **PTY / Cursor ACP** agent processes ([12-v2-local-computer.md](12-v2-local-computer.md); sidecar is outside this repo)
 - Raw PDF letter bytes (by policy — see ADR-031)
 
 ## Write ownership (planned)
@@ -135,12 +134,12 @@ workspace access for owner keys.
 
 **API agents always use cloud-core** as their base URL — never the Mac
 `127.0.0.1:8788` / Tailscale IP — so writes keep working when the laptop sleeps
-and so cloud→local nudge + replication keep backsteros/mobile in sync.
+and so cloud→local nudge + replication keep Firm clients in sync.
 
 | Audience | Base URL |
 | --- | --- |
 | Always-on / API agents (Eva, Jaap, Grok, …) | `https://agent.backsteros.com` (door → cloud-core) |
-| Desktop / mobile shells + local PTY | `http://127.0.0.1:8788` (local-core) |
+| Firm desktop / Firm iOS | `http://127.0.0.1:8788` (local-core) |
 | Core↔core replication peers | Tailscale core URLs only — **not** `agent.backsteros.com` |
 
 **Live path (bidirectional):** after a document write on either core, that core
@@ -264,7 +263,10 @@ Details: [scripts/local-core/README.md](../scripts/local-core/README.md).
 
 | Repo | Role |
 | --- | --- |
-| `~/BacksterOS/Projects/OS/Codebase/` | Core, backsteros, mobile, agents, specs |
+| `~/BacksterOS/Projects/OS/Codebase/` | Core, agents, specs |
+| `~/BacksterOS/Projects/FIR/Codebase/` | Firm desktop |
+| `~/BacksterOS/Projects/BSH/Codebase/` | Firm iOS |
+| `~/BacksterOS/Projects/PEN/Codebase/` | BacksterDESIGN (Penpot) |
 | `~/code/client.lemo-design.com/` | Client portal (Next.js, Kamal) — external shell |
 
 Portal env: `BACKSTEROS_API_URL`, `BACKSTEROS_API_KEY` (server-only).

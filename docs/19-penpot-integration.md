@@ -137,7 +137,7 @@ What agents do in Penpot:
 - **Clean up**: reorganize messy designs, **name layers**, fix structure (boards, groups, components, flex/grid layout).
 - **Not primary design.** Visual design decisions stay with the human.
 
-**Design → code:** the agent maps **board components to the existing component library** (desktop: `backsteros/packages/ui/`). It reuses existing components and does not regenerate them. It emits **HTML/Tailwind** for anything with no existing component. Tokens come from the DTCG source (§5), not from hardcoded values.
+**Design → code:** the agent maps **board components to the existing component library** (PEN `@backsteros/ui`). It reuses existing components and does not regenerate them. It emits **HTML/Tailwind** for anything with no existing component. Tokens come from the DTCG source (§5), not from hardcoded values.
 
 ## 5. Storage (R2) and the design-system portal
 

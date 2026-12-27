@@ -3,10 +3,10 @@ description: BacksterOS architecture source of truth — read specs before build
 alwaysApply: true
 ---
 
-# BacksterOS workspace (`~/code/backsteros/`)
+# BacksterOS workspace (`~/BacksterOS/Projects/OS/Codebase/`)
 
 1. Read [AGENTS.md](../../AGENTS.md) and [STRUCTURE.md](../../STRUCTURE.md)
-2. Specs in `docs/` — code in `core/` (client apps live in Firm — ADR-042; `legacy/` is reference only)
+2. Specs in `docs/` — code in `core/` (client apps live in Firm — ADR-042; Design lives in PEN — ADR-043; `legacy/` is reference only)
 3. Do not scaffold code without user approval (`docs/09-phased-build-plan.md`, `docs/12-v2-local-computer.md`)
 4. Do not extend `circle.remondevries.com`
 5. Never bulk-sync Tier C/D content to clients (`docs/03-data-model.md`)

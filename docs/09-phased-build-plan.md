@@ -1,5 +1,7 @@
 # Phased build plan
 
+**Update 27 Dec 2026:** Phases 4–5 shipped product shells in this repo. Those shells now live in Firm (ADR-042). This repo is core only. Sections below that name `backsteros/`, `mobile/`, or `backsteros-desktop` are history.
+
 Do not skip phases without explicit user approval. Each phase should be demoable.
 
 ## Phase 0 — Planning
@@ -95,10 +97,10 @@ Do not skip phases without explicit user approval. Each phase should be demoable
 
 ## Phase 5 — Product app (web + Tauri)
 
-**Folders (historical):** Next product web → `~/code/archive/backsteros-legacy/`; active UI is `backsteros/` (Tauri).
+**Folders (historical):** Next product web → `~/code/archive/backsteros-legacy/`; desktop UI now lives in Firm (`~/BacksterOS/Projects/FIR/Codebase`).
 
-**v2:** Next.js at `backsteros.com/app` is **retired** (410 Gone, ADR-020). Desktop
-is the product shell (ADR-019) — not a Next sidecar and not Expo.
+**v2:** Next.js at `backsteros.com/app` is **retired** (410 Gone, ADR-020). Firm desktop
+is the product shell (ADR-019, ADR-042) — not a Next sidecar.
 
 | Task | Output |
 | --- | --- |

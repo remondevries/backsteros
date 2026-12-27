@@ -5,7 +5,7 @@ Everything under **`~/BacksterOS/Projects/OS/Codebase/`**.
 ## Workspace layout
 
 ```text
-backsteros/   (repo root)
+OS/Codebase/   (repo root)
 ├── docs/           Architecture specs
 ├── core/
 │   ├── server/     API (Hono + Postgres) — runs on a local computer
@@ -40,4 +40,4 @@ Read **[AGENTS.md](AGENTS.md)** first.
 
 ## Related (outside workspace)
 
-- [circle.remondevries.com](../circle.remondevries.com) — legacy monolith
+- `~/code/circle.remondevries.com` — legacy monolith

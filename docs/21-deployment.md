@@ -1,5 +1,7 @@
 # 21 · Deployment
 
+**Update 27 Dec 2026:** Client release sections for `backsteros`, `mobile`, and `backsterdev` describe apps that no longer live in this repo (ADR-042). Penpot deploy belongs with PEN (ADR-043). This repo deploys core and the agents door.
+
 **Status:** Decision record — the `deploy/deploy` CLI is not built yet (agreed in the 13 Oct 2026 review). Built since: `pnpm deploy:check`, sha image tags + `--rollback` + `--powersync` in `deploy-cloud-core.sh`, and `deploy/agents/deploy-agents.sh` (§2).
 **Execution:** BacksterOS task "Build the deploy CLI (full + per-section deployments)" (project OS).
 **Related:** [20-repo-structure.md](20-repo-structure.md) (folder layout, `deploy/` gap), [19-penpot-integration.md](19-penpot-integration.md) (BacksterDESIGN / Penpot), [05-clients.md](05-clients.md), [11-urls-and-routing.md](11-urls-and-routing.md), [ADR-035](10-decisions-log.md), `deploy/cloud/README.md`, `deploy/backsteros-server/README.md`.

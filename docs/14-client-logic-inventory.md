@@ -1,5 +1,7 @@
 # Client logic inventory (mobile ↔ desktop)
 
+**Update 27 Dec 2026:** The shells this inventory describes left this repo (ADR-042). Paths below are historical. Shared helpers still belong in `@backsteros/contracts`.
+
 Audit of pure logic that is mirrored between `mobile/lib/` and
 `backsteros/packages/ui/` (or `backsteros/src/`). Visual UI stays platform-owned —
 only string/number/array helpers should move into `@backsteros/contracts`
