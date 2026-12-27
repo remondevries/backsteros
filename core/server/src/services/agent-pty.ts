@@ -11,7 +11,7 @@ export class AgentPtyUnavailableError extends Error {
 
 /**
  * Brokers Tailscale-reachable PTY connection info for trusted shells.
- * Stream stays on the desktop sidecar; core only discovers URL + token.
+ * Stream stays on the PTY sidecar; core only discovers URL + token.
  */
 export function getAgentPtyConnection(): AgentPtyConnection {
   const publicUrl = (process.env.AGENT_PTY_PUBLIC_URL ?? "").trim();
@@ -19,7 +19,7 @@ export function getAgentPtyConnection(): AgentPtyConnection {
 
   if (!publicUrl || !token) {
     throw new AgentPtyUnavailableError(
-      "Agent terminal unavailable — configure AGENT_PTY_PUBLIC_URL and AGENT_PTY_AUTH_TOKEN on core, and run `pnpm --filter @backsteros/desktop pty` with matching PTY_AUTH_TOKEN.",
+      "Agent terminal unavailable — configure AGENT_PTY_PUBLIC_URL and AGENT_PTY_AUTH_TOKEN on core, and run a PTY sidecar with matching PTY_AUTH_TOKEN.",
     );
   }
 

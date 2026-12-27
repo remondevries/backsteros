@@ -1,6 +1,6 @@
 /*
  * Titlebar chrome — matches BacksterOS product tabs
- * (backsteros/packages/ui/src/styles/content-shell.css + product-shell tokens).
+ * (core/packages/ui/src/styles/content-shell.css + product-shell tokens).
  */
 :root {
   color-scheme: dark;

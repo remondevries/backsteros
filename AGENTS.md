@@ -29,9 +29,7 @@ WORKFLOW RULE: Commit and push directly to the production branch. No pull reques
 ├── docs/                 ← specs
 ├── core/
 │   ├── server/           ← API (Hono + Postgres + OpenAPI)
-│   └── packages/         ← contracts, api-client, powersync-schema
-├── mobile/               ← Expo (iPhone + iPad)
-├── backsteros/           ← Tauri 2 + Vite/React (package @backsteros/desktop)
+│   └── packages/         ← contracts, api-client, powersync-schema, ui
 ├── agents/               ← public HTTPS door (agent.backsteros.com)
 ├── backsterdev/          ← T3 Code agent console (nested; was development/)
 └── backsterdesign/       ← BacksterDESIGN (Penpot fork + branding)
@@ -45,12 +43,12 @@ v1 Next apps live outside this repo at `~/code/archive/backsteros-legacy/`.
 BacksterOS is a personal / company ops system:
 
 - **Core** on a **local computer**: PostgreSQL + PowerSync + OpenAPI service + object/files storage
-- **Shells:** Expo (mobile), Tauri + Vite/React (desktop)
+- **Clients:** Firm is the app — desktop (`~/BacksterOS/Projects/FIR/Codebase`) and iOS (`~/BacksterOS/Projects/BSH/Codebase`). BacksterOS is the core only; its own Expo and Tauri shells were removed (ADR-042).
 - **Linear-style sync:** offline-first, cursor deltas, batch mutations
 - **Agent-friendly API:** search, read/write markdown, lazy PDF fetch
 - **API agents → cloud-core** (`https://agent.backsteros.com` + `sk_live_…`).
-  **Today:** desktop and mobile stay on local-core and receive cloud writes via replication.
-  **Target (ADR-035 addendum):** desktop and iOS sync a local PowerSync SQLite to cloud-core; the Docker compose replica is optional, not required to open the app; shared files go to private R2 with a local desktop working copy.
+  **Today:** clients stay on local-core and receive cloud writes via replication.
+  **Target (ADR-035 addendum):** clients sync a local PowerSync SQLite to cloud-core; the Docker compose replica is optional, not required to open the app; shared files go to private R2 with a local desktop working copy.
   See `docs/10-decisions-log.md` (ADR-035), `docs/17-desktop-without-docker.md`,
   `docs/16-linear-shaped-sync.md`, `docs/13-hybrid-cloud-local-core.md`.
 
@@ -67,8 +65,6 @@ Use [docs/llms.txt](docs/llms.txt) for the full index. Load **only** the files r
 | Choosing or changing tools | `docs/02-tech-stack.md`, `docs/10-decisions-log.md` |
 | Database / entities / sync tiers | `docs/03-data-model.md` |
 | API routes, sync, agent access | `docs/04-api-and-sync.md` (includes dual-hydrate) |
-| Desktop / mobile shared pure logic | `docs/14-client-logic-inventory.md` |
-| Desktop / mobile UI | `docs/05-clients.md`, `docs/07-performance.md` |
 | PDFs, markdown bodies, search | `docs/06-storage-and-search.md` |
 
 ## Non-negotiable rules
@@ -78,7 +74,7 @@ Use [docs/llms.txt](docs/llms.txt) for the full index. Load **only** the files r
 3. **Business logic lives in `core/server/`** — not in shell apps or `docs/`.
 4. **All writes pipeline** — storage → version bump → sync event → realtime push to open editors.
 5. **Do not revive** archived v1 Next apps (`~/code/archive/backsteros-legacy/`) — port into v2 paths if needed.
-6. **No shared visual UI** between `mobile/` and `backsteros/` — share contracts/api-client/schema only.
+6. **No client apps in this repo** — Firm (desktop + iOS) lives in its own repos and talks to core over the API (ADR-042).
 7. **Do not extend** `circle.remondevries.com` for new platform features.
 
 ## Subfolders (code)
@@ -90,8 +86,7 @@ Use [docs/llms.txt](docs/llms.txt) for the full index. Load **only** the files r
 | `core/packages/api-client/` | Typed HTTP client |
 | `core/packages/cli/` | `backsteros` CLI — task/project/comment CRUD (`pnpm cli -- …`) |
 | `core/packages/powersync-schema/` | Shared PowerSync Tier A/B client schema |
-| `mobile/` | Expo — Clerk + PowerSync |
-| `backsteros/` | Tauri 2 + Vite/React; desktop-owned UI under `backsteros/packages/ui/` (package `@backsteros/desktop`) |
+| `core/packages/ui/` | `@backsteros/ui` — React UI kit used by BacksterDESIGN (moved from the removed desktop app) |
 | `agents/` | Public HTTPS door for always-on API agents |
 | `backsterdev/` | Nested T3 Code agent console with its own lockfile; not a root workspace member (the `@backsteros/development` shim was removed in BDV-62) |
 | `backsterdesign/` | BacksterDESIGN — vendored Penpot fork; `pnpm --filter @backsteros/design dev` → https://localhost:3449 |
@@ -99,7 +94,7 @@ Use [docs/llms.txt](docs/llms.txt) for the full index. Load **only** the files r
 
 ## Phase gate
 
-v2 foundation reorganizes around local-computer core + Expo + Tauri. Do not scaffold hosting portals or revive Next product web without explicit approval.
+v2 foundation reorganizes around the local-computer core; client apps live in Firm. Do not scaffold hosting portals or revive Next product web without explicit approval.
 
 ## Fetching doc content
 

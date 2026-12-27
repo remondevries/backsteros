@@ -9,9 +9,7 @@ backsteros/   (repo root)
 ├── docs/           Architecture specs
 ├── core/
 │   ├── server/     API (Hono + Postgres) — runs on a local computer
-│   └── packages/   contracts, api-client, powersync-schema
-├── mobile/         Expo (iPhone + iPad)
-├── backsteros/     Tauri 2 + Vite/React (macOS) — package @backsteros/desktop
+│   └── packages/   contracts, api-client, powersync-schema, ui
 ├── agents/         Public HTTPS door (agent.backsteros.com)
 ├── backsterdev/    T3 Code agent console (nested monorepo; own lockfile)
 │   └── shim/       shim for `pnpm --filter @backsteros/development …`
@@ -24,13 +22,11 @@ v1 Next apps are archived at `~/code/archive/backsteros-legacy/` (not in this wo
 
 ## Quick start
 
-Root scripts are for **core / API / infra** only. Client apps live in their folders.
+Root scripts are for **core / API / infra** only. The client apps are Firm desktop and Firm iOS, in their own repos (ADR-042).
 
 ```bash
 pnpm db:up && pnpm db:migrate && pnpm dev   # core API on :8788
 
-pnpm --filter @backsteros/mobile dev   # Expo
-pnpm --filter @backsteros/desktop dev  # Tauri product UI
 pnpm --filter @backsteros/development dev:desktop  # T3 Code agent console (Electron)
 # browser/web stack only (no Electron window):
 pnpm --filter @backsteros/development dev
@@ -38,8 +34,6 @@ pnpm --filter @backsteros/design penpot:status      # BacksterDESIGN tree check
 pnpm --filter @backsteros/design dev                # BacksterDESIGN local Penpot devenv (Docker)
 # → https://localhost:3449
 ```
-
-Or from each package directory: `cd mobile && pnpm dev`, `cd backsteros && pnpm dev`.
 
 ## For AI agents
 

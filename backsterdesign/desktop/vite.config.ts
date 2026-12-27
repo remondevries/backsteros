@@ -8,7 +8,7 @@ import react from "@vitejs/plugin-react";
 
 const host = process.env.TAURI_DEV_HOST;
 const desktopRoot = path.dirname(fileURLToPath(import.meta.url));
-const uiPkg = path.resolve(desktopRoot, "../../backsteros/packages/ui");
+const uiPkg = path.resolve(desktopRoot, "../../core/packages/ui");
 
 /** Owner key from ~/.config/backsteros/cli.env when Vite env is unset. */
 function readCliEnvValue(key: string): string {

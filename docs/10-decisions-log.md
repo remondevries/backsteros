@@ -719,3 +719,19 @@ Boot graph, gaps, risks, and the first implementation slice: [17-desktop-without
 ---
 
 
+
+## ADR-042: BacksterOS is core only; client apps move to Firm
+
+**Status:** Accepted (2026-12-27)  
+**Context:** Firm desktop (`remondevries/firm`, `~/BacksterOS/Projects/FIR/Codebase`) and Firm iOS (`remondevries/firm-ios`, `~/BacksterOS/Projects/BSH/Codebase`) now cover what the BacksterOS shells did, and Firm iOS replaces the BacksterOS Expo app on the iPhone.
+
+**Decision:**
+
+1. Remove the BacksterOS Expo app (`mobile/`, `@backsteros/mobile`) and the Tauri desktop app (`backsteros/`, `@backsteros/desktop`) from this repo, with the desktop CI job and `desktop-release.yml`.
+2. Keep `@backsteros/ui`, which BacksterDESIGN uses: it moves from `backsteros/packages/ui` to `core/packages/ui`.
+3. BacksterOS is the core: `core/server`, `core/packages/*`, local-core LaunchAgent, cloud-core, `agents/`. Firm reaches it over the API (Tailscale).
+4. `scripts/dev-server.sh` runs the core API only (it no longer starts the desktop web UI).
+
+**Consequences:** Docs that describe the Expo or Tauri shells (05, 07, 12, 13, 14, 15, 17) are history for those parts. The PTY sidecar that lived in the desktop app is gone with it; core's `/api/v1/agent-pty/connection` stays and reports unavailable until a sidecar is configured.
+
+---

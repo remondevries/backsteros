@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# BacksterOS development server (OS-148) — core API + Vite web UI on Tailscale.
+# BacksterOS development server (OS-148) — core API on Tailscale.
 # Binds 127.0.0.1 / Tailscale 100.126.31.97 only. Never live cores or 0.0.0.0.
 set -euo pipefail
 
@@ -14,7 +14,6 @@ COMPOSE_PROJECT="${BACKSTEROS_COMPOSE_PROJECT:-backsteros-devserver}"
 COMPOSE_FILES=(-f docker-compose.yml -f docker-compose.dev-server.yml)
 ENV_ROOT="${ROOT}/.env.development"
 ENV_SERVER="${ROOT}/core/server/.env"
-ENV_WEB="${ROOT}/backsteros/.env"
 VAULT_PATH="${BACKSTEROS_VAULT_PATH:-/home/deploy/.backsteros/dev-server-vault}"
 LOG_DIR="${ROOT}/.dev-server-logs"
 EXAMPLE="${ROOT}/deploy/dev-server.env.example"
@@ -88,16 +87,8 @@ write_env_files() {
   upsert_env "$ENV_SERVER" "POWERSYNC_LOCAL_URL" "http://127.0.0.1:8080"
   upsert_env "$ENV_SERVER" "BACKSTEROS_VAULT_PATH" "${VAULT_PATH}"
 
-  upsert_env "$ENV_WEB" "VITE_API_URL" "${PUBLIC_ORIGIN}"
-  upsert_env "$ENV_WEB" "VITE_TREAT_API_AS_LOCAL_CORE" "1"
-  upsert_env "$ENV_WEB" "VITE_DEV_SERVER_HOST" "${PUBLIC_HOST}"
-  upsert_env "$ENV_WEB" "VITE_LOCAL_SHELL_TOKEN" "local"
-  upsert_env "$ENV_WEB" "TAURI_DEV_HOST" "${TAILSCALE_IP}"
-  upsert_env "$ENV_WEB" "DEV_PUBLIC_HOST" "${PUBLIC_HOST}"
-
   assert_bind_safety "$ENV_ROOT"
   assert_bind_safety "$ENV_SERVER"
-  assert_bind_safety "$ENV_WEB"
   mkdir -p "$VAULT_PATH"
   echo "Ensured env files for ${PUBLIC_ORIGIN} (and Tailscale ${TAILSCALE_IP})."
 }
@@ -135,7 +126,7 @@ wait_http() {
 }
 
 ensure_deps() {
-  # Prefer filtered install to avoid mobile / nested apps on a 3.7 GB box.
+  # Prefer filtered install to avoid nested apps on a 3.7 GB box.
   # Re-run when the server package cannot resolve its own entry (partial installs).
   local need_install=0
   if [[ ! -f "$ROOT/core/server/package.json" ]]; then
@@ -145,34 +136,25 @@ ensure_deps() {
     need_install=1
   elif ! pnpm --filter @backsteros/server exec node -e "require('postgres')" >/dev/null 2>&1; then
     need_install=1
-  elif [[ ! -d "$ROOT/backsteros/node_modules/vite" ]] && [[ ! -e "$ROOT/node_modules/vite" ]]; then
-    # vite may be hoisted or in the package store; also check pnpm why path.
-    if ! pnpm --filter @backsteros/desktop exec node -e "require('vite/package.json')" >/dev/null 2>&1; then
-      need_install=1
-    fi
   fi
   if [[ "$need_install" -eq 1 ]]; then
-    echo "Installing workspace deps for core + web only (this can take a few minutes)…"
+    echo "Installing workspace deps for core only (this can take a few minutes)…"
     pnpm install \
       --filter @backsteros/server... \
-      --filter @backsteros/desktop... \
-      --filter @backsteros/cli... \
-      --filter @backsteros/ui...
+      --filter @backsteros/cli...
   else
-    echo "Workspace deps for core + web already present."
+    echo "Workspace deps for core already present."
   fi
 }
 
-build_web_deps() {
-  # Vite resolves package exports from dist/ (Linux is case-sensitive for app.css).
+build_core_deps() {
   pnpm --filter @backsteros/contracts build
   pnpm --filter @backsteros/api-client build
   pnpm --filter @backsteros/powersync-schema build
-  pnpm --filter @backsteros/ui build
 }
 
 migrate_and_seed() {
-  build_web_deps
+  build_core_deps
   pnpm --filter @backsteros/server db:migrate
   # Role password comes from init-local.sql (`powersync`); leave POWERSYNC_DB_PASSWORD unset.
   pnpm --filter @backsteros/server db:powersync-setup
@@ -189,12 +171,9 @@ start_tmux_apps() {
   stop_tmux_apps
   mkdir -p "$LOG_DIR"
   : >"$LOG_DIR/core.log"
-  : >"$LOG_DIR/web.log"
   tmux new-session -d -s "$TMUX_SESSION" -n core \
     "cd '$ROOT' && pnpm --filter @backsteros/server dev 2>&1 | tee -a '$LOG_DIR/core.log'"
-  tmux new-window -t "$TMUX_SESSION" -n web \
-    "cd '$ROOT/backsteros' && export TAURI_DEV_HOST='${TAILSCALE_IP}' DEV_PUBLIC_HOST='${PUBLIC_HOST}' VITE_DEV_SERVER_HOST='${PUBLIC_HOST}' && pnpm run dev:browser 2>&1 | tee -a '$LOG_DIR/web.log'"
-  echo "Started tmux session '$TMUX_SESSION' (windows: core, web)"
+  echo "Started tmux session '$TMUX_SESSION' (window: core)"
 }
 
 stop_tmux_apps() {
@@ -220,21 +199,17 @@ cmd_up() {
   start_tmux_apps
   echo "Waiting for API health…"
   wait_http "http://${TAILSCALE_IP}:8788/health"
-  echo "Waiting for Vite…"
-  wait_http "http://${TAILSCALE_IP}:1420/" || true
-  wait_http "${PUBLIC_ORIGIN}/" || true
   cat <<EOF
 
 BacksterOS dev-server is up.
 
-  HTTPS UI:   ${PUBLIC_ORIGIN}/
   HTTPS API:  ${PUBLIC_ORIGIN}/health
   PowerSync:  ${PUBLIC_ORIGIN}/powersync/
   OpenAPI:    ${PUBLIC_ORIGIN}/api/v1/openapi.json
 
-  Direct (also kept): http://${TAILSCALE_IP}:1420/  ·  http://${TAILSCALE_IP}:8788/health
+  Direct (also kept): http://${TAILSCALE_IP}:8788/health
 
-  Login: no password — local-shell bearer \`local\` (automatic in the web app).
+  Login: no password — local-shell bearer \`local\`.
   Logs:  tmux attach -t ${TMUX_SESSION}   or   ${LOG_DIR}/
   Stop:  scripts/dev-server.sh down
   Reset: scripts/dev-server.sh reset
@@ -280,8 +255,6 @@ cmd_status() {
   fi
   echo
   curl -fsS "http://${TAILSCALE_IP}:8788/health" && echo || echo "API: down"
-  curl -fsS -o /dev/null -w "Vite direct: HTTP %{http_code}\n" "http://${TAILSCALE_IP}:1420/" || echo "Vite direct: down"
-  curl -fsS -o /dev/null -w "HTTPS UI: HTTP %{http_code}\n" "${PUBLIC_ORIGIN}/" || echo "HTTPS UI: down"
   curl -fsS -o /dev/null -w "HTTPS health: HTTP %{http_code}\n" "${PUBLIC_ORIGIN}/health" || echo "HTTPS health: down"
 }
 
@@ -297,8 +270,8 @@ usage() {
   cat <<EOF
 Usage: scripts/dev-server.sh <up|down|reset|status|logs>
 
-  up      Start Postgres/PowerSync, migrate, seed, run API + Vite in tmux
-  down    Stop API/Vite tmux session and Docker containers (keep volumes)
+  up      Start Postgres/PowerSync, migrate, seed, run the API in tmux
+  down    Stop the API tmux session and Docker containers (keep volumes)
   reset   down -v, then up with a fresh DB + demo seed
   status  Show compose/tmux/health
   logs    Attach to the tmux session
