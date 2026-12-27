@@ -16,10 +16,8 @@ WORKFLOW RULE: Commit and push directly to the production branch. No pull reques
    pnpm test:integration   # Docker Postgres :5433 → database backsteros_test (never live backsteros)
    ```
    `pnpm test:integration` creates `backsteros_test` if needed, migrates it, and refuses to run against the live local-core DB named `backsteros`. It reads `INTEGRATION_DATABASE_URL` first, then `core/server/integration.env`, then a shell `DATABASE_URL` (ignored when it names the live DB). CI points `INTEGRATION_DATABASE_URL` at `backsteros_test` with `INTEGRATION_USE_EXISTING_DB=1`.
-   If you changed anything under `backsterdev/`, also run `vp run -r typecheck` and `vp run -r test` inside `backsterdev/` (mobile typecheck is noisy upstream — use `vp run --filter @t3tools/mobile typecheck` when you touch mobile).
-   `backsterdev/` is not a root workspace member, so root `pnpm typecheck` and `pnpm test` do not cover it — run the `vp` commands above inside `backsterdev/` when you change it.
 4. **If anything fails, fix it locally and rerun the suite before pushing.** Never push red, never push "to see what CI says", and never skip or disable a failing test to get green.
-5. **Local runs are the gate.** `.github/workflows/ci.yml` also runs on pushes to `production` (mobile excluded), but only after the push has landed, so it catches mistakes — it does not prevent them.
+5. **Local runs are the gate.** `.github/workflows/ci.yml` also runs on pushes to `production` but only after the push has landed, so it catches mistakes — it does not prevent them.
 6. Before pushing, `git pull --rebase origin production` so history stays linear, then rerun the suite if the rebase brought in new commits.
 
 ## Workspace root (v2)
@@ -31,7 +29,6 @@ WORKFLOW RULE: Commit and push directly to the production branch. No pull reques
 │   ├── server/           ← API (Hono + Postgres + OpenAPI)
 │   └── packages/         ← contracts, api-client, powersync-schema, ui
 ├── agents/               ← public HTTPS door (agent.backsteros.com)
-├── backsterdev/          ← T3 Code agent console (nested; was development/)
 └── backsterdesign/       ← BacksterDESIGN (Penpot fork + branding)
 ```
 
@@ -88,7 +85,6 @@ Use [docs/llms.txt](docs/llms.txt) for the full index. Load **only** the files r
 | `core/packages/powersync-schema/` | Shared PowerSync Tier A/B client schema |
 | `core/packages/ui/` | `@backsteros/ui` — React UI kit used by BacksterDESIGN (moved from the removed desktop app) |
 | `agents/` | Public HTTPS door for always-on API agents |
-| `backsterdev/` | Nested T3 Code agent console with its own lockfile; not a root workspace member (the `@backsteros/development` shim was removed in BDV-62) |
 | `backsterdesign/` | BacksterDESIGN — vendored Penpot fork; `pnpm --filter @backsteros/design dev` → https://localhost:3449 |
 | `tooling/design/` | Filter shim — `pnpm --filter @backsteros/design …` |
 

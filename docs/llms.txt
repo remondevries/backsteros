@@ -2,7 +2,7 @@
 # Workspace: ~/BacksterOS/Projects/OS/Codebase/
 # For AI agents: load AGENTS.md first, then fetch only the docs relevant to your task.
 
-> Code: core/, agents/, backsterdev/, backsterdesign/ (client apps live in Firm — see ADR-042)
+> Code: core/, agents/, backsterdesign/ (client apps live in Firm; BacksterDEV removed — see ADR-042)
 
 ## Entry points
 

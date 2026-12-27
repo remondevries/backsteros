@@ -731,6 +731,7 @@ Boot graph, gaps, risks, and the first implementation slice: [17-desktop-without
 2. Keep `@backsteros/ui`, which BacksterDESIGN uses: it moves from `backsteros/packages/ui` to `core/packages/ui`.
 3. BacksterOS is the core: `core/server`, `core/packages/*`, local-core LaunchAgent, cloud-core, `agents/`. Firm reaches it over the API (Tailscale).
 4. `scripts/dev-server.sh` runs the core API only (it no longer starts the desktop web UI).
+5. Remove BacksterDEV (`backsterdev/`, the nested T3 Code agent console); it is no longer used. API keys named BacksterDEV in core data and tests are unaffected.
 
 **Consequences:** Docs that describe the Expo or Tauri shells (05, 07, 12, 13, 14, 15, 17) are history for those parts. The PTY sidecar that lived in the desktop app is gone with it; core's `/api/v1/agent-pty/connection` stays and reports unavailable until a sidecar is configured.
 

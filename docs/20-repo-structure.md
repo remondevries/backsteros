@@ -1,6 +1,6 @@
 # 20 · Repo structure
 
-**Update 27 Dec 2026:** `mobile/` and `backsteros/` were removed (ADR-042); `backsteros/packages/ui` moved to `core/packages/ui`. Sections below that describe those folders are history.
+**Update 27 Dec 2026:** `mobile/`, `backsteros/` and `backsterdev/` were removed (ADR-042); `backsteros/packages/ui` moved to `core/packages/ui`. Sections below that describe those folders are history.
 
 **Status:** Partially executed (13 Oct 2026). `desktop/` → `backsteros/`, `development/` → `backsterdev/` (shim at `backsterdev/shim/`), `hub/` removed. `backstermeet/` added (copied from `~/code/backstermeet`, 13 Oct 2026). `design/` → `backsterdesign/` done (`tooling/design/` shim kept, repointed to `backsterdesign/`). Working tree only — not committed.
 **Execution:** See [STRUCTURE.md](../STRUCTURE.md) for the current folder map.

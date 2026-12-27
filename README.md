@@ -11,8 +11,6 @@ backsteros/   (repo root)
 │   ├── server/     API (Hono + Postgres) — runs on a local computer
 │   └── packages/   contracts, api-client, powersync-schema, ui
 ├── agents/         Public HTTPS door (agent.backsteros.com)
-├── backsterdev/    T3 Code agent console (nested monorepo; own lockfile)
-│   └── shim/       shim for `pnpm --filter @backsteros/development …`
 ├── backsterdesign/ BacksterDESIGN (vendored Penpot fork + branding + local devenv)
 └── tooling/design/ shim for `pnpm --filter @backsteros/design …`
 ```
@@ -27,9 +25,6 @@ Root scripts are for **core / API / infra** only. The client apps are Firm deskt
 ```bash
 pnpm db:up && pnpm db:migrate && pnpm dev   # core API on :8788
 
-pnpm --filter @backsteros/development dev:desktop  # T3 Code agent console (Electron)
-# browser/web stack only (no Electron window):
-pnpm --filter @backsteros/development dev
 pnpm --filter @backsteros/design penpot:status      # BacksterDESIGN tree check
 pnpm --filter @backsteros/design dev                # BacksterDESIGN local Penpot devenv (Docker)
 # → https://localhost:3449
