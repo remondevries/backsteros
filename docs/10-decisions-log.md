@@ -736,3 +736,18 @@ Boot graph, gaps, risks, and the first implementation slice: [17-desktop-without
 **Consequences:** Docs that describe the Expo or Tauri shells (05, 07, 12, 13, 14, 15, 17) are history for those parts. The PTY sidecar that lived in the desktop app is gone with it; core's `/api/v1/agent-pty/connection` stays and reports unavailable until a sidecar is configured.
 
 ---
+
+## ADR-043: BacksterDESIGN moves to project PEN
+
+**Status:** Accepted (2026-12-27)  
+**Context:** After ADR-042 this repo is core only. The Penpot fork (`backsterdesign/`), its Tauri shell, React bridge, `@backsteros/ui`, and the `@backsteros/design` shim were the remaining non-core product tree. Project **PEN** (“Design (Penpot)”) already pointed at `~/BacksterOS/Projects/PEN/Codebase/`, which was empty.
+
+**Decision:**
+
+1. Move `backsterdesign/`, `core/packages/ui`, `tooling/design/`, and the `@pierre/diffs` patch to `~/BacksterOS/Projects/PEN/Codebase/`.
+2. Keep core integration here: `penpotProjectId` / file / page / object fields, CORS for the Design devenv, and this spec (`docs/19-penpot-integration.md`).
+3. PEN consumes `@backsteros/contracts` from the sibling OS checkout (`file:` dependency). Override with `BACKSTEROS_CORE_ROOT` if needed.
+
+**Consequences:** This workspace no longer builds `@backsteros/ui` or starts the Penpot devenv. Design work happens in PEN.
+
+---

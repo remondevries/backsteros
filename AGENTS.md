@@ -27,10 +27,11 @@ WORKFLOW RULE: Commit and push directly to the production branch. No pull reques
 ├── docs/                 ← specs
 ├── core/
 │   ├── server/           ← API (Hono + Postgres + OpenAPI)
-│   └── packages/         ← contracts, api-client, powersync-schema, ui
-├── agents/               ← public HTTPS door (agent.backsteros.com)
-└── backsterdesign/       ← BacksterDESIGN (Penpot fork + branding)
+│   └── packages/         ← contracts, api-client, cli, powersync-schema
+└── agents/               ← public HTTPS door (agent.backsteros.com)
 ```
+
+BacksterDESIGN lives in `~/BacksterOS/Projects/PEN/Codebase/` (ADR-043).
 
 See [STRUCTURE.md](STRUCTURE.md) and [docs/12-v2-local-computer.md](docs/12-v2-local-computer.md).
 v1 Next apps live outside this repo at `~/code/archive/backsteros-legacy/`.
@@ -83,10 +84,7 @@ Use [docs/llms.txt](docs/llms.txt) for the full index. Load **only** the files r
 | `core/packages/api-client/` | Typed HTTP client |
 | `core/packages/cli/` | `backsteros` CLI — task/project/comment CRUD (`pnpm cli -- …`) |
 | `core/packages/powersync-schema/` | Shared PowerSync Tier A/B client schema |
-| `core/packages/ui/` | `@backsteros/ui` — React UI kit used by BacksterDESIGN (moved from the removed desktop app) |
 | `agents/` | Public HTTPS door for always-on API agents |
-| `backsterdesign/` | BacksterDESIGN — vendored Penpot fork; `pnpm --filter @backsteros/design dev` → https://localhost:3449 |
-| `tooling/design/` | Filter shim — `pnpm --filter @backsteros/design …` |
 
 ## Phase gate
 

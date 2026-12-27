@@ -1,16 +1,17 @@
 # 19 · BacksterDESIGN — Penpot fork and BacksterOS integration
 
-**Status:** Design agreed (13 Oct 2026 call); mapping revised (14 Oct 2026). Standalone spec. Partial implementation: fork, local devenv, BacksterOS projects dashboard tab, and (in progress) project link + create-or-open for staff.
-**Related:** [ADR-035](10-decisions-log.md) (cloud-core center, private R2), [06-storage-and-search.md](06-storage-and-search.md), [16-linear-shaped-sync.md](16-linear-shaped-sync.md), [03-data-model.md](03-data-model.md), `backsterdesign/BACKSTER.md`, `backsterdesign/deploy/README.md`. Repo folder layout: [20-repo-structure.md](20-repo-structure.md).
+**Update 27 Dec 2026:** The Penpot fork and `@backsteros/ui` moved out of this repo to `~/BacksterOS/Projects/PEN/Codebase/` (ADR-043). Paths below that say `backsterdesign/` are relative to that PEN checkout.
 
-BacksterDESIGN is the design workspace for BacksterOS: a **forked Penpot** under `backsterdesign/`, parallel to BacksterDEV under `backsterdev/`. This doc is the single reference for it. §1 covers the fork and the local dev environment. §2–§8 are the integration spec: identity, MCP/API/webhooks, the design→code loop, storage, branding, task linking and UI, and deploy. §9 lists the open gaps.
+**Status:** Design agreed (13 Oct 2026 call); mapping revised (14 Oct 2026). Standalone spec. Partial implementation: fork, local devenv, BacksterOS projects dashboard tab, and (in progress) project link + create-or-open for staff.
+**Related:** [ADR-035](10-decisions-log.md) (cloud-core center, private R2), [06-storage-and-search.md](06-storage-and-search.md), [16-linear-shaped-sync.md](16-linear-shaped-sync.md), [03-data-model.md](03-data-model.md), PEN `backsterdesign/BACKSTER.md`, PEN `backsterdesign/deploy/README.md`. Repo folder layout: [20-repo-structure.md](20-repo-structure.md).
+
+BacksterDESIGN is the design workspace for BacksterOS: a **forked Penpot** in the PEN repo. This doc is the core-side integration reference. §1 covers the fork and the local dev environment. §2–§8 are the integration spec: identity, MCP/API/webhooks, the design→code loop, storage, branding, task linking and UI, and deploy. §9 lists the open gaps.
 
 | Product | Folder | Local start |
 | --- | --- | --- |
-| BacksterOS | repo root (`core/`, `backsteros/`, …) | `pnpm --filter @backsteros/desktop dev` |
-| BacksterDEV | `backsterdev/` | `pnpm --filter @backsteros/development dev` |
-| BacksterDESIGN | `backsterdesign/` | `pnpm --filter @backsteros/design dev` |
-| BacksterDESIGN desktop | `backsterdesign/desktop/` | `pnpm --filter @backsteros/design-desktop tauri:dev` (needs Penpot URI) |
+| BacksterOS core | `~/BacksterOS/Projects/OS/Codebase` | `pnpm dev` |
+| BacksterDESIGN | `~/BacksterOS/Projects/PEN/Codebase` | `pnpm --filter @backsteros/design dev` |
+| BacksterDESIGN desktop | PEN `backsterdesign/desktop/` | `pnpm --filter @backsteros/design-desktop tauri:dev` (needs Penpot URI) |
 
 ## 1. Fork and dev environment
 
@@ -184,7 +185,7 @@ What agents do in Penpot:
 
 | Environment | What |
 | --- | --- |
-| **Source of truth** | `backsterdesign/` in this monorepo. |
+| **Source of truth** | `backsterdesign/` in the PEN repo (`~/BacksterOS/Projects/PEN/Codebase`). |
 | **Local devenv** | `pnpm --filter @backsteros/design dev` → https://localhost:3449 — develop the fork here first (§1). |
 | **Desktop (Tauri)** | `backsterdesign/desktop/` — package `@backsteros/design-desktop`. Overlay titlebar + tab strip; **one** Penpot SPA in an iframe (tabs route in-SPA, no remount). |
 | **Shared instance (legacy)** | SSH host **`development`** — `/home/deploy/penpot`, stock images + branding overlay (§6). Freeze after cutover to lemodesign. |

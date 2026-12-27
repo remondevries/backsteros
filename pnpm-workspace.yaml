@@ -3,9 +3,6 @@ packages:
   - core/server
   - core/packages/*
   - agents
-  - backsterdesign/desktop
-  - backsterdesign/bridge
-  - tooling/design
 allowBuilds:
   '@swc/core': true
   browser-tabs-lock: true
@@ -17,10 +14,3 @@ allowBuilds:
   utf-8-validate: true
 minimumReleaseAgeExclude:
   - eslint@10.10.0
-# Single React across the workspace.
-overrides:
-  react: 19.2.3
-  react-dom: 19.2.3
-  '@types/react': 19.2.18
-patchedDependencies:
-  '@pierre/diffs@1.3.0-beta.10': patches/@pierre%2Fdiffs@1.3.0-beta.10.patch

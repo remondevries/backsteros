@@ -47,7 +47,6 @@ jobs:
           pnpm --filter @backsteros/contracts build
           pnpm --filter @backsteros/api-client build
           pnpm --filter @backsteros/powersync-schema build
-          pnpm --filter @backsteros/ui build
           pnpm -r --if-present typecheck
       - run: pnpm -r --if-present lint
       - run: pnpm -r --if-present test
