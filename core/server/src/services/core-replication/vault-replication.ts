@@ -38,6 +38,7 @@ import {
 import {
   VaultPathError,
   applyDirtyVaultPathStats,
+  applyPullToVaultListing,
   diffVaultManifest,
   filterVaultFileMetaList,
   isSkippedVaultRelativePath,
@@ -554,7 +555,7 @@ export async function pullVaultFromPeer(
     options.tick?.peerFiles ??
     (await fetchPeerManifest(config.peerUrl, config.secret, timeoutMs));
 
-  const pullList = planVaultPull(localFiles, peerFiles);
+  const pullList = planVaultPull(localFiles, peerFiles, previous);
   const deleteList = planVaultPullDeletes(localFiles, peerFiles, previous);
   const pullBatch = pullList.slice(0, pageSize);
   const deleteBudget = Math.max(0, pageSize - pullBatch.length);
@@ -890,17 +891,19 @@ export async function syncVaultWithPeer(
   }
 
   const pull = await pullVaultFromPeer({ ...options, tick });
-  // Pull may have rewritten files + manifest; re-resolve so push sees disk.
+  // Pull may have rewritten files + manifest. Fold its changes into this
+  // tick's listing; re-listing from the manifest would hide local deletes
+  // (the first listing already drained the watcher's dirty paths).
   const previousAfterPull = await readVaultManifest(vaultRoot);
-  const listingAfterPull = await resolveLocalMarkdownListing(
-    vaultRoot,
-    previousAfterPull,
-  );
   const push = await pushVaultToPeer({
     ...options,
     tick: {
       vaultRoot,
-      localFiles: listingAfterPull.files,
+      localFiles: applyPullToVaultListing(
+        listing.files,
+        previous,
+        previousAfterPull,
+      ),
       previous: previousAfterPull,
       peerFiles: tick.peerFiles,
     },

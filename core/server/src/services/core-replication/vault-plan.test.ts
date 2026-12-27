@@ -3,6 +3,7 @@ import path from "node:path";
 import { describe, it } from "node:test";
 
 import {
+  applyPullToVaultListing,
   diffVaultManifest,
   normalizeVaultMarkdownPath,
   planVaultPull,
@@ -427,3 +428,73 @@ describe("vault-replication pull planning", () => {
   });
 });
 
+describe("vault-replication local deletes survive the pull-then-push tick", () => {
+  const previous = {
+    "keep.md": { mtimeMs: 100, size: 10 },
+    "gone.md": { mtimeMs: 200, size: 20 },
+  };
+
+  it("does not pull back a synced file deleted locally and unchanged on peer", () => {
+    const pulls = planVaultPull(
+      [{ relativePath: "keep.md", mtimeMs: 100, size: 10 }],
+      [
+        { relativePath: "keep.md", mtimeMs: 100, size: 10 },
+        { relativePath: "gone.md", mtimeMs: 200, size: 20 },
+      ],
+      previous,
+    );
+    assert.deepEqual(pulls, []);
+  });
+
+  it("still pulls a locally deleted file the peer changed since the last sync", () => {
+    const pulls = planVaultPull(
+      [{ relativePath: "keep.md", mtimeMs: 100, size: 10 }],
+      [
+        { relativePath: "keep.md", mtimeMs: 100, size: 10 },
+        { relativePath: "gone.md", mtimeMs: 300, size: 25 },
+      ],
+      previous,
+    );
+    assert.deepEqual(pulls.map((f) => f.relativePath), ["gone.md"]);
+  });
+
+  it("still pulls peer files that were never synced", () => {
+    const pulls = planVaultPull(
+      [{ relativePath: "keep.md", mtimeMs: 100, size: 10 }],
+      [
+        { relativePath: "keep.md", mtimeMs: 100, size: 10 },
+        { relativePath: "gone.md", mtimeMs: 200, size: 20 },
+        { relativePath: "new.md", mtimeMs: 50, size: 5 },
+      ],
+      previous,
+    );
+    assert.deepEqual(pulls.map((f) => f.relativePath), ["new.md"]);
+  });
+
+  it("keeps the local delete in the push listing so it reaches the peer", () => {
+    const localFiles = [{ relativePath: "keep.md", mtimeMs: 100, size: 10 }];
+    // The pull wrote nothing for gone.md, so the manifest is unchanged.
+    const listing = applyPullToVaultListing(localFiles, previous, { ...previous });
+    assert.deepEqual(listing, localFiles);
+    const diff = diffVaultManifest(listing, previous);
+    assert.deepEqual(diff.deletes, ["gone.md"]);
+  });
+
+  it("folds pulled writes and pull deletes into the push listing", () => {
+    const listing = applyPullToVaultListing(
+      [
+        { relativePath: "keep.md", mtimeMs: 100, size: 10 },
+        { relativePath: "gone.md", mtimeMs: 200, size: 20 },
+      ],
+      previous,
+      {
+        "keep.md": { mtimeMs: 150, size: 12 },
+        "new.md": { mtimeMs: 50, size: 5 },
+      },
+    );
+    assert.deepEqual(listing, [
+      { relativePath: "keep.md", mtimeMs: 150, size: 12 },
+      { relativePath: "new.md", mtimeMs: 50, size: 5 },
+    ]);
+  });
+});

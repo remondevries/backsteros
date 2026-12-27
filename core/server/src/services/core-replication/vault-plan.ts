@@ -256,21 +256,75 @@ export function shouldPullVaultFile(
   );
 }
 
-/** Peer files that should be written locally (missing or strictly newer on peer). */
+/**
+ * Peer files that should be written locally (missing or strictly newer on peer).
+ *
+ * With `previous` (the last synced manifest), a path that was synced, is now
+ * gone locally, and is unchanged on the peer since that sync is a local delete:
+ * it is not pulled back, so the push in the same tick can delete it on the peer.
+ * A peer edit since the last sync still wins over the local delete.
+ */
 export function planVaultPull(
   local: readonly VaultFileMeta[],
   peer: readonly VaultFileMeta[],
+  previous?: VaultManifest,
 ): VaultFileMeta[] {
   const localFiltered = filterVaultFileMetaList(local);
   const peerFiltered = filterVaultFileMetaList(peer);
+  const prunedPrevious = previous ? pruneVaultManifest(previous) : {};
   const localByPath = new Map(
     localFiltered.map((file) => [file.relativePath, file] as const),
   );
   return peerFiltered
-    .filter((remote) =>
-      shouldPullVaultFile(remote, localByPath.get(remote.relativePath)),
-    )
+    .filter((remote) => {
+      const here = localByPath.get(remote.relativePath);
+      if (!here) {
+        const prior = prunedPrevious[remote.relativePath];
+        if (
+          prior &&
+          prior.mtimeMs === remote.mtimeMs &&
+          prior.size === remote.size
+        ) {
+          return false;
+        }
+      }
+      return shouldPullVaultFile(remote, here);
+    })
     .sort((a, b) => a.relativePath.localeCompare(b.relativePath));
+}
+
+/**
+ * Local listing after a pull, without a second disk walk: the pre-pull listing
+ * plus what the pull changed in the manifest (written paths take the manifest
+ * meta, pull-deleted paths drop out). Re-listing from the manifest instead would
+ * hide local deletes, because the first listing already drained the watcher's
+ * dirty paths.
+ */
+export function applyPullToVaultListing(
+  localFiles: readonly VaultFileMeta[],
+  previous: VaultManifest,
+  previousAfterPull: VaultManifest,
+): VaultFileMeta[] {
+  const byPath = new Map(
+    localFiles.map((file) => [file.relativePath, file] as const),
+  );
+  for (const [relativePath, entry] of Object.entries(previousAfterPull)) {
+    const prior = previous[relativePath];
+    if (prior && prior.mtimeMs === entry.mtimeMs && prior.size === entry.size) {
+      continue;
+    }
+    byPath.set(relativePath, {
+      relativePath,
+      mtimeMs: entry.mtimeMs,
+      size: entry.size,
+    });
+  }
+  for (const relativePath of Object.keys(previous)) {
+    if (!(relativePath in previousAfterPull)) byPath.delete(relativePath);
+  }
+  return [...byPath.values()].sort((a, b) =>
+    a.relativePath.localeCompare(b.relativePath),
+  );
 }
 
 /**
