@@ -1351,7 +1351,7 @@ export async function applyReplicationRow(
     default: {
       const result = await applyGenericRow(spec, row, localRole);
       if (result === "applied" && spec.name === "projects") {
-        // Table-twin project updates (e.g. agent Channel Connect on cloud)
+        // Table-twin project updates (e.g. a peer write on cloud)
         // must wake open shells — sync_events pull can lag or skip while LWW
         // still lands the row.
         const projectId = typeof row.id === "string" ? row.id : "";

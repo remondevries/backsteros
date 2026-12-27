@@ -172,8 +172,6 @@ export async function acceptLeaderMutations(input: {
       try {
         await applySyncChange(input.workspaceId, toSyncChange(change), tx, {
           habitTaskChangesOut,
-          // Connect stamps channelStatus=connecting via REST then twins here.
-          allowChannelConnectStatus: true,
           powerSyncClientUpload: change.powerSyncClientUpload === true,
           actingUserId: change.actingUserId,
           actingContactId: change.actingContactId,

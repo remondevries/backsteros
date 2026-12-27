@@ -13,18 +13,13 @@ import {
 } from "drizzle-orm";
 import type {
   CreateProjectInput,
-  ProjectChannelStatus,
   ProjectDevelopment,
   ProjectProduction,
   UpdateProjectInput,
 } from "@backsteros/contracts";
 import {
-  assertProjectChannel,
-  assertProjectChannelPendingLink,
-  carryProjectChannelMembers,
   mirrorProjectLocationCompat,
   resolveCanonicalProjectLocations,
-  type ProjectChannel,
 } from "@backsteros/contracts";
 
 import {
@@ -36,11 +31,9 @@ import {
   rewriteProjectStorageKeyPrefix,
   rewriteProjectVaultWorkingDirectory,
 } from "../../lib/storage.js";
-import { resolveContactRef } from "../../lib/entity-refs.js";
 import { assertWorkspaceReference, type DbExecutor } from "./shared.js";
 import { db } from "../../db/index.js";
 import {
-  agents,
   areas,
   documents,
   organizations,
@@ -60,49 +53,12 @@ import {
 } from "../../lib/list-query.js";
 import { newId } from "../../lib/crypto.js";
 
-/**
- * Resolve lead agent contact id or key. Null clears.
- * Contact must exist; when set, must be linked to an enabled agents row.
- */
-async function resolveLeadAgentContactId(
-  workspaceId: string,
-  value: string | null | undefined,
-  executor: DbExecutor,
-): Promise<string | null | undefined> {
-  if (value === undefined) return undefined;
-  if (value == null || !String(value).trim()) return null;
-  const contactId = await resolveContactRef(workspaceId, value, executor);
-  if (!contactId) {
-    throw new Error("LEAD_AGENT_CONTACT_NOT_FOUND");
-  }
-  const [agent] = await executor
-    .select({ id: agents.id })
-    .from(agents)
-    .where(
-      and(
-        eq(agents.workspaceId, workspaceId),
-        eq(agents.contactId, contactId),
-        eq(agents.enabled, true),
-      ),
-    )
-    .limit(1);
-  if (!agent) {
-    throw new Error("LEAD_AGENT_NOT_AGENT");
-  }
-  return contactId;
-}
 /** OS-49: peer sync replay / controlled writes. */
 export type ProjectWriteOptions = {
   /** Preserve the sync_event row time instead of stamping now. */
   updatedAt?: Date;
   /** Skip vault folder rename/ensure (replica apply must not touch disks). */
   skipVaultSideEffects?: boolean;
-  /**
-   * Allow channelStatus=connecting on PATCH/sync apply.
-   * Owner Connect uses POST …/channel/connect; clients must not PATCH connecting.
-   * Leader mutations / peer sync_event replay must be allowed to twin the field.
-   */
-  allowChannelConnectStatus?: boolean;
 };
 
 type ProjectLocationInput = {
@@ -115,195 +71,6 @@ type ProjectLocationInput = {
   productionLocation?: string | null;
   localWorkingDirectory?: string | null;
 };
-
-/**
- * Normalize Channel `{ uri, name? }` for write. `undefined` = leave unchanged;
- * `null` / empty = clear; invalid → CHANNEL_INVALID.
- */
-function resolveProjectChannel(
-  value: ProjectChannel | string | null | undefined,
-): ProjectChannel | null | undefined {
-  if (value === undefined) return undefined;
-  if (value == null) return null;
-  if (typeof value === "string" && !value.trim()) return null;
-  const result = assertProjectChannel(value);
-  if (!result.ok) {
-    throw new Error("CHANNEL_INVALID");
-  }
-  return result.value;
-}
-
-type ChannelConnectExisting = {
-  channel: ProjectChannel | null;
-  channelStatus: string;
-  channelStage: string | null;
-  channelPendingLink: string | null;
-  channelRequestedAt: Date | null;
-};
-
-type ProjectChannelStageValue =
-  | "looking_for_room"
-  | "joining_room"
-  | "creating_room"
-  | "adding_users"
-  | "finishing";
-
-const CHANNEL_STAGES = new Set<string>([
-  "looking_for_room",
-  "joining_room",
-  "creating_room",
-  "adding_users",
-  "finishing",
-]);
-
-/**
- * Coerce Channel connect fields on PATCH.
- * Setting `channel` to a uri implies `active`; clearing channel implies `inactive`.
- * `needs_details` requires `channelPendingLink`. Agents must not set `connecting`
- * via PATCH — use POST …/channel/connect (owner-only).
- * `channelStage` is agent progress while connecting; cleared on active/inactive.
- */
-export function resolveChannelConnectPatch(input: {
-  existing: ChannelConnectExisting;
-  input: {
-    channel?: ProjectChannel | null;
-    channelStatus?: ProjectChannelStatus;
-    channelStage?: ProjectChannelStageValue | null;
-    channelPendingLink?: string | null;
-    channelRequestedAt?: string | null;
-  };
-  /** Twin / leader apply may set connecting; REST/PowerSync clients may not. */
-  allowConnectingStatus?: boolean;
-}): {
-  channelStatus?: ProjectChannelStatus;
-  channelStage?: ProjectChannelStageValue | null;
-  channelPendingLink?: string | null;
-  channelRequestedAt?: Date | null;
-} {
-  const channelTouched = input.input.channel !== undefined;
-  const statusTouched = input.input.channelStatus !== undefined;
-  const stageTouched = input.input.channelStage !== undefined;
-  const linkTouched = input.input.channelPendingLink !== undefined;
-  const requestedTouched = input.input.channelRequestedAt !== undefined;
-
-  if (
-    !channelTouched &&
-    !statusTouched &&
-    !stageTouched &&
-    !linkTouched &&
-    !requestedTouched
-  ) {
-    return {};
-  }
-
-  const nextChannel = channelTouched
-    ? input.input.channel ?? null
-    : input.existing.channel;
-  let nextStatus: ProjectChannelStatus =
-    (statusTouched
-      ? input.input.channelStatus
-      : (input.existing.channelStatus as ProjectChannelStatus)) ?? "inactive";
-  if (
-    nextStatus !== "inactive" &&
-    nextStatus !== "connecting" &&
-    nextStatus !== "needs_details" &&
-    nextStatus !== "active"
-  ) {
-    nextStatus = "inactive";
-  }
-
-  // Channel uri present → active; channel cleared → inactive (unless status
-  // explicitly set to connecting/needs_details without a uri).
-  if (channelTouched) {
-    if (nextChannel) {
-      nextStatus = "active";
-    } else if (!statusTouched || nextStatus === "active") {
-      nextStatus = "inactive";
-    }
-  }
-
-  if (statusTouched && input.input.channelStatus === "connecting") {
-    if (!input.allowConnectingStatus) {
-      // PATCH must not enter connecting — owner uses Connect endpoint.
-      throw new Error("CHANNEL_CONNECT_VIA_ENDPOINT");
-    }
-  }
-
-  let nextLink =
-    linkTouched
-      ? input.input.channelPendingLink?.trim() || null
-      : input.existing.channelPendingLink;
-  let nextRequestedAt = requestedTouched
-    ? input.input.channelRequestedAt
-      ? new Date(input.input.channelRequestedAt)
-      : null
-    : input.existing.channelRequestedAt;
-
-  let nextStage: ProjectChannelStageValue | null =
-    stageTouched
-      ? input.input.channelStage ?? null
-      : CHANNEL_STAGES.has(input.existing.channelStage ?? "")
-        ? (input.existing.channelStage as ProjectChannelStageValue)
-        : null;
-  if (stageTouched && nextStage != null && !CHANNEL_STAGES.has(nextStage)) {
-    throw new Error("CHANNEL_STAGE_INVALID");
-  }
-
-  if (nextLink != null) {
-    const linkResult = assertProjectChannelPendingLink(nextLink);
-    if (!linkResult.ok) {
-      throw new Error("CHANNEL_PENDING_LINK_INVALID");
-    }
-    nextLink = linkResult.value;
-  }
-
-  if (nextStatus === "needs_details") {
-    if (!nextLink) {
-      throw new Error("CHANNEL_PENDING_LINK_REQUIRED");
-    }
-  }
-  if (nextStatus === "inactive") {
-    nextLink = null;
-    nextRequestedAt = null;
-    nextStage = null;
-  }
-  if (nextStatus === "active") {
-    nextLink = null;
-    nextStage = null;
-  }
-
-  return {
-    channelStatus: nextStatus,
-    channelStage: nextStage,
-    channelPendingLink: nextLink,
-    channelRequestedAt: nextRequestedAt,
-  };
-}
-
-/** Owner Connect: set connecting + stamp requestedAt (webhook fired by route). */
-export async function beginProjectChannelConnect(
-  workspaceId: string,
-  id: string,
-  executor: DbExecutor = db,
-) {
-  const existing = await getProjectById(workspaceId, id, executor);
-  if (!existing) return null;
-  const requestedAt = new Date();
-  const [row] = await executor
-    .update(projects)
-    .set({
-      channelStatus: "connecting",
-      channelStage: null,
-      channelPendingLink: null,
-      channelRequestedAt: requestedAt,
-      // Keep existing channel until agent replaces / clears; Connect from
-      // inactive typically has null channel already.
-      updatedAt: requestedAt,
-    })
-    .where(and(eq(projects.workspaceId, workspaceId), eq(projects.id, id)))
-    .returning();
-  return row ?? null;
-}
 
 function assertCodebaseLocationFields(
   type: string,
@@ -573,12 +340,6 @@ export async function createProject(
     executor,
   );
   await assertWorkspaceReference(workspaceId, input.areaId, areas, "AREA_NOT_FOUND", executor);
-  const createLeadAgentContactId = await resolveLeadAgentContactId(
-    workspaceId,
-    input.leadAgentContactId,
-    executor,
-  );
-
   const type = input.type ?? "general";
   if (
     input.githubRepository &&
@@ -628,7 +389,6 @@ export async function createProject(
       organizationId: input.organizationId ?? null,
       areaId: input.areaId ?? null,
       area: input.area ?? null,
-      leadAgentContactId: createLeadAgentContactId ?? null,
       startDate: input.startDate ? new Date(input.startDate) : null,
       dueDate: input.dueDate ? new Date(input.dueDate) : null,
       icon: input.icon ?? null,
@@ -647,23 +407,6 @@ export async function createProject(
       productionLocation: createLocations.productionLocation,
       development: createLocations.development,
       production: createLocations.production,
-      channel: resolveProjectChannel(input.channel) ?? null,
-      channelStatus:
-        input.channelStatus ??
-        (resolveProjectChannel(input.channel) ? "active" : "inactive"),
-      channelStage: input.channelStage ?? null,
-      channelPendingLink: (() => {
-        const raw = input.channelPendingLink?.trim() || null;
-        if (!raw) return null;
-        const linkResult = assertProjectChannelPendingLink(raw);
-        if (!linkResult.ok) {
-          throw new Error("CHANNEL_PENDING_LINK_INVALID");
-        }
-        return linkResult.value;
-      })(),
-      channelRequestedAt: input.channelRequestedAt
-        ? new Date(input.channelRequestedAt)
-        : null,
       localLocation: null,
       developmentSetupStatus: input.developmentSetupStatus ?? null,
       developmentSetupError: input.developmentSetupError ?? null,
@@ -776,12 +519,6 @@ export async function updateProject(
     executor,
   );
   await assertWorkspaceReference(workspaceId, input.areaId, areas, "AREA_NOT_FOUND", executor);
-  const nextLeadAgentContactId = await resolveLeadAgentContactId(
-    workspaceId,
-    input.leadAgentContactId,
-    executor,
-  );
-
   const nextType = input.type ?? existing.type;
   if (
     input.githubRepository !== undefined &&
@@ -836,28 +573,6 @@ export async function updateProject(
       : input.service;
   const leavingCodebase =
     input.type !== undefined && input.type !== "codebase";
-  const nextChannel = carryProjectChannelMembers(
-    resolveProjectChannel(input.channel),
-    existing.channel,
-  );
-  const channelConnectPatch = resolveChannelConnectPatch({
-    existing: {
-      channel: existing.channel ?? null,
-      channelStatus: existing.channelStatus ?? "inactive",
-      channelStage: existing.channelStage ?? null,
-      channelPendingLink: existing.channelPendingLink ?? null,
-      channelRequestedAt: existing.channelRequestedAt ?? null,
-    },
-    input: {
-      channel: nextChannel,
-      channelStatus: input.channelStatus,
-      channelStage: input.channelStage,
-      channelPendingLink: input.channelPendingLink,
-      channelRequestedAt: input.channelRequestedAt,
-    },
-    allowConnectingStatus: Boolean(options?.allowChannelConnectStatus),
-  });
-
   // Fold deprecated localLocation into localPath; always clear column.
   const existingLocalPath =
     existing.localPath ?? existing.localWorkingDirectory ?? null;
@@ -984,22 +699,6 @@ export async function updateProject(
           : existing.localLocation
             ? { localLocation: null }
             : {}),
-        ...(nextLeadAgentContactId !== undefined
-          ? { leadAgentContactId: nextLeadAgentContactId }
-          : {}),
-        ...(nextChannel !== undefined ? { channel: nextChannel } : {}),
-        ...(channelConnectPatch.channelStatus !== undefined
-          ? { channelStatus: channelConnectPatch.channelStatus }
-          : {}),
-        ...(channelConnectPatch.channelStage !== undefined
-          ? { channelStage: channelConnectPatch.channelStage }
-          : {}),
-        ...(channelConnectPatch.channelPendingLink !== undefined
-          ? { channelPendingLink: channelConnectPatch.channelPendingLink }
-          : {}),
-        ...(channelConnectPatch.channelRequestedAt !== undefined
-          ? { channelRequestedAt: channelConnectPatch.channelRequestedAt }
-          : {}),
         ...(input.developmentSetupStatus !== undefined
           ? { developmentSetupStatus: input.developmentSetupStatus }
           : {}),

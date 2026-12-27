@@ -134,9 +134,8 @@ export const workspaceIntegrationSecrets = pgTable(
       .notNull()
       .default(false),
     /**
-     * Outbound Channel Connect webhook (Niels Grok Bot routine).
-     * Prefer settings columns; CHANNEL_CONNECT_WEBHOOK_URL / _SECRET env override.
-     * Never log the secret.
+     * Unused leftover Channel Connect webhook columns. Firm webhooks now own
+     * project agent assignment. Kept until a later settings cleanup.
      */
     channelConnectWebhookUrl: text("channel_connect_webhook_url"),
     channelConnectWebhookSecret: text("channel_connect_webhook_secret"),
@@ -1014,39 +1013,6 @@ export const projects = pgTable(
       branch?: string | null;
       path?: string | null;
     } | null>(),
-    /**
-     * Lead agent — CRM contact id (usually linked via agents.contact_id).
-     * Channel Connect prefers that agent's webhook.
-     */
-    leadAgentContactId: text("lead_agent_contact_id").references(
-      () => contacts.id,
-      { onDelete: "set null" },
-    ),
-    /**
-     * Project chat-room Channel: `{ uri, name? }`.
-     * uri e.g. `grokbot://app/v1/agent?id=<uuid>`; name is optional display label.
-     */
-    channel: jsonb("channel").$type<{
-      uri: string;
-      name?: string | null;
-      /** Grok Bot agent ids in the room (reported on Channel Connect). */
-      members?: string[];
-    } | null>(),
-    /**
-     * Self-service Channel connect: inactive | connecting | needs_details | active.
-     */
-    channelStatus: text("channel_status").notNull().default("inactive"),
-    /**
-     * Agent progress while connecting:
-     * looking_for_room | joining_room | creating_room | adding_users | finishing.
-     */
-    channelStage: text("channel_stage"),
-    /** Chat deep link while needs_details (`backsteros://chat/…` or `/chat/…`). */
-    channelPendingLink: text("channel_pending_link"),
-    /** When Connect was requested (connecting / needs_details). */
-    channelRequestedAt: timestamp("channel_requested_at", {
-      withTimezone: true,
-    }),
     /** @deprecated Folded into local_working_directory; kept for sync compat. */
     localLocation: text("local_location"),
     /** Legacy: `pending` | `ready` | `failed` — core no longer auto-clones. */
@@ -1102,7 +1068,6 @@ export const projects = pgTable(
     index("projects_category_idx").on(table.category),
     index("projects_cloudflare_zone_id_idx").on(table.cloudflareZoneId),
     index("projects_penpot_project_id_idx").on(table.penpotProjectId),
-    index("projects_lead_agent_contact_id_idx").on(table.leadAgentContactId),
     index("projects_deleted_at_idx").on(table.deletedAt),
   ],
 );
@@ -3812,8 +3777,8 @@ export const chatThreads = pgTable(
       .references(() => agents.id, { onDelete: "cascade" }),
     /**
      * When set, this is a project chat room (one per project). Null = DM with
-     * the agent. Lead agent for routing is resolved from
-     * projects.lead_agent_contact_id.
+     * the agent. Project agent assignment lives in Firm webhooks; routing uses
+     * the agent already bound on this thread.
      */
     projectId: text("project_id").references(() => projects.id, {
       onDelete: "cascade",

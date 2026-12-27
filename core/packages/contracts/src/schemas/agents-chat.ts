@@ -793,7 +793,7 @@ export const chatThreadSchema = z.object({
   workspaceId: z.string(),
   agentId: z.string(),
   /**
-   * Project chat room id when this thread is a project channel (one per
+   * Project chat room id when this thread is a project room (one per
    * project). Null for direct agent DMs.
    */
   projectId: z.string().nullable(),
@@ -832,7 +832,7 @@ export const chatThreadMessagesListSchema = z.object({
 
 /**
  * Open a DM (`agentId`) or a project room (`projectId`). Exactly one required.
- * Project rooms route human messages to the project's current lead agent.
+ * Project rooms route human messages to the agent already bound on the thread.
  */
 export const getOrCreateChatThreadInputSchema = z
   .object({

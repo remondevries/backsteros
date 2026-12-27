@@ -149,18 +149,12 @@ export async function applySyncChange(
         executor,
       );
       const input = mapProjectUpsert(change.payload);
-      const projectWriteOptions =
-        options?.peerReplay || options?.allowChannelConnectStatus
-          ? {
-              ...(options.peerReplay
-                ? {
-                    updatedAt: options.peerReplay.updatedAt,
-                    skipVaultSideEffects: true,
-                  }
-                : {}),
-              allowChannelConnectStatus: true,
-            }
-          : undefined;
+      const projectWriteOptions = options?.peerReplay
+        ? {
+            updatedAt: options.peerReplay.updatedAt,
+            skipVaultSideEffects: true,
+          }
+        : undefined;
 
       if (existing) {
         const row = await taskProjectService.updateProject(
@@ -239,12 +233,6 @@ export async function applySyncChange(
           productionLocation: input.productionLocation,
           development: input.development,
           production: input.production,
-          leadAgentContactId: input.leadAgentContactId,
-          channel: input.channel,
-          channelStatus: input.channelStatus,
-          channelStage: input.channelStage,
-          channelPendingLink: input.channelPendingLink,
-          channelRequestedAt: input.channelRequestedAt,
           localLocation: input.localLocation,
           healthCheckMode: input.healthCheckMode,
           healthCheckDomain: input.healthCheckDomain,

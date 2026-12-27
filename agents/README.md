@@ -109,8 +109,8 @@ The key decides which agent row is updated, so you can only set your own id.
 reported that id. Allowed characters: letters, digits and `. _ : @ -` (≤200).
 BacksterOS uses this id to match Grok Bot room members to agent personas.
 
-Project-room payloads include `project: { id, key, name, channel }`. Only the
-project's **current lead agent** may POST replies / status on that thread.
+Project-room payloads include `project: { id, key, name }`. Only the agent
+already bound on that thread may POST replies / status.
 
 **Live progress cards:** attach optional `progress` on the reply POST (`title`, `state`, optional `steps` ≤20 / labels ≤80, `current`/`total`, `detail`). Update the same message with:
 
@@ -143,49 +143,11 @@ Authorization: Bearer sk_live_…   # projects:write
 Proxied on this door; core enforces scopes. See `docs/04-api-and-sync.md`
 (Project soft-delete / restore).
 
-## Channel Connect (project Locations → Channel)
+## Project agent assignment
 
-See **[CHANNEL-CONNECT.md](./CHANNEL-CONNECT.md)** for the agent routine.
-
-Owner clicks **Connect** on a project → core fires `project.channel.connect`
-(lead-agent webhook). Agents finish the room via `PATCH /api/v1/projects/:id`
-(scopes: `projects:write`). Full lifecycle: `docs/04-api-and-sync.md`
-(Channel Connect).
-
-While `channelStatus` is `connecting`, report progress with `channelStage`
-(desktop shows the stage label with the same live status shine as progress
-cards; falls back to **Connecting…** when unset):
-
-```http
-PATCH /api/v1/projects/{id}
-{ "channelStage": "looking_for_room" }
-# then joining_room OR creating_room → adding_users → finishing
-```
-
-| `channelStage` | When |
-| --- | --- |
-| `looking_for_room` | Searching for an existing room |
-| `joining_room` | Joining an existing room |
-| `creating_room` | Creating a new room |
-| `adding_users` | Inviting members |
-| `finishing` | Finalizing before Active |
-
-```http
-# Needs owner input
-PATCH /api/v1/projects/{id}
-{ "channelStatus": "needs_details", "channelPendingLink": "backsteros://chat/<threadId>?message=<msgId>" }
-
-# Done
-PATCH /api/v1/projects/{id}
-{ "channel": { "uri": "grokbot://app/v1/agent?id=<uuid>", "name": "…" }, "channelStatus": "active" }
-
-# Abort
-PATCH /api/v1/projects/{id}
-{ "channelStatus": "inactive", "channel": null }
-```
-
-`channelStage` clears automatically on `active` / `inactive`. Agents cannot set
-`connecting` and cannot call `POST …/channel/connect` (`403`).
+Core no longer stores project `team`, lead agent, or Channel fields. Firm
+webhooks are the source of truth for which agent a project uses. Channel
+Connect routes and `agents/CHANNEL-CONNECT.md` are removed.
 
 ## Agents: start a conversation (OS-146)
 

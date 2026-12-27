@@ -180,31 +180,20 @@ scope.
 
 #### Codebase project locations (agents)
 
-`GET` / `PATCH /api/v1/projects/:id` expose GitHub + Development + Production +
-Lead agent + Channel. GitHub / Development / Production apply to
-`type=codebase`; Lead agent and Channel are available on any project type:
+`GET` / `PATCH /api/v1/projects/:id` expose GitHub + Development + Production.
+GitHub / Development / Production apply to `type=codebase`. Project agent
+assignment is not stored on the project: Firm webhooks are the source of
+truth. The BacksterDEV-era project fields `team`, `leadAgentContactId`, and
+`channel` (plus Channel Connect status fields and routes) are removed.
 
 | Field | Shape |
 | --- | --- |
 | `githubRepository` | `owner/repo` or `null` |
 | `development` | `{ kind: "local" \| "server", path, host? }` or `null` — Local is folded into `kind: "local"` |
 | `production` | `{ server?, url?, deployMethod?, branch?, path? }` or `null` (at least one field when set) |
-| `leadAgentContactId` | Contact id (or contact key on write) of the lead agent, or `null`. Must be a contact linked to an enabled `agents` row. Default `null` on create |
-| `channel` | `{ uri, name? }` or `null` — uri e.g. `grokbot://app/v1/agent?id=<uuid>` (Grok Bot); `slack:<channel id>` reserved; other schemes allowed; `name` is optional display label |
-| `channelStatus` | `inactive` \| `connecting` \| `needs_details` \| `active` |
-| `channelStage` | While `connecting`: `looking_for_room` \| `joining_room` \| `creating_room` \| `adding_users` \| `finishing` (agent progress). Cleared on `active` / `inactive`. Else `null` |
-| `channelPendingLink` | Chat deep link while `needs_details`. **Only** `backsteros://chat/<threadId>?message=<msgId>` or `/chat/<threadId>?message=<msgId>` (message required); anything else → **400** `channel_pending_link_invalid`. Else `null` |
-| `channelRequestedAt` | ISO datetime when Connect was requested, else `null` |
-
-**Lead agent:** Codebase / Agents UI shows an avatar chip picker of contacts that
-have an enabled agent persona (`agents.contact_id`). There is no separate
-`isAgent` column on contacts — the `agents` table is the flag. REST create /
-PATCH and PowerSync `apply-sync-change` both require the contact to map to an
-**enabled** `agents` row on the writing core.
 
 `agents` twins via core-replication (roster: id, name, `contact_id`, enabled,
-role, sort order, …) so local-core can validate Lead agent picks even when
-personas were created on cloud. **Webhook URL + `webhook_secret_ciphertext` are
+role, sort order, …). **Webhook URL + `webhook_secret_ciphertext` are
 stripped on the wire** — omitted columns are not upserted, so each core keeps
 its own ciphertext. Secrets are never PowerSynced, never logged, and never
 copied to local-core. Owner configures webhooks via Settings → Agents /
@@ -217,138 +206,6 @@ metadata; their `.path` fields mirror the path columns. Compat mirrors (still
 dual-written): `localWorkingDirectory`, `developmentLocation`,
 `productionLocation`. Prefer the canonical path fields on write; legacy names
 remain accepted as aliases. See [03-data-model.md](03-data-model.md).
-
-#### Channel Connect (self-service)
-
-Locations → Channel badge drives a connect flow. Owner clicks **Connect**;
-agents finish the room.
-
-**States**
-
-| Status | Badge | Who moves here |
-| --- | --- | --- |
-| `inactive` | muted **Connect** | default; owner disconnect; Connect timeout (~10 min) |
-| `connecting` | working pulse + stage label (or **Connecting…**) | owner only via `POST /api/v1/projects/:id/channel/connect` |
-| `needs_details` | amber **Needs details** (opens `channelPendingLink`) | agent `PATCH` with `channelStatus` + `channelPendingLink` |
-| `active` | green pulse **Active** (opens `channel.uri`) | agent `PATCH` with `channel` uri (status becomes `active`) |
-
-**`channelStage` (while `connecting`)** — agents should PATCH each step so the
-owner sees progress:
-
-| Stage | Label |
-| --- | --- |
-| `looking_for_room` | Looking for room |
-| `joining_room` | Joining room |
-| `creating_room` | Creating room |
-| `adding_users` | Adding users |
-| `finishing` | Finishing |
-
-Use `joining_room` **or** `creating_room` (not both paths). Stage is cleared
-automatically when status becomes `active` or `inactive`.
-
-Agents may `PATCH` `channelStatus` to `needs_details`, `active`, or `inactive`
-(and set `channel` / `channelPendingLink` / `channelStage` accordingly). Agents
-**cannot** set `connecting` and **cannot** call the Connect endpoint (`403`).
-
-**Owner Connect endpoint**
-
-```http
-POST /api/v1/projects/:id/channel/connect
-```
-
-Requires `projects:write` and a non-agent (owner / Access) key. Sets
-`channelStatus=connecting`, stamps `channelRequestedAt`, clears
-`channelPendingLink`, then POSTs the outbound webhook. On **hybrid local-core**,
-that POST is forwarded to cloud-core
-(`POST /internal/core-replication/channel-connect-webhook`) so the lead agent's
-webhook secret can resolve where it lives — local does not need ciphertext.
-
-**Webhook payload** (`event: project.channel.connect`)
-
-```json
-{
-  "event": "project.channel.connect",
-  "projectId": "<uuid>",
-  "projectKey": "OS",
-  "projectName": "BacksterOS",
-  "type": "codebase",
-  "requestedAt": "2026-10-31T12:00:00.000Z",
-  "leadAgentContactId": "<contact-uuid-or-null>"
-}
-```
-
-Headers match agent chat delivery (Cursor automations):
-`Content-Type: application/json`, `x-backsteros-webhook-secret: <secret>`,
-`Authorization: Bearer <secret>`, plus `x-backsteros-delivery-id`.
-
-**Webhook destination (never hard-code, never log the secret)**
-
-| Priority | Source |
-| --- | --- |
-| 0 | Hybrid **local-core**: forward payload to cloud-core (cloud runs 1–3) |
-| 1 | Lead agent's `agents.webhook_url` + decrypted `webhook_secret_ciphertext` (when `leadAgentContactId` is set and configured) |
-| 2 | Env `CHANNEL_CONNECT_WEBHOOK_URL` + `CHANNEL_CONNECT_WEBHOOK_SECRET` |
-| 3 | Workspace secrets `channel_connect_webhook_url` / `channel_connect_webhook_secret` |
-
-If no destination is configured, Connect still sets `connecting` and returns
-the project with `channelConnectWarning` (desktop shows the warning).
-
-**Chat deep links**
-
-- Custom scheme: `backsteros://chat/<threadId>?message=<msgId>`
-- In-app route: `/chat/<threadId>?message=<msgId>`
-
-Both open the desktop chat panel on that thread (works when the panel is
-closed or another thread is open) and scroll + highlight the message. Reusable
-from notifications and Channel `needs_details`.
-
-**Agent routine sketch (Niels / Grok Bot)**
-
-1. Receive `project.channel.connect` webhook (includes `owner`: workspace
-   human — `userId`, `name`, `email`, optional `contactId` / `xUserId` /
-   `xHandle`).
-2. Report stages while working (each is a `PATCH`):
-   `{ "channelStage": "looking_for_room" }` → then
-   `joining_room` **or** `creating_room` → `adding_users` → `finishing`.
-   During `adding_users`, **always invite `owner` into the Grok Bot room**
-   (prefer `xUserId` / `xHandle`, else email/name). Do not put the human in
-   `channel.members` — that list is agent ids only.
-3. If you need owner input: ask in shell chat; store a deep link on the
-   project: `PATCH /api/v1/projects/:id` with
-   `{ "channelStatus": "needs_details", "channelPendingLink": "backsteros://chat/<threadId>?message=<msgId>" }`.
-4. When the room exists: `PATCH` with
-   `{ "channel": { "uri": "grokbot://app/v1/agent?id=<uuid>", "name": "…", "members": ["<grok bot agent id>", …] }, "channelStatus": "active" }`
-   (setting `channel` alone also flips status to `active` and clears `channelStage`).
-   `members` = Grok Bot agent ids of every agent in the room (matched to
-   `agents.grokbotAgentId`); full list each time, `[]` clears, ≤100. A same-`uri`
-   `channel` write without `members` keeps the stored list. Re-PATCH `channel`
-   when agents join or leave. Desktop task Agents tab lists only these agents
-   (plus the lead) once set.
-5. Team sync — owner-only `POST /api/v1/projects/:id/channel/members/sync`
-   (403 for agent keys, 400 without a connected channel) POSTs
-   `project.channel.members.sync` to the lead agent's webhook with the stored
-   `channel`, the same `owner` block as Connect, and a `report` block. The
-   agent re-checks that the human owner is in the room, then PATCHes
-   `channel.members`; the response is just `{ ok, requestedAt, error }`.
-   Locations → Team shows the resolved members; Sync lives on the Agents
-   subgroup header.
-6. Team invite — owner-only `POST /api/v1/projects/:id/channel/members/invite`
-   with `{ "contactId" }` and/or `{ "grokbotAgentId" }` (403 for agent keys,
-   400 without a channel / unknown or disabled invitee / missing
-   `grokbotAgentId`). POSTs `project.channel.members.invite` to the lead with
-   `invitee` + a `report` body whose `channel.members` already includes the
-   invitee. Agent invites in Grok Bot, then PATCHes that full list. Already in
-   the room → `{ ok, alreadyMember: true, members }` with no webhook. Desktop
-   Locations → Team → Add uses this and polls until `members` change.
-7. Lead transfer — owner-only `POST /api/v1/projects/:id/lead-agent/transfer`
-   with `{ "leadAgentContactId": "<contact id or null>" }`. When a Channel is
-   connected and there is already a different lead, this POSTs
-   `project.channel.lead.transfer` to the **current** lead (lead id is not
-   flipped yet). The agent invites the candidate if needed, then PATCHes
-   `leadAgentContactId` + `channel.members`. Clearing the lead, first assign,
-   or no channel applies immediately (`pending: false`). New lead must have
-   reported `grokbotAgentId` (`400 lead_agent_grokbot_id_required` otherwise).
-8. To abort Channel Connect: `PATCH` `{ "channelStatus": "inactive", "channel": null }`.
 
 #### `GET /search` (agents)
 
@@ -616,9 +473,9 @@ are kept — the drop migration never deletes `chat_threads` / messages via
 Cursor bindings. Desktop still shows the Select agent panel; starting a run
 from a task is unwired (“coming soon”).
 
-Project-room webhooks still include the structured `project` / `channel` block.
-Agent DMs and rooms are unchanged (`POST /api/v1/chat/threads` with `agentId`
-or `projectId`).
+Project-room webhooks still include the structured `project` block
+(`id`, `key`, `name`). Agent DMs stay on `POST /api/v1/chat/threads` with
+`agentId`. A `projectId` open returns an existing project room only.
 
 ### Agent-working marker (OS-96)
 
@@ -1254,12 +1111,11 @@ POST /api/v1/chat/threads
 ```
 
 Project rooms are one thread per project (`chat_threads.project_id`). Human
-messages route to the project's **current** lead agent
-(`projects.lead_agent_contact_id` → enabled `agents` row). Replies and
-`POST …/status` are allowed only for that lead's API key (not other agents,
-and not the Grok Bot DM room). If the lead changes, the new lead takes over
-for new messages. Missing lead / webhook → a clear **system** notice in the
-thread (not a silent drop).
+messages route to the agent already bound on that thread. Replies and
+`POST …/status` are allowed only for that agent's API key. Opening a project
+room with `projectId` returns the existing thread; Core no longer creates a
+room when none exists. Missing webhook → a clear **system** notice in
+the thread (not a silent drop).
 
 **Human message** (`event` must be matched exactly):
 
@@ -1278,8 +1134,7 @@ thread (not a silent drop).
   "project": {
     "id": "…",
     "key": "OS",
-    "name": "BacksterOS",
-    "channel": { "uri": "grokbot://…", "name": "BacksterOS" }
+    "name": "BacksterOS"
   }
 }
 ```
@@ -1288,8 +1143,7 @@ thread (not a silent drop).
 `threadId` / `replyUrl` — do **not** mirror into the agent's DM / Grok Bot room.
 On hybrid local-core, webhook secrets are not replicated; local forwards
 `agent.chat.message` to cloud via
-`POST /internal/core-replication/agent-chat-webhook` (same pattern as Channel
-Connect).
+`POST /internal/core-replication/agent-chat-webhook`.
 
 **Settings Test connection** — never treat this as a normal chat turn. Match on
 `event == "agent.webhook.test"` only (ignore message text). Payload uses a real

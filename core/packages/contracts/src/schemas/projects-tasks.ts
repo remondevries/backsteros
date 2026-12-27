@@ -11,12 +11,8 @@ import {
   taskStatusSchema,
 } from "./common.js";
 import {
-  nullableProjectChannelSchema,
   nullableProjectDevelopmentSchema,
   nullableProjectProductionSchema,
-  projectChannelPendingLinkSchema,
-  projectChannelStageSchema,
-  projectChannelStatusSchema,
 } from "./project-locations.js";
 export {
   PROJECT_DEVELOPMENT_KINDS,
@@ -25,35 +21,6 @@ export {
   projectProductionSchema,
   nullableProjectDevelopmentSchema,
   nullableProjectProductionSchema,
-  PROJECT_CHANNEL_SCHEMES,
-  projectChannelSchemeSchema,
-  projectChannelUriSchema,
-  projectChannelSchema,
-  nullableProjectChannelSchema,
-  nullableProjectChannelUriSchema,
-  PROJECT_CHANNEL_STATUSES,
-  projectChannelStatusSchema,
-  PROJECT_CHANNEL_STAGES,
-  projectChannelStageSchema,
-  projectChannelStageLabel,
-  projectChannelPendingLinkSchema,
-  parseProjectChannelPendingLink,
-  assertProjectChannelPendingLink,
-  normalizeProjectChannelPendingLink,
-  isProjectChannelPendingLink,
-  normalizeProjectChannelUri,
-  normalizeProjectChannel,
-  projectChannelMemberIds,
-  carryProjectChannelMembers,
-  projectChannelMemberIdSchema,
-  PROJECT_CHANNEL_MEMBERS_MAX,
-  assertProjectChannelUri,
-  assertProjectChannel,
-  projectChannelScheme,
-  projectChannelSchemeFromUri,
-  projectChannelDisplayName,
-  isGrokBotChannelUri,
-  grokBotAgentIdFromChannel,
   normalizeProjectDevelopment,
   normalizeProjectProduction,
   mirrorProjectLocationCompat,
@@ -65,11 +32,6 @@ export {
   type ProjectDevelopmentKind,
   type ProjectDevelopment,
   type ProjectProduction,
-  type ProjectChannelScheme,
-  type ProjectChannel,
-  type ProjectChannelStatus,
-  type ProjectChannelStage,
-  type ParsedProjectChannelPendingLink,
 } from "./project-locations.js";
 /** Project short ID — 2–3 alphanumeric characters (any case; stored uppercase). */
 /** Build platform for codebase projects. */
@@ -157,35 +119,6 @@ export const projectSchema = z.object({
    */
   production: nullableProjectProductionSchema,
   /**
-   * Lead agent contact id (CRM contact linked to an `agents` row).
-   * Null when unset. Channel Connect prefers this agent's webhook.
-   */
-  leadAgentContactId: z.string().nullable(),
-  /**
-   * Project chat-room Channel `{ uri, name? }`
-   * (e.g. uri `grokbot://app/v1/agent?id=<uuid>`). Null when unset.
-   */
-  channel: nullableProjectChannelSchema,
-  /**
-   * Self-service Channel connect lifecycle.
-   * `inactive` | `connecting` | `needs_details` | `active`.
-   */
-  channelStatus: projectChannelStatusSchema,
-  /**
-   * Agent progress while `connecting`
-   * (`looking_for_room` | `joining_room` | `creating_room` | `adding_users` | `finishing`).
-   * Null when unset / after active|inactive.
-   */
-  channelStage: projectChannelStageSchema.nullable(),
-  /**
-   * Chat deep link while `needs_details`
-   * (`backsteros://chat/<threadId>?message=<id>` or `/chat/<threadId>?message=<id>`).
-   * Read is permissive; writes use {@link projectChannelPendingLinkSchema}.
-   */
-  channelPendingLink: z.string().max(2048).nullable(),
-  /** When Connect was requested (connecting / needs_details). */
-  channelRequestedAt: z.string().datetime().nullable(),
-  /**
    * @deprecated Folded into {@link localPath}. Still accepted on write
    * (mapped then cleared); always null on read after ensure/update.
    */
@@ -271,21 +204,6 @@ export const createProjectSchema = z.object({
   productionLocation: z.string().max(4096).nullable().optional(),
   development: nullableProjectDevelopmentSchema.optional(),
   production: nullableProjectProductionSchema.optional(),
-  /**
-   * Lead agent contact id or contact key. Null clears.
-   * Prefer a contact that has an enabled `agents` row.
-   */
-  leadAgentContactId: z.string().trim().min(1).max(128).nullable().optional(),
-  /** Project chat-room Channel `{ uri, name? }`. */
-  channel: nullableProjectChannelSchema.optional(),
-  /** Self-service Channel connect lifecycle (agents may set needs_details/active/inactive). */
-  channelStatus: projectChannelStatusSchema.optional(),
-  /** Agent progress while connecting (cleared on active/inactive). */
-  channelStage: projectChannelStageSchema.nullable().optional(),
-  /** Chat deep link while `needs_details` (strict deep-link form only). */
-  channelPendingLink: projectChannelPendingLinkSchema.nullable().optional(),
-  /** When Connect was requested. */
-  channelRequestedAt: z.string().datetime().nullable().optional(),
   /** @deprecated Folded into localPath on write. */
   localLocation: z.string().max(4096).nullable().optional(),
   /** Legacy; core no longer writes these on location set. */

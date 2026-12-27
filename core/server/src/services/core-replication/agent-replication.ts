@@ -1,9 +1,9 @@
 /**
  * Agent persona twin for core-replication.
  *
- * Replicate roster fields so local-core can validate Lead agent picks.
- * Never put webhook URL or secret ciphertext on the wire — Channel Connect
- * resolves those on cloud-core (forward from local when hybrid).
+ * Replicate roster fields so local-core can address agent personas.
+ * Never put webhook URL or secret ciphertext on the wire — agent chat
+ * webhooks resolve those on cloud-core (forward from local when hybrid).
  */
 
 /** Columns that must never leave the core that holds agent webhook credentials. */

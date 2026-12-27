@@ -140,15 +140,12 @@ type AgentAuthRow = {
   webhookSecretCiphertext: string | null;
 };
 
-type ProjectLeadContext = {
+type ProjectRoomContext = {
   project: {
     id: string;
     key: string;
     name: string;
-    channel: { uri: string; name?: string | null; members?: string[] } | null;
-    leadAgentContactId: string | null;
   };
-  leadAgent: AgentAuthRow | null;
 };
 
 async function clearStalePendingReplyAt(
@@ -171,59 +168,30 @@ async function clearStalePendingReplyAt(
   return updated ?? { ...thread, pendingReplyAt: null, updatedAt: now };
 }
 
-async function resolveProjectLeadContext(
+async function resolveProjectRoomContext(
   workspaceId: string,
   projectId: string,
-): Promise<ProjectLeadContext | null> {
+): Promise<ProjectRoomContext | null> {
   const [project] = await db
     .select({
       id: projects.id,
       key: projects.key,
       name: projects.name,
-      channel: projects.channel,
-      leadAgentContactId: projects.leadAgentContactId,
     })
     .from(projects)
     .where(and(eq(projects.workspaceId, workspaceId), eq(projects.id, projectId)))
     .limit(1);
   if (!project) return null;
-
-  const contactId = project.leadAgentContactId?.trim() || "";
-  if (!contactId) {
-    return { project, leadAgent: null };
-  }
-
-  const [leadAgent] = await db
-    .select({
-      id: agents.id,
-      name: agents.name,
-      enabled: agents.enabled,
-      contactId: agents.contactId,
-      apiKeyId: agents.apiKeyId,
-      webhookUrl: agents.webhookUrl,
-      webhookSecretCiphertext: agents.webhookSecretCiphertext,
-    })
-    .from(agents)
-    .where(
-      and(
-        eq(agents.workspaceId, workspaceId),
-        eq(agents.contactId, contactId),
-        eq(agents.enabled, true),
-      ),
-    )
-    .limit(1);
-
-  return { project, leadAgent: leadAgent ?? null };
+  return { project };
 }
 
 function toWebhookProject(
-  project: ProjectLeadContext["project"],
+  project: ProjectRoomContext["project"],
 ): AgentChatWebhookProject {
   return {
     id: project.id,
     key: project.key,
     name: project.name,
-    channel: project.channel ?? null,
   };
 }
 
@@ -235,22 +203,14 @@ function forbiddenAgentThread(): Error {
 }
 
 /**
- * DM threads: only the thread's agent key.
- * Project threads: only the project's *current* lead agent key (lead can change).
+ * DM and project threads: only the agent already bound on the thread.
+ * Project agent assignment is owned by Firm webhooks, not a project lead field.
  */
 async function resolveAgentAllowedToWrite(
   workspaceId: string,
   thread: ChatThreadRow,
   apiKeyId: string,
 ): Promise<AgentAuthRow> {
-  if (thread.projectId) {
-    const ctx = await resolveProjectLeadContext(workspaceId, thread.projectId);
-    if (!ctx?.leadAgent?.apiKeyId || ctx.leadAgent.apiKeyId !== apiKeyId) {
-      throw forbiddenAgentThread();
-    }
-    return ctx.leadAgent;
-  }
-
   const [agent] = await db
     .select({
       id: agents.id,
@@ -844,14 +804,8 @@ export async function getOrCreateChatThread(
   }
 
   if (projectId) {
-    const ctx = await resolveProjectLeadContext(workspaceId, projectId);
+    const ctx = await resolveProjectRoomContext(workspaceId, projectId);
     if (!ctx) throw notFound("Project");
-    if (!ctx.leadAgent) {
-      throw badRequest(
-        "Set an enabled lead agent on this project before opening its chat room.",
-      );
-    }
-    const lead = ctx.leadAgent;
 
     const [existing] = await db
       .select()
@@ -863,38 +817,30 @@ export async function getOrCreateChatThread(
         ),
       )
       .limit(1);
-
-    let thread = existing;
-    const now = new Date();
-    if (!thread) {
-      const [created] = await db
-        .insert(chatThreads)
-        .values({
-          id: newId(),
-          workspaceId,
-          agentId: lead.id,
-          projectId,
-          pendingReplyAt: null,
-          createdAt: now,
-          updatedAt: now,
-        })
-        .returning();
-      thread = created!;
-    } else if (thread.agentId !== lead.id) {
-      // Lead changed since the room was opened — keep the same thread id.
-      const [updated] = await db
-        .update(chatThreads)
-        .set({ agentId: lead.id, updatedAt: now })
-        .where(eq(chatThreads.id, thread.id))
-        .returning();
-      thread = updated ?? { ...thread, agentId: lead.id, updatedAt: now };
+    if (!existing) {
+      throw badRequest(
+        "No project chat room exists. Assign the project agent in Firm webhooks.",
+      );
     }
 
-    const freshThread = await clearStalePendingReplyAt(thread);
+    const [roomAgent] = await db
+      .select()
+      .from(agents)
+      .where(
+        and(
+          eq(agents.workspaceId, workspaceId),
+          eq(agents.id, existing.agentId),
+        ),
+      )
+      .limit(1);
+    if (!roomAgent) throw notFound("Agent");
+    if (!roomAgent.enabled) throw badRequest("Agent is disabled");
+
+    const freshThread = await clearStalePendingReplyAt(existing);
     const loaded = await loadMessages(workspaceId, freshThread.id);
     return {
       ...toThread(freshThread),
-      agentName: lead.name,
+      agentName: roomAgent.name,
       messages: loaded.messages,
       hasMore: loaded.hasMore,
     };
@@ -1439,7 +1385,7 @@ export async function postChatThreadMessage(
   let webhookProject: AgentChatWebhookProject | undefined;
 
   if (thread.projectId) {
-    const ctx = await resolveProjectLeadContext(workspaceId, thread.projectId);
+    const ctx = await resolveProjectRoomContext(workspaceId, thread.projectId);
     if (!ctx) {
       webhookError = "This project no longer exists.";
       await insertSystemNotice(
@@ -1449,25 +1395,8 @@ export async function postChatThreadMessage(
         webhookError,
         now,
       );
-    } else if (!ctx.leadAgent) {
-      webhookError =
-        "No lead agent is set on this project. Assign a lead agent to route chat messages.";
-      await insertSystemNotice(
-        workspaceId,
-        threadId,
-        routeAgent.id,
-        webhookError,
-        now,
-      );
     } else {
-      routeAgent = ctx.leadAgent;
       webhookProject = toWebhookProject(ctx.project);
-      if (thread.agentId !== routeAgent.id) {
-        await db
-          .update(chatThreads)
-          .set({ agentId: routeAgent.id, updatedAt: now })
-          .where(eq(chatThreads.id, threadId));
-      }
     }
   }
 
@@ -1493,7 +1422,7 @@ export async function postChatThreadMessage(
       }
     } else if (!webhookUrl && !forwardToCloud) {
       webhookError = thread.projectId
-        ? `No webhook URL configured for lead agent ${routeAgent.name}. Add one in Settings → API → Agents.`
+        ? `No webhook URL configured for ${routeAgent.name}. Add one in Settings → API → Agents.`
         : `No webhook URL configured for ${routeAgent.name}. Add one in Settings → API → Agents.`;
       if (thread.projectId) {
         await insertSystemNotice(
@@ -1550,7 +1479,7 @@ export async function postChatThreadMessage(
             workspaceId,
             threadId,
             routeAgent.id,
-            `Could not reach lead agent ${routeAgent.name}: ${webhookError}`,
+            `Could not reach ${routeAgent.name}: ${webhookError}`,
             now,
           );
         }

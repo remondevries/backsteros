@@ -14,7 +14,6 @@ export {
   deleteProject,
   restoreProject,
   getProjectKeyMap,
-  beginProjectChannelConnect,
 } from "./tasks-projects/projects.js";
 export type {
   ProjectWriteOptions,

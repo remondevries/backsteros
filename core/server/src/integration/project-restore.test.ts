@@ -54,8 +54,6 @@ test("project restore: soft-delete → restore same identity; auth and edge case
   const preservedName = "max-mat.nl";
   const preservedKey = "MM";
   const preservedStatus = "active";
-  const preservedChannelStatus = "needs_details";
-  const preservedChannelStage = "looking_for_room";
 
   context.after(async () => {
     await db.delete(tasks).where(eq(tasks.workspaceId, workspaceId));
@@ -105,8 +103,6 @@ test("project restore: soft-delete → restore same identity; auth and edge case
     name: preservedName,
     type: "codebase",
     status: preservedStatus,
-    channelStatus: preservedChannelStatus,
-    channelStage: preservedChannelStage,
     priority: 2,
     sortOrder: 10,
   });
@@ -212,8 +208,6 @@ test("project restore: soft-delete → restore same identity; auth and edge case
     assert.equal(body?.key, preservedKey);
     assert.equal(body?.name, preservedName);
     assert.equal(body?.status, preservedStatus);
-    assert.equal(body?.channelStatus, preservedChannelStatus);
-    assert.equal(body?.channelStage, preservedChannelStage);
     assert.equal(body?.deletedAt, null);
     assert.equal(body?.priority, 2);
   }

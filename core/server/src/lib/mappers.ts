@@ -109,24 +109,6 @@ export function toProject(row: DbProject): Project {
       row.productionPath ?? row.productionLocation ?? row.production?.path ?? null,
     development: row.development ?? null,
     production: row.production ?? null,
-    leadAgentContactId: row.leadAgentContactId ?? null,
-    channel: row.channel ?? null,
-    channelStatus:
-      row.channelStatus === "connecting" ||
-      row.channelStatus === "needs_details" ||
-      row.channelStatus === "active"
-        ? row.channelStatus
-        : "inactive",
-    channelStage:
-      row.channelStage === "looking_for_room" ||
-      row.channelStage === "joining_room" ||
-      row.channelStage === "creating_room" ||
-      row.channelStage === "adding_users" ||
-      row.channelStage === "finishing"
-        ? row.channelStage
-        : null,
-    channelPendingLink: row.channelPendingLink ?? null,
-    channelRequestedAt: toIso(row.channelRequestedAt),
     localLocation: row.localLocation ?? null,
     developmentSetupStatus:
       row.developmentSetupStatus === "pending" ||

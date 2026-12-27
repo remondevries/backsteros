@@ -123,12 +123,26 @@ describe("PowerSync sync-config ↔ powersync-schema columns", () => {
     }
   });
 
-  it("includes development/production/channel on the projects stream", () => {
+  it("includes development/production on the projects stream", () => {
     const yaml = readFileSync(syncConfigPath, "utf8");
     const projects = parseSyncSelectColumns(yaml).get("projects");
     assert.ok(projects);
-    for (const col of ["development", "production", "channel"]) {
+    for (const col of ["development", "production"]) {
       assert.ok(projects.has(col), `projects SELECT must include ${col}`);
+    }
+    for (const col of [
+      "lead_agent_contact_id",
+      "channel",
+      "channel_status",
+      "channel_stage",
+      "channel_pending_link",
+      "channel_requested_at",
+    ]) {
+      assert.equal(
+        projects.has(col),
+        false,
+        `projects SELECT must not include removed column ${col}`,
+      );
     }
   });
 });

@@ -221,15 +221,12 @@ export type AgentChatWebhookMessage = {
 
 /**
  * Present on project-room chat webhooks, and on task Brief webhooks when the
- * task belongs to a project (so the conductor sees Channel uri + members).
- * Not present on plain shell DMs / webhook tests.
+ * task belongs to a project. Not present on plain shell DMs / webhook tests.
  */
 export type AgentChatWebhookProject = {
   id: string;
   key: string;
   name: string;
-  /** Channel JSON from the project (`{ uri, name?, members? }`), or null. */
-  channel: { uri: string; name?: string | null; members?: string[] } | null;
 };
 
 type AgentWebhookPayloadBase = {
@@ -245,7 +242,7 @@ type AgentWebhookPayloadBase = {
   deliveryId: string;
   timestamp: string;
   /**
-   * Project (+ Channel) context for project rooms. Agents should reply to the
+   * Project context for project rooms. Agents should reply to the
    * same `threadId` / `replyUrl` (not the shell DM).
    */
   project?: AgentChatWebhookProject;

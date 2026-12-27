@@ -1667,6 +1667,13 @@
       "when": 1796853000000,
       "tag": "0236_social_saved_items",
       "breakpoints": true
+    },
+    {
+      "idx": 238,
+      "version": "7",
+      "when": 1796854000000,
+      "tag": "0237_drop_project_lead_channel",
+      "breakpoints": true
     }
   ]
 }

@@ -139,8 +139,6 @@ export const POWERSYNC_SKIPPABLE_ERRORS = new Set([
   "INVALID_OCCURRED_AT",
   "SELF_RELATIONSHIP",
   "RELATIONSHIP_EXISTS",
-  // Stale client PATCH of connecting — Connect twin uses allowChannelConnectStatus.
-  "CHANNEL_CONNECT_VIA_ENDPOINT",
 ]);
 
 /** Permanent client/data errors must not 500 the upload queue. */
@@ -705,62 +703,6 @@ export function mapProjectUpsert(
       }
       return raw as CreateProjectInput["production"];
     })(),
-    leadAgentContactId: asNullableString(
-      payloadValue(payload, "lead_agent_contact_id", "leadAgentContactId"),
-    ),
-    channel: (() => {
-      const raw = payloadValue(payload, "channel", "channel");
-      if (raw === undefined) return undefined;
-      if (raw == null) return null;
-      if (typeof raw === "string") {
-        const trimmed = raw.trim();
-        if (!trimmed) return null;
-        try {
-          return JSON.parse(trimmed) as CreateProjectInput["channel"];
-        } catch {
-          // Legacy plain URI string → object.
-          return { uri: trimmed, name: null };
-        }
-      }
-      return raw as CreateProjectInput["channel"];
-    })(),
-    channelStatus: (() => {
-      const raw = asNullableString(
-        payloadValue(payload, "channel_status", "channelStatus"),
-      );
-      if (raw === undefined) return undefined;
-      if (
-        raw === "inactive" ||
-        raw === "connecting" ||
-        raw === "needs_details" ||
-        raw === "active"
-      ) {
-        return raw;
-      }
-      return "inactive";
-    })(),
-    channelStage: (() => {
-      const raw = asNullableString(
-        payloadValue(payload, "channel_stage", "channelStage"),
-      );
-      if (raw === undefined) return undefined;
-      if (
-        raw === "looking_for_room" ||
-        raw === "joining_room" ||
-        raw === "creating_room" ||
-        raw === "adding_users" ||
-        raw === "finishing"
-      ) {
-        return raw;
-      }
-      return null;
-    })(),
-    channelPendingLink: asNullableString(
-      payloadValue(payload, "channel_pending_link", "channelPendingLink"),
-    ),
-    channelRequestedAt: asNullableString(
-      payloadValue(payload, "channel_requested_at", "channelRequestedAt"),
-    ),
     localLocation: asNullableString(
       payloadValue(payload, "local_location", "localLocation"),
     ),

@@ -67,7 +67,6 @@ describe("forwardAgentChatWebhookToCloud", () => {
           id: "proj_1",
           key: "OS",
           name: "BacksterOS",
-          channel: { uri: "grokbot://app/v1/agent?id=x", name: "BacksterOS" },
         },
       },
       fetchImpl: (async (input, init) => {
