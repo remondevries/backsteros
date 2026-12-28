@@ -2,7 +2,7 @@ import { z } from "zod";
 
 import { isoDateSchema } from "./common.js";
 export const upsertDevicePushTokenSchema = z.object({
-  platform: z.enum(["ios", "android", "web"]),
+  platform: z.enum(["ios", "android", "web", "ios_apns", "ios_apns_sandbox"]),
   token: z.string().min(1),
   deviceName: z.string().max(255).optional(),
 });

@@ -1,11 +1,21 @@
-import { eq } from "drizzle-orm";
+import { and, eq } from "drizzle-orm";
 import type {
   AgentAttentionNotificationPayload,
+  FirmChatMessageNotificationPayload,
   InboxTriageNotificationPayload,
+  InboxUpdatedNotificationPayload,
 } from "@backsteros/contracts";
 
-import { devicePushTokens } from "../db/schema.js";
+import { devicePushTokens, workspaces } from "../db/schema.js";
 import { newId } from "../lib/crypto.js";
+import {
+  apnsConfigFromEnv,
+  apnsJwt,
+  dropDeadApnsToken,
+  logMissingApnsEnvOnce,
+  pushRouteForToken,
+  sendApnsAlert,
+} from "./apns-push.js";
 
 const EXPO_PUSH_URL = "https://exp.host/--/api/v2/push/send";
 const DEDUPE_TTL_MS = 60_000;
@@ -13,7 +23,9 @@ const recentNotificationKeys = new Map<string, number>();
 
 export type WorkspacePushPayload =
   | InboxTriageNotificationPayload
-  | AgentAttentionNotificationPayload;
+  | InboxUpdatedNotificationPayload
+  | AgentAttentionNotificationPayload
+  | FirmChatMessageNotificationPayload;
 
 export function clearInboxTriagePushDedupe(): void {
   recentNotificationKeys.clear();
@@ -100,6 +112,64 @@ export async function deleteDevicePushToken(input: {
   return rows.length > 0;
 }
 
+/** Workspace-scoped delete for Firm's API-key registration route. */
+export async function deleteWorkspaceDevicePushToken(input: {
+  workspaceId: string;
+  token: string;
+}) {
+  const token = input.token.trim();
+  if (!token) return false;
+  const db = await getDb();
+  const rows = await db
+    .delete(devicePushTokens)
+    .where(
+      and(
+        eq(devicePushTokens.workspaceId, input.workspaceId),
+        eq(devicePushTokens.token, token),
+      ),
+    )
+    .returning({ id: devicePushTokens.id });
+  return rows.length > 0;
+}
+
+/** API keys often have no userId. device_push_tokens.user_id is required. */
+export async function resolveDevicePushUserId(input: {
+  workspaceId: string;
+  userId: string | null | undefined;
+}): Promise<string | null> {
+  const direct = input.userId?.trim();
+  if (direct) return direct;
+  const db = await getDb();
+  const [workspace] = await db
+    .select({ ownerUserId: workspaces.ownerUserId })
+    .from(workspaces)
+    .where(eq(workspaces.id, input.workspaceId))
+    .limit(1);
+  return workspace?.ownerUserId ?? null;
+}
+
+async function deleteDeadPushToken(token: string): Promise<void> {
+  const db = await getDb();
+  await db.delete(devicePushTokens).where(eq(devicePushTokens.token, token));
+}
+
+function pushData(payload: WorkspacePushPayload): Record<string, unknown> {
+  if (payload.kind === "firm_chat_message") {
+    return {
+      type: "firm_chat_message",
+      key: payload.key,
+      threadId: payload.threadId,
+      projectId: payload.projectId ?? null,
+      messageId: payload.messageId,
+    };
+  }
+  return {
+    key: payload.key,
+    kind: payload.kind,
+    href: payload.href,
+  };
+}
+
 export async function notifyWorkspacePush(
   workspaceId: string,
   payload: WorkspacePushPayload,
@@ -110,7 +180,7 @@ export async function notifyWorkspacePush(
 
   const db = await getDb();
   const tokens = await db
-    .select({ token: devicePushTokens.token })
+    .select({ token: devicePushTokens.token, platform: devicePushTokens.platform })
     .from(devicePushTokens)
     .where(eq(devicePushTokens.workspaceId, workspaceId));
 
@@ -118,16 +188,70 @@ export async function notifyWorkspacePush(
     return { sent: 0, skipped: false };
   }
 
-  const messages = tokens.map((row) => ({
+  const expoTokens = tokens.filter((row) => pushRouteForToken(row.token, row.platform) === "expo");
+  const apnsTokens = tokens.filter((row) => pushRouteForToken(row.token, row.platform) !== "expo");
+  const data = pushData(payload);
+  let sent = 0;
+
+  if (apnsTokens.length > 0) {
+    const config = apnsConfigFromEnv();
+    if (!config) {
+      logMissingApnsEnvOnce();
+    } else {
+      let jwt: string | null = null;
+      try {
+        jwt = apnsJwt({
+          privateKey: config.privateKey,
+          keyId: config.keyId,
+          teamId: config.teamId,
+        });
+      } catch (error) {
+        console.warn(
+          "APNs push skipped:",
+          error instanceof Error ? error.message : "could not sign provider token",
+        );
+      }
+      if (jwt) {
+        for (const row of apnsTokens) {
+          const route = pushRouteForToken(row.token, row.platform);
+          try {
+            const result = await sendApnsAlert({
+              token: row.token,
+              environment: route === "apns_sandbox" ? "sandbox" : "production",
+              jwt,
+              bundleId: config.bundleId,
+              alert: { title: payload.title, body: payload.body, data },
+            });
+            if (result.status >= 200 && result.status < 300) {
+              sent += 1;
+            } else if (await dropDeadApnsToken(result.status, result.reason, row.token, deleteDeadPushToken)) {
+              /* token removed */
+            } else {
+              console.warn(
+                `APNs push failed (${result.status})${result.reason ? `: ${result.reason}` : ""}`,
+              );
+            }
+          } catch (error) {
+            console.warn(
+              "APNs push failed:",
+              error instanceof Error ? error.message : error,
+            );
+          }
+        }
+      }
+    }
+  }
+
+  if (expoTokens.length === 0) {
+    return { sent, skipped: false };
+  }
+
+  const messages = expoTokens.map((row) => ({
     to: row.token,
     sound: "default",
     title: payload.title,
     body: payload.body,
-    data: {
-      key: payload.key,
-      kind: payload.kind,
-      href: payload.href,
-    },
+    data,
   }));
 
   const headers: Record<string, string> = {
@@ -152,7 +276,7 @@ export async function notifyWorkspacePush(
     );
   }
 
-  return { sent: messages.length, skipped: false };
+  return { sent: sent + messages.length, skipped: false };
 }
 
 export async function notifyInboxTriage(

@@ -24,6 +24,11 @@ import {
 import { newId } from "../lib/crypto.js";
 import { publishChatThreadMessageWorkspaceUpdated } from "../lib/workspace-events.js";
 import { toMessage, toThread } from "./agent-chat.js";
+import {
+  fireFirmChatMessagePush,
+  firmChatPushPayload,
+  shouldPushFirmChatMessage,
+} from "./firm-chat-push.js";
 
 const DEFAULT_THREAD_LIMIT = 30;
 const DEFAULT_MESSAGE_LIMIT = 50;
@@ -418,6 +423,24 @@ export async function postFirmChatMessage(
   publishChatThreadMessageWorkspaceUpdated(workspaceId, threadId, {
     projectId: thread.projectId,
   });
+
+  if (
+    shouldPushFirmChatMessage({
+      speakerKind: input.speakerKind,
+      source: input.source,
+    })
+  ) {
+    fireFirmChatMessagePush(
+      workspaceId,
+      firmChatPushPayload({
+        messageId: message.id,
+        threadId,
+        projectId: thread.projectId,
+        authorName: input.authorName,
+        body: message.body,
+      }),
+    );
+  }
 
   return {
     message,

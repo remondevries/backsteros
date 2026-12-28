@@ -13,6 +13,7 @@ export * from "./project-budgets.js";
 export * from "./organization-contact-channels.js";
 export * from "./contact-languages.js";
 export * from "./inbox-triage-notifications.js";
+export * from "./firm-chat-notifications.js";
 export * from "./inbox-updated.js";
 export * from "./inbox-meetings.js";
 export * from "./tracked-time.js";
