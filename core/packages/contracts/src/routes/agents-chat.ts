@@ -35,6 +35,7 @@ import {
   markChatThreadMessagesReadResultSchema,
   createFirmChatMessageInputSchema,
   updateFirmChatMessageRecipientInputSchema,
+  toggleChatThreadMessageReactionInputSchema,
   proactiveChatMessageInputSchema,
   chatMessageSearchResultSchema,
 } from "../schemas.js";
@@ -393,6 +394,8 @@ export const agentsChatRoutes: AppRouter = c.router({
       contextId: z.string().optional(),
       contextContactId: z.string().optional(),
       contextName: z.string().optional(),
+      /** Case-insensitive transcript search on body and author name. */
+      q: z.string().trim().max(200).optional(),
     }),
     responses: {
       200: chatThreadMessagesListSchema,
@@ -433,6 +436,23 @@ export const agentsChatRoutes: AppRouter = c.router({
       404: errorSchema,
     },
     summary: "Set who a Firm chat user message was sent to",
+  },
+  toggleChatThreadMessageReaction: {
+    method: "POST",
+    path: "/api/v1/chat/threads/:threadId/messages/:messageId/reactions",
+    pathParams: z.object({
+      threadId: z.string(),
+      messageId: z.string(),
+    }),
+    body: toggleChatThreadMessageReactionInputSchema,
+    responses: {
+      200: chatThreadMessageSchema,
+      400: badRequestSchema,
+      401: errorSchema,
+      403: errorSchema,
+      404: errorSchema,
+    },
+    summary: "Toggle an emoji reaction on a chat message",
   },
   markChatThreadMessagesRead: {
     method: "POST",

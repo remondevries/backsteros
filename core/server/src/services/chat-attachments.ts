@@ -4,6 +4,7 @@ import type { ChatThreadAttachment } from "@backsteros/contracts";
 
 import { db } from "../db/index.js";
 import {
+  agents,
   chatThreadAttachments,
   chatThreads,
   type DbChatThreadAttachment,
@@ -37,6 +38,13 @@ function notFound(message: string): Error {
   });
 }
 
+function forbidden(message: string): Error {
+  return Object.assign(new Error(message), {
+    status: 403,
+    code: "forbidden",
+  });
+}
+
 function toKind(value: string): ChatAttachmentKind {
   if (value === "image" || value === "pdf") return value;
   return "file";
@@ -61,9 +69,14 @@ export function toChatThreadAttachment(
 async function assertThread(
   workspaceId: string,
   threadId: string,
+  agentApiKeyId?: string | null,
 ): Promise<void> {
   const [row] = await db
-    .select({ id: chatThreads.id })
+    .select({
+      id: chatThreads.id,
+      agentId: chatThreads.agentId,
+      scope: chatThreads.scope,
+    })
     .from(chatThreads)
     .where(
       and(
@@ -73,6 +86,25 @@ async function assertThread(
     )
     .limit(1);
   if (!row) throw notFound("Thread");
+
+  if (agentApiKeyId) {
+    const [agent] = await db
+      .select({ id: agents.id, enabled: agents.enabled })
+      .from(agents)
+      .where(
+        and(
+          eq(agents.workspaceId, workspaceId),
+          eq(agents.apiKeyId, agentApiKeyId),
+        ),
+      )
+      .limit(1);
+    if (!agent?.enabled) {
+      throw forbidden("This API key cannot access this thread");
+    }
+    if (row.agentId && row.agentId !== agent.id) {
+      throw forbidden("This API key cannot access this agent thread");
+    }
+  }
 }
 
 export async function uploadChatThreadAttachment(
@@ -81,8 +113,9 @@ export async function uploadChatThreadAttachment(
   bytes: Uint8Array,
   fileName: string,
   declaredContentType: string | null | undefined,
+  agentApiKeyId?: string | null,
 ): Promise<ChatThreadAttachment> {
-  await assertThread(workspaceId, threadId);
+  await assertThread(workspaceId, threadId, agentApiKeyId);
   if (bytes.byteLength === 0 || bytes.byteLength > MAX_CHAT_ATTACHMENT_BYTES) {
     throw badRequest("Attachment must be between 1 byte and 25 MB");
   }
@@ -129,7 +162,11 @@ export async function getChatThreadAttachmentBytes(
   workspaceId: string,
   threadId: string,
   attachmentId: string,
+  agentApiKeyId?: string | null,
 ): Promise<{ row: DbChatThreadAttachment; bytes: Uint8Array } | null> {
+  if (agentApiKeyId) {
+    await assertThread(workspaceId, threadId, agentApiKeyId);
+  }
   const [row] = await db
     .select()
     .from(chatThreadAttachments)

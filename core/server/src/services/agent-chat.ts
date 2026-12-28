@@ -12,6 +12,9 @@ import {
   chatThreadMessageFormAnswerSchema,
   chatThreadMessageFormSchema,
   chatThreadMessageProgressSchema,
+  chatThreadMessageReactionSchema,
+  type ChatThreadMessageReaction,
+  type ChatThreadMessageReplyPreview,
   formatChatThreadEmailDraftResultBody,
   formatChatThreadFormAnswerBody,
   isChatThreadProgressTerminal,
@@ -462,6 +465,117 @@ function parseLinkPreviewsColumn(
   return items.length > 0 ? items : undefined;
 }
 
+export function parseReactionsColumn(
+  value: unknown,
+): ChatThreadMessageReaction[] | undefined {
+  if (!Array.isArray(value)) return undefined;
+  const items: ChatThreadMessageReaction[] = [];
+  for (const item of value) {
+    const parsed = chatThreadMessageReactionSchema.safeParse(item);
+    if (parsed.success) items.push(parsed.data);
+  }
+  return items.length > 0 ? items : undefined;
+}
+
+const REPLY_PREVIEW_MAX_CHARS = 280;
+
+function truncateReplyPreviewBody(body: string): string {
+  const text = body.replace(/\s+/g, " ").trim();
+  if (text.length <= REPLY_PREVIEW_MAX_CHARS) return text;
+  return text.slice(0, REPLY_PREVIEW_MAX_CHARS - 1).trimEnd() + "…";
+}
+
+/**
+ * Validate a quoted-reply target: it must be a live message in the same
+ * thread. Returns the id to store, or null when no reply was requested.
+ */
+export async function resolveReplyToMessageId(
+  workspaceId: string,
+  threadId: string,
+  replyToMessageId: string | null | undefined,
+): Promise<string | null> {
+  const id = replyToMessageId?.trim() || null;
+  if (!id) return null;
+  const [row] = await db
+    .select({ id: chatThreadMessages.id })
+    .from(chatThreadMessages)
+    .where(
+      and(
+        eq(chatThreadMessages.workspaceId, workspaceId),
+        eq(chatThreadMessages.threadId, threadId),
+        eq(chatThreadMessages.id, id),
+        isNull(chatThreadMessages.deletedAt),
+      ),
+    )
+    .limit(1);
+  if (!row) throw badRequest("Replied-to message not found in this thread");
+  return row.id;
+}
+
+/**
+ * Attach the resolved replyTo preview to every message that replies to
+ * another one. Referenced messages are batch-loaded by id, so replies to
+ * older messages outside the current page still resolve.
+ */
+export async function attachReplyPreviews(
+  workspaceId: string,
+  messages: ChatThreadMessage[],
+): Promise<ChatThreadMessage[]> {
+  const ids = [
+    ...new Set(
+      messages
+        .map((m) => m.replyToMessageId)
+        .filter((id): id is string => typeof id === "string" && id.length > 0),
+    ),
+  ];
+  if (ids.length === 0) return messages;
+  const rows = await db
+    .select({
+      id: chatThreadMessages.id,
+      authorName: chatThreadMessages.authorName,
+      speakerKind: chatThreadMessages.speakerKind,
+      role: chatThreadMessages.role,
+      body: chatThreadMessages.body,
+      deletedAt: chatThreadMessages.deletedAt,
+    })
+    .from(chatThreadMessages)
+    .where(
+      and(
+        eq(chatThreadMessages.workspaceId, workspaceId),
+        inArray(chatThreadMessages.id, ids),
+      ),
+    );
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  return messages.map((message) => {
+    const replyId = message.replyToMessageId;
+    if (!replyId) return message;
+    const target = byId.get(replyId);
+    if (!target || target.deletedAt) return { ...message, replyTo: null };
+    const speakerKind =
+      target.speakerKind === "claude" || target.speakerKind === "agent"
+        ? target.speakerKind
+        : target.role === "user"
+          ? "user"
+          : "agent";
+    const preview: ChatThreadMessageReplyPreview = {
+      id: target.id,
+      authorName: target.authorName ?? null,
+      speakerKind,
+      body: truncateReplyPreviewBody(target.body),
+    };
+    return { ...message, replyTo: preview };
+  });
+}
+
+export async function withReplyPreview(
+  workspaceId: string,
+  message: ChatThreadMessage,
+): Promise<ChatThreadMessage> {
+  if (!message.replyToMessageId) return message;
+  const [resolved] = await attachReplyPreviews(workspaceId, [message]);
+  return resolved ?? message;
+}
+
 function parseProgressColumn(
   value: unknown,
 ): ChatThreadMessageProgress | undefined {
@@ -490,6 +604,8 @@ type MessageRow = {
   linkPreviews?: unknown;
   speakerKind?: string | null;
   cards?: unknown;
+  reactions?: unknown;
+  replyToMessageId?: string | null;
   source?: string | null;
   recipientKind?: string | null;
   recipientId?: string | null;
@@ -541,6 +657,15 @@ function toWebhookMessage(
     ...(message.linkPreviews && message.linkPreviews.length > 0
       ? { linkPreviews: message.linkPreviews }
       : {}),
+    ...(message.reactions && message.reactions.length > 0
+      ? { reactions: message.reactions }
+      : {}),
+    ...(message.replyToMessageId
+      ? {
+          replyToMessageId: message.replyToMessageId,
+          replyTo: message.replyTo ?? null,
+        }
+      : {}),
   };
 }
 
@@ -575,6 +700,7 @@ export function toMessage(
     : undefined;
   const progress = parseProgressColumn(row.progress);
   const linkPreviews = parseLinkPreviewsColumn(row.linkPreviews);
+  const reactions = parseReactionsColumn(row.reactions);
   return {
     id: row.id,
     threadId: row.threadId,
@@ -615,6 +741,8 @@ export function toMessage(
     recipientId: row.recipientId ?? null,
     recipientName: row.recipientName ?? null,
     readAt: row.readAt ? row.readAt.toISOString() : null,
+    ...(reactions ? { reactions } : {}),
+    ...(row.replyToMessageId ? { replyToMessageId: row.replyToMessageId } : {}),
   };
 }
 
@@ -645,9 +773,10 @@ async function hydrateMessages(
     workspaceId,
     mentionTexts,
   );
-  return rows.map((row, index) =>
+  const hydrated = rows.map((row, index) =>
     toMessage(row, mentionLists[index] ?? [], attachmentMap.get(row.id)),
   );
+  return attachReplyPreviews(workspaceId, hydrated);
 }
 
 function badRequest(message: string): Error {
@@ -1201,6 +1330,8 @@ export type PostChatThreadMessageOptions = {
   speakerKind?: "user" | "claude" | "agent";
   source?: "firm_chat" | "grok_handoff" | "proactive_routine";
   cards?: Record<string, unknown>[];
+  /** Quoted reply target in the same thread. */
+  replyToMessageId?: string | null;
 };
 
 /**
@@ -1238,6 +1369,11 @@ export async function postChatThreadMessage(
     )
     .limit(1);
   if (!thread) throw notFound("Thread");
+  const replyToMessageId = await resolveReplyToMessageId(
+    workspaceId,
+    threadId,
+    options.replyToMessageId,
+  );
 
   const now = deps.now?.() ?? new Date();
   let agent: AgentAuthRow | null = null;
@@ -1344,6 +1480,7 @@ export async function postChatThreadMessage(
         emailDraftResult: null,
         progress: options.progress ?? null,
         linkPreviews: linkPreviews.length > 0 ? linkPreviews : null,
+        replyToMessageId,
         createdAt: now,
         updatedAt: now,
       })
@@ -1397,10 +1534,13 @@ export async function postChatThreadMessage(
     const mentions = mentionText
       ? await resolveChatMentionsInBody(workspaceId, mentionText)
       : [];
-    const message = toMessage(
-      messageRow!,
-      mentions,
-      attachments.length > 0 ? attachments : undefined,
+    const message = await withReplyPreview(
+      workspaceId,
+      toMessage(
+        messageRow!,
+        mentions,
+        attachments.length > 0 ? attachments : undefined,
+      ),
     );
     publishShellMessageEvent({
       workspaceId,
@@ -1444,6 +1584,7 @@ export async function postChatThreadMessage(
       body: text,
       status: "done",
       linkPreviews: linkPreviews.length > 0 ? linkPreviews : null,
+      replyToMessageId,
       createdAt: now,
       updatedAt: now,
     })
@@ -1459,10 +1600,13 @@ export async function postChatThreadMessage(
   const mentions = text
     ? await resolveChatMentionsInBody(workspaceId, text)
     : [];
-  const userMessage = toMessage(
-    messageRow!,
-    mentions,
-    attachments.length > 0 ? attachments : undefined,
+  const userMessage = await withReplyPreview(
+    workspaceId,
+    toMessage(
+      messageRow!,
+      mentions,
+      attachments.length > 0 ? attachments : undefined,
+    ),
   );
 
   let thinking = false;
@@ -1724,7 +1868,10 @@ export async function updateChatThreadMessage(
     await listAttachmentsForMessages(workspaceId, [messageId])
   ).get(messageId);
   const mentions = await resolveChatMentionsInBody(workspaceId, updated.body);
-  const message = toMessage(updated, mentions, attachments);
+  const message = await withReplyPreview(
+    workspaceId,
+    toMessage(updated, mentions, attachments),
+  );
 
   publishShellMessageEvent({
     workspaceId,
@@ -1819,7 +1966,10 @@ export async function answerChatThreadMessageChoices(
     throw conflict("Choices already answered");
   }
 
-  const answeredMessage = toMessage(updatedRow);
+  const answeredMessage = await withReplyPreview(
+    workspaceId,
+    toMessage(updatedRow),
+  );
   const [threadRow] = await db
     .select({ agentId: chatThreads.agentId })
     .from(chatThreads)
@@ -1954,7 +2104,10 @@ export async function answerChatThreadMessageApproval(
       )
       .limit(1);
     if (!refreshed) throw notFound("Message");
-    const refreshedMessage = toMessage(refreshed);
+    const refreshedMessage = await withReplyPreview(
+      workspaceId,
+      toMessage(refreshed),
+    );
     const [threadRow] = await db
       .select({ agentId: chatThreads.agentId })
       .from(chatThreads)
@@ -2002,7 +2155,10 @@ export async function answerChatThreadMessageApproval(
     throw conflict("Approval already answered");
   }
 
-  const answeredMessage = toMessage(updatedRow);
+  const answeredMessage = await withReplyPreview(
+    workspaceId,
+    toMessage(updatedRow),
+  );
   const [threadRow] = await db
     .select({ agentId: chatThreads.agentId })
     .from(chatThreads)
@@ -2104,7 +2260,10 @@ export async function answerChatThreadMessageForm(
     throw conflict("Form already answered");
   }
 
-  const answeredMessage = toMessage(updatedRow);
+  const answeredMessage = await withReplyPreview(
+    workspaceId,
+    toMessage(updatedRow),
+  );
   const [threadRow] = await db
     .select({ agentId: chatThreads.agentId })
     .from(chatThreads)
@@ -2226,7 +2385,10 @@ export async function answerChatThreadMessageEmailDraft(
     throw conflict("Email draft already handled");
   }
 
-  const answeredMessage = toMessage(updatedRow);
+  const answeredMessage = await withReplyPreview(
+    workspaceId,
+    toMessage(updatedRow),
+  );
   const [threadRow] = await db
     .select({ agentId: chatThreads.agentId })
     .from(chatThreads)

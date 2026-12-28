@@ -3907,6 +3907,10 @@ export const chatThreadMessages = pgTable(
     speakerKind: text("speaker_kind").notNull().default("user"),
     /** Rendered entity display cards; null when the message has none. */
     cards: jsonb("cards").$type<unknown[] | null>(),
+    /** Emoji reactions on this message; null when none. */
+    reactions: jsonb("reactions").$type<unknown[] | null>(),
+    /** Message this one replies to (quoted reply). Null when not a reply. */
+    replyToMessageId: text("reply_to_message_id"),
     /** firm_chat | grok_handoff | proactive_routine */
     source: text("source").notNull().default("firm_chat"),
     /**

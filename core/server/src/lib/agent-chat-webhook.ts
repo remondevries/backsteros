@@ -192,6 +192,14 @@ export type AgentChatWebhookProgress = {
   detail?: string;
 };
 
+export type AgentChatWebhookReaction = {
+  emoji: string;
+  actorKey: string;
+  actorKind: "user" | "agent";
+  actorName?: string | null;
+  createdAt: string;
+};
+
 export type AgentChatWebhookMessage = {
   id: string;
   role: "user" | "assistant" | "system";
@@ -217,6 +225,17 @@ export type AgentChatWebhookMessage = {
   attachments?: AgentChatWebhookAttachment[];
   /** Server-resolved URL previews for links in `text`. */
   linkPreviews?: AgentChatWebhookLinkPreview[];
+  /** Emoji reactions on this message. */
+  reactions?: AgentChatWebhookReaction[];
+  /** Message this one replies to (quoted reply). */
+  replyToMessageId?: string;
+  /** Preview of the replied-to message (author + truncated body). */
+  replyTo?: {
+    id: string;
+    authorName: string | null;
+    speakerKind: string | null;
+    body: string;
+  } | null;
 };
 
 /**

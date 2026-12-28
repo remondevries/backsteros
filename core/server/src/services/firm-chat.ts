@@ -24,7 +24,18 @@ import {
 } from "../db/schema.js";
 import { newId } from "../lib/crypto.js";
 import { publishChatThreadMessageWorkspaceUpdated } from "../lib/workspace-events.js";
-import { toMessage, toThread } from "./agent-chat.js";
+import {
+  attachReplyPreviews,
+  parseReactionsColumn,
+  resolveReplyToMessageId,
+  toMessage,
+  toThread,
+  withReplyPreview,
+} from "./agent-chat.js";
+import {
+  linkAttachmentsToMessage,
+  listAttachmentsForMessages,
+} from "./chat-attachments.js";
 import {
   fireFirmChatMessagePush,
   firmChatPushPayload,
@@ -372,7 +383,13 @@ export async function updateFirmChatThread(
 export async function listFirmChatMessages(
   workspaceId: string,
   threadId: string,
-  input: { limit?: number; cursor?: string; context?: FirmChatMessageContext },
+  input: {
+    limit?: number;
+    cursor?: string;
+    context?: FirmChatMessageContext;
+    /** Case-insensitive search across the thread transcript (body, author name). */
+    q?: string;
+  },
 ): Promise<{
   messages: ChatThreadMessage[];
   nextCursor: string | null;
@@ -387,7 +404,12 @@ export async function listFirmChatMessages(
     .limit(1);
   if (!thread) return null;
 
-  const limit = clampLimit(input.limit, DEFAULT_MESSAGE_LIMIT, MAX_MESSAGE_LIMIT);
+  const q = input.q?.trim();
+  const limit = clampLimit(
+    input.limit,
+    q ? MAX_MESSAGE_LIMIT : DEFAULT_MESSAGE_LIMIT,
+    MAX_MESSAGE_LIMIT,
+  );
   const cursor = decodeCursor(input.cursor);
   const conditions = [
     eq(chatThreadMessages.workspaceId, workspaceId),
@@ -397,6 +419,15 @@ export async function listFirmChatMessages(
   if (input.context) {
     const match = contextCondition(input.context);
     if (match) conditions.push(match);
+  }
+  if (q) {
+    const pattern = `%${q.replace(/[%_\\]/g, "\\$&")}%`;
+    conditions.push(
+      or(
+        sql`${chatThreadMessages.body} ILIKE ${pattern} ESCAPE '\\'`,
+        sql`${chatThreadMessages.authorName} ILIKE ${pattern} ESCAPE '\\'`,
+      )!,
+    );
   }
   if (cursor) {
     conditions.push(
@@ -420,8 +451,17 @@ export async function listFirmChatMessages(
   const page = newestFirst.slice(0, limit);
   const oldest = page[page.length - 1];
   const chronological = page.slice().reverse();
+  const attachmentMap = await listAttachmentsForMessages(
+    workspaceId,
+    chronological.map((row) => row.id),
+  );
   return {
-    messages: chronological.map((row) => toMessage(row)),
+    messages: await attachReplyPreviews(
+      workspaceId,
+      chronological.map((row) =>
+        toMessage(row, undefined, attachmentMap.get(row.id)),
+      ),
+    ),
     hasMore: newestFirst.length > limit,
     nextCursor:
       newestFirst.length > limit && oldest
@@ -456,12 +496,24 @@ export async function postFirmChatMessage(
     authorContactId: string | null;
     authorName: string | null;
     recipient?: FirmChatMessageRecipient | null;
+    replyToMessageId?: string | null;
+    attachmentIds?: string[];
   },
 ): Promise<CreateChatThreadMessageResult> {
   const thread = await loadFirmThread(workspaceId, threadId);
+  const replyToMessageId = await resolveReplyToMessageId(
+    workspaceId,
+    threadId,
+    input.replyToMessageId,
+  );
   const text = input.body.trim();
-  if (!text && !(input.cards && input.cards.length > 0)) {
-    throw httpError(400, "Message body or cards are required");
+  const attachmentIds = input.attachmentIds ?? [];
+  if (
+    !text &&
+    !(input.cards && input.cards.length > 0) &&
+    attachmentIds.length === 0
+  ) {
+    throw httpError(400, "Message body, attachments, or cards are required");
   }
 
   const now = new Date();
@@ -484,6 +536,7 @@ export async function postFirmChatMessage(
       authorContactId: input.authorContactId,
       authorName: input.authorName,
       ...recipientColumns(input.recipient),
+      replyToMessageId,
       body: text,
       status: "done",
       readAt:
@@ -497,13 +550,23 @@ export async function postFirmChatMessage(
     })
     .returning();
 
+  const attachments = await linkAttachmentsToMessage(
+    workspaceId,
+    threadId,
+    messageRow!.id,
+    attachmentIds,
+  );
+
   const [updatedThread] = await db
     .update(chatThreads)
     .set({ updatedAt: now })
     .where(eq(chatThreads.id, threadId))
     .returning();
 
-  const message = toMessage(messageRow!);
+  const message = await withReplyPreview(
+    workspaceId,
+    toMessage(messageRow!, undefined, attachments),
+  );
   publishChatThreadMessageWorkspaceUpdated(workspaceId, threadId, {
     projectId: thread.projectId,
   });
@@ -521,7 +584,13 @@ export async function postFirmChatMessage(
         threadId,
         projectId: thread.projectId,
         authorName: input.authorName,
-        body: message.body,
+        body:
+          message.body ||
+          (attachments.length === 1
+            ? `Attached ${attachments[0]!.filename}`
+            : attachments.length > 1
+              ? `Attached ${attachments.length} files`
+              : ""),
       }),
     );
   }
@@ -688,7 +757,99 @@ export async function updateFirmChatMessageRecipient(
   publishChatThreadMessageWorkspaceUpdated(workspaceId, threadId, {
     projectId: thread.projectId,
   });
-  return toMessage(updated!);
+  const attachments = (
+    await listAttachmentsForMessages(workspaceId, [messageId])
+  ).get(messageId);
+  return withReplyPreview(
+    workspaceId,
+    toMessage(updated!, undefined, attachments),
+  );
+}
+
+export async function toggleFirmChatMessageReaction(
+  workspaceId: string,
+  threadId: string,
+  messageId: string,
+  input: {
+    emoji: string;
+    actorKey: string;
+    actorKind: "user" | "agent";
+    actorName?: string | null;
+    apiKeyId?: string | null;
+  },
+): Promise<ChatThreadMessage> {
+  const emoji = input.emoji.trim();
+  if (!emoji) throw httpError(400, "Emoji is required");
+  const [thread] = await db
+    .select({ id: chatThreads.id, projectId: chatThreads.projectId })
+    .from(chatThreads)
+    .where(
+      and(eq(chatThreads.workspaceId, workspaceId), eq(chatThreads.id, threadId)),
+    )
+    .limit(1);
+  if (!thread) throw httpError(404, "Thread not found");
+
+  const [existing] = await db
+    .select()
+    .from(chatThreadMessages)
+    .where(
+      and(
+        eq(chatThreadMessages.workspaceId, workspaceId),
+        eq(chatThreadMessages.threadId, threadId),
+        eq(chatThreadMessages.id, messageId),
+        isNull(chatThreadMessages.deletedAt),
+      ),
+    )
+    .limit(1);
+  if (!existing) throw httpError(404, "Message not found");
+
+  let actorName = input.actorName?.trim() || null;
+  if (input.actorKind === "agent" && !actorName && input.apiKeyId) {
+    try {
+      const agent = await resolveAgentForApiKey(workspaceId, input.apiKeyId);
+      actorName = agent.name?.trim() || null;
+    } catch {
+      /* agent record lookup is best-effort */
+    }
+  }
+  const current = parseReactionsColumn(existing.reactions) ?? [];
+  const existsIdx = current.findIndex(
+    (r) => r.emoji === emoji && r.actorKey === input.actorKey,
+  );
+  const now = new Date();
+  const next =
+    existsIdx >= 0
+      ? [...current.slice(0, existsIdx), ...current.slice(existsIdx + 1)]
+      : [
+          ...current,
+          {
+            emoji,
+            actorKey: input.actorKey,
+            actorKind: input.actorKind,
+            actorName,
+            createdAt: now.toISOString(),
+          },
+        ];
+
+  const [updated] = await db
+    .update(chatThreadMessages)
+    .set({
+      reactions: next.length > 0 ? next : null,
+      updatedAt: now,
+    })
+    .where(eq(chatThreadMessages.id, messageId))
+    .returning();
+
+  publishChatThreadMessageWorkspaceUpdated(workspaceId, threadId, {
+    projectId: thread.projectId,
+  });
+  const attachments = (
+    await listAttachmentsForMessages(workspaceId, [messageId])
+  ).get(messageId);
+  return withReplyPreview(
+    workspaceId,
+    toMessage(updated!, undefined, attachments),
+  );
 }
 
 function snippetFor(body: string, q: string): string | null {

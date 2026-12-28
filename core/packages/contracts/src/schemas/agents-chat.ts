@@ -813,6 +813,30 @@ export const chatThreadLinkPreviewSchema = z.object({
   imageUrl: z.string().nullable().optional(),
 });
 
+export const chatThreadMessageReactionActorKindSchema = z.enum([
+  "user",
+  "agent",
+]);
+
+export const chatThreadMessageReactionSchema = z.object({
+  emoji: z.string().trim().min(1).max(32),
+  actorKey: z.string().trim().min(1).max(120),
+  actorKind: chatThreadMessageReactionActorKindSchema,
+  actorName: z.string().trim().max(120).nullable().optional(),
+  createdAt: z.string().datetime(),
+});
+
+export const toggleChatThreadMessageReactionInputSchema = z.object({
+  emoji: z.string().trim().min(1).max(32),
+});
+
+export const chatThreadMessageReplyPreviewSchema = z.object({
+  id: z.string(),
+  authorName: z.string().nullable(),
+  speakerKind: z.string().nullable(),
+  body: z.string(),
+});
+
 export const chatThreadMessageSchema = z.object({
   id: z.string(),
   threadId: z.string(),
@@ -856,6 +880,11 @@ export const chatThreadMessageSchema = z.object({
   recipientId: z.string().nullable().optional(),
   recipientName: z.string().nullable().optional(),
   readAt: z.string().datetime().nullable().optional(),
+  reactions: z.array(chatThreadMessageReactionSchema).optional(),
+  /** Message this one replies to (quoted reply). */
+  replyToMessageId: z.string().nullable().optional(),
+  /** Resolved preview of the replied-to message; null when it no longer exists. */
+  replyTo: chatThreadMessageReplyPreviewSchema.nullable().optional(),
 });
 
 export const chatThreadSchema = z.object({
@@ -963,6 +992,10 @@ export const createFirmChatMessageInputSchema = z
     recipientKind: chatThreadMessageRecipientKindSchema.optional(),
     recipientId: recipientIdSchema.optional(),
     recipientName: recipientNameSchema.optional(),
+    /** Reply to this message in the same thread (quoted reply). */
+    replyToMessageId: z.string().trim().min(1).max(120).nullable().optional(),
+    /** Previously uploaded attachment ids to attach to this message (max 20). */
+    attachmentIds: z.array(z.string().trim().min(1)).max(20).optional(),
   })
   .superRefine(refineRecipient);
 
@@ -1063,6 +1096,8 @@ export const createChatThreadMessageInputSchema = z
     speakerKind: chatThreadMessageSpeakerKindSchema.optional(),
     source: chatThreadMessageSourceSchema.optional(),
     cards: chatThreadMessageCardsSchema.optional(),
+    /** Reply to this message in the same thread (quoted reply). */
+    replyToMessageId: z.string().trim().min(1).max(120).nullable().optional(),
   })
   .superRefine((value, ctx) => {
     const hasBody = value.body.trim().length > 0;
@@ -1384,6 +1419,18 @@ export type ChatThreadAttachmentKind = z.infer<
 >;
 export type ChatThreadAttachment = z.infer<typeof chatThreadAttachmentSchema>;
 export type ChatThreadLinkPreview = z.infer<typeof chatThreadLinkPreviewSchema>;
+export type ChatThreadMessageReactionActorKind = z.infer<
+  typeof chatThreadMessageReactionActorKindSchema
+>;
+export type ChatThreadMessageReaction = z.infer<
+  typeof chatThreadMessageReactionSchema
+>;
+export type ToggleChatThreadMessageReactionInput = z.infer<
+  typeof toggleChatThreadMessageReactionInputSchema
+>;
+export type ChatThreadMessageReplyPreview = z.infer<
+  typeof chatThreadMessageReplyPreviewSchema
+>;
 export type ChatThreadMessage = z.infer<typeof chatThreadMessageSchema>;
 export type UploadChatThreadAttachmentResult = z.infer<
   typeof uploadChatThreadAttachmentResultSchema

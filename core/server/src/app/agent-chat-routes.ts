@@ -13,6 +13,7 @@ import {
   markChatThreadMessagesReadInputSchema,
   createFirmChatMessageInputSchema,
   updateFirmChatMessageRecipientInputSchema,
+  toggleChatThreadMessageReactionInputSchema,
   proactiveChatMessageInputSchema,
   updateChatThreadAgentStatusInputSchema,
   updateChatThreadMessageInputSchema,
@@ -267,6 +268,7 @@ export function registerAgentChatRoutes(app: Hono) {
           speakerKind: parsed.data.speakerKind,
           source: parsed.data.source,
           cards: parsed.data.cards,
+          replyToMessageId: parsed.data.replyToMessageId ?? null,
         },
       );
       return c.json(result, 201);
@@ -314,6 +316,7 @@ export function registerAgentChatRoutes(app: Hono) {
         bytes,
         filename,
         c.req.header("Content-Type"),
+        asAgent ? (auth.apiKeyId ?? null) : null,
       );
       return c.json(attachment, 201);
     } catch (error) {
@@ -331,11 +334,22 @@ export function registerAgentChatRoutes(app: Hono) {
       if (!canReadChat(auth) && !canWriteAgentReply(auth)) {
         return c.json(forbidden(), 403);
       }
-      const result = await chatAttachments.getChatThreadAttachmentBytes(
-        auth.workspaceId,
-        c.req.param("threadId"),
-        c.req.param("attachmentId"),
-      );
+      let result: Awaited<
+        ReturnType<typeof chatAttachments.getChatThreadAttachmentBytes>
+      >;
+      try {
+        result = await chatAttachments.getChatThreadAttachmentBytes(
+          auth.workspaceId,
+          c.req.param("threadId"),
+          c.req.param("attachmentId"),
+          isAgentPersonaAuth(auth) ? (auth.apiKeyId ?? null) : null,
+        );
+      } catch (error) {
+        const status = errorStatus(error);
+        const message =
+          error instanceof Error ? error.message : "Could not read attachment";
+        return c.json({ error: message, code: errorCode(status) }, status);
+      }
       if (!result) return c.json(notFound("Attachment"), 404);
       const { row, bytes } = result;
       const disposition =
@@ -693,6 +707,7 @@ export function registerAgentChatRoutes(app: Hono) {
         limit: limitRaw ? Number(limitRaw) : undefined,
         cursor: c.req.query("cursor")?.trim() || undefined,
         context,
+        q: c.req.query("q")?.trim().slice(0, 200) || undefined,
       },
     );
     if (!page) return c.json(notFound("Thread"), 404);
@@ -749,6 +764,8 @@ export function registerAgentChatRoutes(app: Hono) {
           cards: parsed.data.cards ?? null,
           authorContactId: auth.contactId ?? null,
           authorName,
+          replyToMessageId: parsed.data.replyToMessageId ?? null,
+          attachmentIds: parsed.data.attachmentIds,
           recipient: parsed.data.recipientKind
             ? {
                 recipientKind: parsed.data.recipientKind,
@@ -801,6 +818,49 @@ export function registerAgentChatRoutes(app: Hono) {
         const status = errorStatus(error);
         const message =
           error instanceof Error ? error.message : "Could not update recipient";
+        return c.json({ error: message, code: errorCode(status) }, status);
+      }
+    },
+  );
+
+  app.post(
+    "/api/v1/chat/threads/:threadId/messages/:messageId/reactions",
+    async (c) => {
+      const auth = getAuth(c);
+      const isAgent = canWriteAgentReply(auth);
+      const isOwner = canWriteUserMessage(auth);
+      if (!isOwner && !isAgent) return c.json(forbidden(), 403);
+      let body: unknown;
+      try {
+        body = await c.req.json();
+      } catch {
+        return c.json({ error: "Invalid JSON body", code: "bad_request" }, 400);
+      }
+      const parsed = toggleChatThreadMessageReactionInputSchema.safeParse(body);
+      if (!parsed.success) {
+        return c.json(
+          { error: "Invalid reaction payload", code: "bad_request" },
+          400,
+        );
+      }
+      try {
+        const message = await firmChat.toggleFirmChatMessageReaction(
+          auth.workspaceId,
+          c.req.param("threadId"),
+          c.req.param("messageId"),
+          {
+            emoji: parsed.data.emoji,
+            actorKey: isAgent ? `agent:${auth.apiKeyId ?? "bot"}` : "user",
+            actorKind: isAgent ? "agent" : "user",
+            actorName: isAgent ? null : "Remon",
+            apiKeyId: isAgent ? (auth.apiKeyId ?? null) : null,
+          },
+        );
+        return c.json(message);
+      } catch (error) {
+        const status = errorStatus(error);
+        const message =
+          error instanceof Error ? error.message : "Could not toggle reaction";
         return c.json({ error: message, code: errorCode(status) }, status);
       }
     },
