@@ -491,6 +491,9 @@ type MessageRow = {
   speakerKind?: string | null;
   cards?: unknown;
   source?: string | null;
+  recipientKind?: string | null;
+  recipientId?: string | null;
+  recipientName?: string | null;
   readAt?: Date | null;
   createdAt: Date;
   updatedAt: Date;
@@ -603,6 +606,14 @@ export function toMessage(
       row.source === "grok_handoff" || row.source === "proactive_routine"
         ? row.source
         : "firm_chat",
+    recipientKind:
+      row.recipientKind === "claude" ||
+      row.recipientKind === "webhook" ||
+      row.recipientKind === "user"
+        ? row.recipientKind
+        : null,
+    recipientId: row.recipientId ?? null,
+    recipientName: row.recipientName ?? null,
     readAt: row.readAt ? row.readAt.toISOString() : null,
   };
 }

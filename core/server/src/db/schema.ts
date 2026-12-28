@@ -3909,6 +3909,15 @@ export const chatThreadMessages = pgTable(
     cards: jsonb("cards").$type<unknown[] | null>(),
     /** firm_chat | grok_handoff | proactive_routine */
     source: text("source").notNull().default("firm_chat"),
+    /**
+     * Who this message was sent to. Null on rows written before recipients
+     * were stored. claude | webhook | user.
+     */
+    recipientKind: text("recipient_kind"),
+    /** Webhook id when `recipient_kind` is webhook. Null otherwise. */
+    recipientId: text("recipient_id"),
+    /** Display name of the recipient at send time. */
+    recipientName: text("recipient_name"),
     /** Null until the owner reads a proactive wake-up (or other unread row). */
     readAt: timestamp("read_at", { withTimezone: true }),
     /** Soft-delete — excluded from lists / DM last-assistant. */
@@ -3929,6 +3938,11 @@ export const chatThreadMessages = pgTable(
     index("chat_thread_messages_thread_unread_idx")
       .on(table.threadId, table.readAt)
       .where(sql`${table.deletedAt} is null and ${table.readAt} is null`),
+    index("chat_thread_messages_thread_recipient_idx").on(
+      table.threadId,
+      table.recipientKind,
+      table.recipientId,
+    ),
   ],
 );
 

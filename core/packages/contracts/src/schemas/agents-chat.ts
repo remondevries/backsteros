@@ -106,6 +106,50 @@ export const chatThreadMessageSourceSchema = z.enum([
   "proactive_routine",
 ]);
 
+/** Who a Firm chat message was sent to. Null on rows written before this. */
+export const chatThreadMessageRecipientKindSchema = z.enum([
+  "claude",
+  "webhook",
+  "user",
+]);
+
+const recipientIdSchema = z.string().trim().min(1).max(200);
+const recipientNameSchema = z.string().trim().min(1).max(200);
+
+function refineRecipient(
+  value: {
+    recipientKind?: "claude" | "webhook" | "user";
+    recipientId?: string;
+    recipientName?: string;
+  },
+  ctx: z.RefinementCtx,
+) {
+  if (!value.recipientKind) {
+    if (value.recipientId || value.recipientName) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "recipientKind is required when a recipient is set",
+        path: ["recipientKind"],
+      });
+    }
+    return;
+  }
+  if (value.recipientKind === "webhook" && !value.recipientId) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: "recipientId is required when recipientKind is webhook",
+      path: ["recipientId"],
+    });
+  }
+  if (value.recipientKind !== "webhook" && value.recipientId) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: "recipientId is only used when recipientKind is webhook",
+      path: ["recipientId"],
+    });
+  }
+}
+
 /** Rendered entity / interactive cards stored with a Firm chat message. */
 export const chatThreadMessageCardsSchema = z
   .array(z.record(z.string(), z.unknown()))
@@ -808,6 +852,9 @@ export const chatThreadMessageSchema = z.object({
   speakerKind: chatThreadMessageSpeakerKindSchema.optional(),
   cards: chatThreadMessageCardsSchema.nullable().optional(),
   source: chatThreadMessageSourceSchema.optional(),
+  recipientKind: chatThreadMessageRecipientKindSchema.nullable().optional(),
+  recipientId: z.string().nullable().optional(),
+  recipientName: z.string().nullable().optional(),
   readAt: z.string().datetime().nullable().optional(),
 });
 
@@ -906,13 +953,26 @@ export const markChatThreadMessagesReadResultSchema = z.object({
   unreadCount: z.number().int().nonnegative(),
 });
 
-export const createFirmChatMessageInputSchema = z.object({
-  body: z.string().trim().max(32_000).default(""),
-  speakerKind: chatThreadMessageSpeakerKindSchema.optional(),
-  source: chatThreadMessageSourceSchema.optional(),
-  cards: chatThreadMessageCardsSchema.optional(),
-  authorName: z.string().trim().min(1).max(200).optional(),
-});
+export const createFirmChatMessageInputSchema = z
+  .object({
+    body: z.string().trim().max(32_000).default(""),
+    speakerKind: chatThreadMessageSpeakerKindSchema.optional(),
+    source: chatThreadMessageSourceSchema.optional(),
+    cards: chatThreadMessageCardsSchema.optional(),
+    authorName: z.string().trim().min(1).max(200).optional(),
+    recipientKind: chatThreadMessageRecipientKindSchema.optional(),
+    recipientId: recipientIdSchema.optional(),
+    recipientName: recipientNameSchema.optional(),
+  })
+  .superRefine(refineRecipient);
+
+export const updateFirmChatMessageRecipientInputSchema = z
+  .object({
+    recipientKind: chatThreadMessageRecipientKindSchema,
+    recipientId: recipientIdSchema.optional(),
+    recipientName: recipientNameSchema.optional(),
+  })
+  .superRefine(refineRecipient);
 
 export const proactiveChatMessageInputSchema = z.object({
   body: z.string().trim().min(1).max(32_000),
@@ -1204,6 +1264,9 @@ export type ChatThreadMessageSpeakerKind = z.infer<
 >;
 export type ChatThreadMessageSource = z.infer<
   typeof chatThreadMessageSourceSchema
+>;
+export type ChatThreadMessageRecipientKind = z.infer<
+  typeof chatThreadMessageRecipientKindSchema
 >;
 export type GetOrCreateFirmChatThreadInput = z.infer<
   typeof getOrCreateFirmChatThreadInputSchema

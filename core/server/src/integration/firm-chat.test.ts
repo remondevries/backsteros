@@ -341,7 +341,112 @@ test("OS-222 Firm chat: schema, pagination, proactive wake, search, push", async
       ),
     );
   assert.equal(stored?.source, "proactive_routine");
+  assert.equal(stored?.recipientKind, "user");
   assert.ok(stored?.readAt);
+
+  const toSander = await json(
+    app,
+    `/api/v1/chat/firm/threads/${globalId}/messages`,
+    ownerSecret,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        body: "Can you check the Firm chat filter?",
+        speakerKind: "user",
+        recipientKind: "webhook",
+        recipientId: "webhook-sander",
+        recipientName: "Sander",
+      }),
+    },
+  );
+  assert.equal(toSander.status, 201);
+  const sanderUser = toSander.body?.message as Record<string, unknown>;
+  assert.equal(sanderUser.recipientKind, "webhook");
+  assert.equal(sanderUser.recipientId, "webhook-sander");
+  assert.equal(sanderUser.recipientName, "Sander");
+
+  const sanderReply = await json(
+    app,
+    `/api/v1/chat/firm/threads/${globalId}/messages`,
+    ownerSecret,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        body: "The filter is ready.",
+        speakerKind: "claude",
+        source: "grok_handoff",
+        authorName: "Sander",
+        recipientKind: "user",
+      }),
+    },
+  );
+  assert.equal(sanderReply.status, 201);
+  assert.equal(
+    (sanderReply.body?.message as Record<string, unknown>).readAt,
+    null,
+  );
+
+  const toClaude = await json(
+    app,
+    `/api/v1/chat/firm/threads/${globalId}/messages`,
+    ownerSecret,
+    {
+      method: "POST",
+      body: JSON.stringify({
+        body: "Ask Claude directly.",
+        speakerKind: "user",
+        recipientKind: "claude",
+        recipientName: "Claude",
+      }),
+    },
+  );
+  assert.equal(toClaude.status, 201);
+  const claudeUserId = String(
+    (toClaude.body?.message as Record<string, unknown>).id,
+  );
+
+  const retagged = await json(
+    app,
+    `/api/v1/chat/firm/threads/${globalId}/messages/${claudeUserId}`,
+    ownerSecret,
+    {
+      method: "PATCH",
+      body: JSON.stringify({
+        recipientKind: "webhook",
+        recipientId: "webhook-sander",
+        recipientName: "Sander",
+      }),
+    },
+  );
+  assert.equal(retagged.status, 200);
+  assert.equal(retagged.body?.recipientId, "webhook-sander");
+
+  const sanderPage = await json(
+    app,
+    `/api/v1/chat/firm/threads/${globalId}/messages?contextKind=webhook&contextId=webhook-sander&contextName=Sander`,
+    ownerSecret,
+  );
+  assert.equal(sanderPage.status, 200);
+  const sanderBodies = (
+    sanderPage.body?.messages as Array<Record<string, unknown>>
+  ).map((message) => message.body);
+  assert.ok(sanderBodies.includes("Can you check the Firm chat filter?"));
+  assert.ok(sanderBodies.includes("The filter is ready."));
+  assert.ok(sanderBodies.includes("Ask Claude directly."));
+  assert.equal(sanderBodies.includes("Yes — search is on the global thread."), false);
+
+  const claudePage = await json(
+    app,
+    `/api/v1/chat/firm/threads/${globalId}/messages?contextKind=claude`,
+    ownerSecret,
+  );
+  assert.equal(claudePage.status, 200);
+  const claudeBodies = (
+    claudePage.body?.messages as Array<Record<string, unknown>>
+  ).map((message) => message.body);
+  assert.ok(claudeBodies.includes("Yes — search is on the global thread."));
+  assert.equal(claudeBodies.includes("The filter is ready."), false);
+  assert.equal(claudeBodies.includes("Ask Claude directly."), false);
 
   const dmList = await json(app, "/api/v1/chat/threads", ownerSecret);
   assert.equal(dmList.status, 200);

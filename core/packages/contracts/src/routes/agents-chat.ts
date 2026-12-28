@@ -14,6 +14,7 @@ import {
   updateChatThreadMessageInputSchema,
   updateChatThreadMessageResultSchema,
   chatThreadMessagesListSchema,
+  chatThreadMessageSchema,
   chatThreadSchema,
   chatThreadWithMessagesSchema,
   chatThreadsListSchema,
@@ -33,6 +34,7 @@ import {
   markChatThreadMessagesReadInputSchema,
   markChatThreadMessagesReadResultSchema,
   createFirmChatMessageInputSchema,
+  updateFirmChatMessageRecipientInputSchema,
   proactiveChatMessageInputSchema,
   chatMessageSearchResultSchema,
 } from "../schemas.js";
@@ -387,9 +389,14 @@ export const agentsChatRoutes: AppRouter = c.router({
     query: z.object({
       limit: z.coerce.number().int().min(1).max(100).optional(),
       cursor: z.string().optional(),
+      contextKind: z.enum(["claude", "webhook"]).optional(),
+      contextId: z.string().optional(),
+      contextContactId: z.string().optional(),
+      contextName: z.string().optional(),
     }),
     responses: {
       200: chatThreadMessagesListSchema,
+      400: badRequestSchema,
       401: errorSchema,
       403: errorSchema,
       404: errorSchema,
@@ -409,6 +416,23 @@ export const agentsChatRoutes: AppRouter = c.router({
       404: errorSchema,
     },
     summary: "Post a Firm chat message and emit a live workspace push event",
+  },
+  updateFirmChatMessageRecipient: {
+    method: "PATCH",
+    path: "/api/v1/chat/firm/threads/:threadId/messages/:messageId",
+    pathParams: z.object({
+      threadId: z.string(),
+      messageId: z.string(),
+    }),
+    body: updateFirmChatMessageRecipientInputSchema,
+    responses: {
+      200: chatThreadMessageSchema,
+      400: badRequestSchema,
+      401: errorSchema,
+      403: errorSchema,
+      404: errorSchema,
+    },
+    summary: "Set who a Firm chat user message was sent to",
   },
   markChatThreadMessagesRead: {
     method: "POST",

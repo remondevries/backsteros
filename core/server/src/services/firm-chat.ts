@@ -8,6 +8,7 @@ import type {
   ChatMessageSearchHit,
   ChatThread,
   ChatThreadMessage,
+  ChatThreadMessageRecipientKind,
   ChatThreadMessageSource,
   ChatThreadMessageSpeakerKind,
   CreateChatThreadMessageResult,
@@ -33,6 +34,78 @@ import {
 const DEFAULT_THREAD_LIMIT = 30;
 const DEFAULT_MESSAGE_LIMIT = 50;
 const MAX_MESSAGE_LIMIT = 100;
+
+export type FirmChatMessageRecipient = {
+  recipientKind: ChatThreadMessageRecipientKind;
+  recipientId?: string | null;
+  recipientName?: string | null;
+};
+
+export type FirmChatMessageContext =
+  | { kind: "claude" }
+  | {
+      kind: "webhook";
+      id: string;
+      contactId?: string | null;
+      name?: string | null;
+    };
+
+function recipientColumns(input?: FirmChatMessageRecipient | null) {
+  if (!input) {
+    return {
+      recipientKind: null,
+      recipientId: null,
+      recipientName: null,
+    };
+  }
+  return {
+    recipientKind: input.recipientKind,
+    recipientId:
+      input.recipientKind === "webhook" ? input.recipientId?.trim() || null : null,
+    recipientName: input.recipientName?.trim() || null,
+  };
+}
+
+function contextCondition(context: FirmChatMessageContext) {
+  if (context.kind === "claude") {
+    return or(
+      and(
+        eq(chatThreadMessages.speakerKind, "user"),
+        eq(chatThreadMessages.recipientKind, "claude"),
+      ),
+      and(
+        eq(chatThreadMessages.speakerKind, "claude"),
+        eq(chatThreadMessages.source, "firm_chat"),
+      ),
+    );
+  }
+  const authorMatches = [];
+  const contactId = context.contactId?.trim();
+  const name = context.name?.trim();
+  if (contactId) {
+    authorMatches.push(eq(chatThreadMessages.authorContactId, contactId));
+  }
+  if (name) {
+    authorMatches.push(
+      sql`lower(${chatThreadMessages.authorName}) = ${name.toLowerCase()}`,
+    );
+  }
+  return or(
+    and(
+      eq(chatThreadMessages.speakerKind, "user"),
+      eq(chatThreadMessages.recipientKind, "webhook"),
+      eq(chatThreadMessages.recipientId, context.id),
+    ),
+    and(
+      or(
+        eq(chatThreadMessages.source, "grok_handoff"),
+        eq(chatThreadMessages.source, "proactive_routine"),
+        eq(chatThreadMessages.speakerKind, "agent"),
+      ),
+      authorMatches.length > 0 ? or(...authorMatches) : sql`false`,
+    ),
+  );
+}
 
 function httpError(status: number, message: string): Error {
   return Object.assign(new Error(message), { status });
@@ -299,7 +372,7 @@ export async function updateFirmChatThread(
 export async function listFirmChatMessages(
   workspaceId: string,
   threadId: string,
-  input: { limit?: number; cursor?: string },
+  input: { limit?: number; cursor?: string; context?: FirmChatMessageContext },
 ): Promise<{
   messages: ChatThreadMessage[];
   nextCursor: string | null;
@@ -321,6 +394,10 @@ export async function listFirmChatMessages(
     eq(chatThreadMessages.threadId, threadId),
     isNull(chatThreadMessages.deletedAt),
   ];
+  if (input.context) {
+    const match = contextCondition(input.context);
+    if (match) conditions.push(match);
+  }
   if (cursor) {
     conditions.push(
       or(
@@ -378,6 +455,7 @@ export async function postFirmChatMessage(
     cards?: Record<string, unknown>[] | null;
     authorContactId: string | null;
     authorName: string | null;
+    recipient?: FirmChatMessageRecipient | null;
   },
 ): Promise<CreateChatThreadMessageResult> {
   const thread = await loadFirmThread(workspaceId, threadId);
@@ -405,9 +483,15 @@ export async function postFirmChatMessage(
       cards: input.cards ?? null,
       authorContactId: input.authorContactId,
       authorName: input.authorName,
+      ...recipientColumns(input.recipient),
       body: text,
       status: "done",
-      readAt: input.source === "proactive_routine" ? null : now,
+      readAt:
+        input.source === "proactive_routine" ||
+        input.source === "grok_handoff" ||
+        input.speakerKind === "agent"
+          ? null
+          : now,
       createdAt: now,
       updatedAt: now,
     })
@@ -562,7 +646,49 @@ export async function postProactiveChatMessage(
     cards: input.cards ?? null,
     authorContactId,
     authorName,
+    recipient: { recipientKind: "user" },
   });
+}
+
+export async function updateFirmChatMessageRecipient(
+  workspaceId: string,
+  threadId: string,
+  messageId: string,
+  recipient: FirmChatMessageRecipient,
+): Promise<ChatThreadMessage> {
+  const thread = await loadFirmThread(workspaceId, threadId);
+  const [existing] = await db
+    .select()
+    .from(chatThreadMessages)
+    .where(
+      and(
+        eq(chatThreadMessages.workspaceId, workspaceId),
+        eq(chatThreadMessages.threadId, threadId),
+        eq(chatThreadMessages.id, messageId),
+        isNull(chatThreadMessages.deletedAt),
+      ),
+    )
+    .limit(1);
+  if (!existing) throw httpError(404, "Message not found");
+  if (existing.speakerKind !== "user" && existing.role !== "user") {
+    throw httpError(400, "Only a user message can change its recipient");
+  }
+  const columns = recipientColumns(recipient);
+  if (columns.recipientKind === "webhook" && !columns.recipientId) {
+    throw httpError(400, "recipientId is required when recipientKind is webhook");
+  }
+  const [updated] = await db
+    .update(chatThreadMessages)
+    .set({
+      ...columns,
+      updatedAt: new Date(),
+    })
+    .where(eq(chatThreadMessages.id, messageId))
+    .returning();
+  publishChatThreadMessageWorkspaceUpdated(workspaceId, threadId, {
+    projectId: thread.projectId,
+  });
+  return toMessage(updated!);
 }
 
 function snippetFor(body: string, q: string): string | null {

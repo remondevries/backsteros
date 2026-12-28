@@ -12,6 +12,7 @@ import {
   updateFirmChatThreadInputSchema,
   markChatThreadMessagesReadInputSchema,
   createFirmChatMessageInputSchema,
+  updateFirmChatMessageRecipientInputSchema,
   proactiveChatMessageInputSchema,
   updateChatThreadAgentStatusInputSchema,
   updateChatThreadMessageInputSchema,
@@ -661,12 +662,37 @@ export function registerAgentChatRoutes(app: Hono) {
     const auth = getAuth(c);
     if (!canReadChat(auth)) return c.json(forbidden(), 403);
     const limitRaw = c.req.query("limit");
+    const contextKind = c.req.query("contextKind")?.trim();
+    let context: firmChat.FirmChatMessageContext | undefined;
+    if (contextKind === "claude") {
+      context = { kind: "claude" };
+    } else if (contextKind === "webhook") {
+      const contextId = c.req.query("contextId")?.trim();
+      if (!contextId) {
+        return c.json(
+          { error: "contextId is required", code: "bad_request" },
+          400,
+        );
+      }
+      context = {
+        kind: "webhook",
+        id: contextId,
+        contactId: c.req.query("contextContactId")?.trim() || null,
+        name: c.req.query("contextName")?.trim() || null,
+      };
+    } else if (contextKind) {
+      return c.json(
+        { error: "contextKind must be claude or webhook", code: "bad_request" },
+        400,
+      );
+    }
     const page = await firmChat.listFirmChatMessages(
       auth.workspaceId,
       c.req.param("threadId"),
       {
         limit: limitRaw ? Number(limitRaw) : undefined,
         cursor: c.req.query("cursor")?.trim() || undefined,
+        context,
       },
     );
     if (!page) return c.json(notFound("Thread"), 404);
@@ -723,6 +749,13 @@ export function registerAgentChatRoutes(app: Hono) {
           cards: parsed.data.cards ?? null,
           authorContactId: auth.contactId ?? null,
           authorName,
+          recipient: parsed.data.recipientKind
+            ? {
+                recipientKind: parsed.data.recipientKind,
+                recipientId: parsed.data.recipientId ?? null,
+                recipientName: parsed.data.recipientName ?? null,
+              }
+            : null,
         },
       );
       return c.json(result, 201);
@@ -733,6 +766,45 @@ export function registerAgentChatRoutes(app: Hono) {
       return c.json({ error: message, code: errorCode(status) }, status);
     }
   });
+
+  app.patch(
+    "/api/v1/chat/firm/threads/:threadId/messages/:messageId",
+    async (c) => {
+      const auth = getAuth(c);
+      if (!canWriteUserMessage(auth)) return c.json(forbidden(), 403);
+      let body: unknown;
+      try {
+        body = await c.req.json();
+      } catch {
+        return c.json({ error: "Invalid JSON body", code: "bad_request" }, 400);
+      }
+      const parsed = updateFirmChatMessageRecipientInputSchema.safeParse(body);
+      if (!parsed.success) {
+        return c.json(
+          { error: "Invalid recipient payload", code: "bad_request" },
+          400,
+        );
+      }
+      try {
+        const message = await firmChat.updateFirmChatMessageRecipient(
+          auth.workspaceId,
+          c.req.param("threadId"),
+          c.req.param("messageId"),
+          {
+            recipientKind: parsed.data.recipientKind,
+            recipientId: parsed.data.recipientId ?? null,
+            recipientName: parsed.data.recipientName ?? null,
+          },
+        );
+        return c.json(message);
+      } catch (error) {
+        const status = errorStatus(error);
+        const message =
+          error instanceof Error ? error.message : "Could not update recipient";
+        return c.json({ error: message, code: errorCode(status) }, status);
+      }
+    },
+  );
 
   app.post("/api/v1/chat/threads/:threadId/messages/read", async (c) => {
     const auth = getAuth(c);
