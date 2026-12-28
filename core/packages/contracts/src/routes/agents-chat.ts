@@ -437,6 +437,21 @@ export const agentsChatRoutes: AppRouter = c.router({
     },
     summary: "Set who a Firm chat user message was sent to",
   },
+  deleteFirmChatMessage: {
+    method: "DELETE",
+    path: "/api/v1/chat/firm/threads/:threadId/messages/:messageId",
+    pathParams: z.object({
+      threadId: z.string(),
+      messageId: z.string(),
+    }),
+    responses: {
+      204: z.void(),
+      401: errorSchema,
+      403: errorSchema,
+      404: errorSchema,
+    },
+    summary: "Soft-delete a specific Firm chat message and broadcast live workspace update",
+  },
   toggleChatThreadMessageReaction: {
     method: "POST",
     path: "/api/v1/chat/threads/:threadId/messages/:messageId/reactions",

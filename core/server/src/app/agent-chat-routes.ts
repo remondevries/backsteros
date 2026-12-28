@@ -823,6 +823,28 @@ export function registerAgentChatRoutes(app: Hono) {
     },
   );
 
+  app.delete(
+    "/api/v1/chat/firm/threads/:threadId/messages/:messageId",
+    async (c) => {
+      const auth = getAuth(c);
+      if (!canWriteUserMessage(auth)) return c.json(forbidden(), 403);
+      try {
+        const ok = await firmChat.deleteFirmChatMessage(
+          auth.workspaceId,
+          c.req.param("threadId"),
+          c.req.param("messageId"),
+        );
+        if (!ok) return c.json(notFound("Message"), 404);
+        return c.body(null, 204);
+      } catch (error) {
+        const status = errorStatus(error);
+        const message =
+          error instanceof Error ? error.message : "Could not delete message";
+        return c.json({ error: message, code: errorCode(status) }, status);
+      }
+    },
+  );
+
   app.post(
     "/api/v1/chat/threads/:threadId/messages/:messageId/reactions",
     async (c) => {

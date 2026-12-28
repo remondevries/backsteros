@@ -952,3 +952,29 @@ export async function searchFirmChatMessages(
         : null,
   };
 }
+
+export async function deleteFirmChatMessage(
+  workspaceId: string,
+  threadId: string,
+  messageId: string,
+): Promise<boolean> {
+  const thread = await loadFirmThread(workspaceId, threadId);
+  const now = new Date();
+  const [deleted] = await db
+    .update(chatThreadMessages)
+    .set({ deletedAt: now, updatedAt: now })
+    .where(
+      and(
+        eq(chatThreadMessages.workspaceId, workspaceId),
+        eq(chatThreadMessages.threadId, threadId),
+        eq(chatThreadMessages.id, messageId),
+        isNull(chatThreadMessages.deletedAt),
+      ),
+    )
+    .returning({ id: chatThreadMessages.id });
+  if (!deleted) return false;
+  publishChatThreadMessageWorkspaceUpdated(workspaceId, threadId, {
+    projectId: thread.projectId,
+  });
+  return true;
+}
