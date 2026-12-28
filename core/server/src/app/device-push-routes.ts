@@ -38,6 +38,7 @@ export function registerDevicePushRoutes(app: Hono) {
         platform: body.data.platform,
         token: body.data.token,
         deviceName: body.data.deviceName,
+        bundleId: body.data.bundleId,
       });
       return c.json({ ok: true as const });
     } catch (error) {

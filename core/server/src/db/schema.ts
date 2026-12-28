@@ -3169,6 +3169,8 @@ export const devicePushTokens = pgTable(
     platform: text("platform").notNull(),
     token: text("token").notNull(),
     deviceName: text("device_name"),
+    /** APNs topic for this token's app. Null = APNS_BUNDLE_ID (Firm iPhone). */
+    bundleId: text("bundle_id"),
     updatedAt: timestamp("updated_at", { withTimezone: true })
       .notNull()
       .defaultNow(),

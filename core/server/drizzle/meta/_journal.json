@@ -1681,6 +1681,13 @@
       "when": 1796855000000,
       "tag": "0238_firm_chat_threads",
       "breakpoints": true
+    },
+    {
+      "idx": 240,
+      "version": "7",
+      "when": 1796856000000,
+      "tag": "0239_device_push_tokens_bundle_id",
+      "breakpoints": true
     }
   ]
 }

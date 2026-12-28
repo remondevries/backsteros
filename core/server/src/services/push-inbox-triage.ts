@@ -57,9 +57,11 @@ export async function upsertDevicePushToken(input: {
   platform: string;
   token: string;
   deviceName?: string | null;
+  bundleId?: string | null;
 }) {
   const token = input.token.trim();
   if (!token) throw new Error("PUSH_TOKEN_REQUIRED");
+  const bundleId = input.bundleId?.trim() || null;
   const db = await getDb();
 
   const [existing] = await db
@@ -76,6 +78,8 @@ export async function upsertDevicePushToken(input: {
         userId: input.userId,
         platform: input.platform,
         deviceName: input.deviceName ?? null,
+        // Older clients omit bundleId; keep whatever the token registered with.
+        ...(bundleId ? { bundleId } : {}),
         updatedAt: new Date(),
       })
       .where(eq(devicePushTokens.id, existing.id))
@@ -92,6 +96,7 @@ export async function upsertDevicePushToken(input: {
       platform: input.platform,
       token,
       deviceName: input.deviceName ?? null,
+      bundleId,
     })
     .returning();
   return row ?? null;
@@ -180,7 +185,11 @@ export async function notifyWorkspacePush(
 
   const db = await getDb();
   const tokens = await db
-    .select({ token: devicePushTokens.token, platform: devicePushTokens.platform })
+    .select({
+      token: devicePushTokens.token,
+      platform: devicePushTokens.platform,
+      bundleId: devicePushTokens.bundleId,
+    })
     .from(devicePushTokens)
     .where(eq(devicePushTokens.workspaceId, workspaceId));
 
@@ -219,7 +228,10 @@ export async function notifyWorkspacePush(
               token: row.token,
               environment: route === "apns_sandbox" ? "sandbox" : "production",
               jwt,
-              bundleId: config.bundleId,
+              bundleId:
+                row.bundleId?.trim() ||
+                process.env.APNS_BUNDLE_ID?.trim() ||
+                "com.remondevries.firm.ios",
               alert: { title: payload.title, body: payload.body, data },
             });
             if (result.status >= 200 && result.status < 300) {

@@ -5,6 +5,8 @@ export const upsertDevicePushTokenSchema = z.object({
   platform: z.enum(["ios", "android", "web", "ios_apns", "ios_apns_sandbox"]),
   token: z.string().min(1),
   deviceName: z.string().max(255).optional(),
+  /** APNs topic (app bundle id), e.g. com.remondevries.firm.ipad. Omit to keep the stored value. */
+  bundleId: z.string().trim().min(1).max(255).optional(),
 });
 
 export const deleteDevicePushTokenSchema = z.object({

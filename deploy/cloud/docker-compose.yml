@@ -122,6 +122,11 @@ services:
       # code is 300; raise for multi-tab portal + concurrent clients.
       API_KEY_RATE_LIMIT_ENABLED: ${API_KEY_RATE_LIMIT_ENABLED:-1}
       API_KEY_RATE_LIMIT_RPM: ${API_KEY_RATE_LIMIT_RPM:-1500}
+      # Direct APNs for Firm iPhone push (FIR-5).
+      APNS_KEY_ID: ${APNS_KEY_ID:-}
+      APNS_TEAM_ID: ${APNS_TEAM_ID:-}
+      APNS_BUNDLE_ID: ${APNS_BUNDLE_ID:-}
+      APNS_PRIVATE_KEY: ${APNS_PRIVATE_KEY:-}
     ports:
       - "8788:8788"
     volumes:

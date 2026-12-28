@@ -833,6 +833,7 @@ export function registerLetterRoutes(app: Hono) {
           platform: body.platform,
           token: body.token,
           deviceName: body.deviceName,
+          bundleId: body.bundleId,
         });
         return c.json({ ok: true as const });
       } catch (error) {
