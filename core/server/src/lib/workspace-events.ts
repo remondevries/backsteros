@@ -6,7 +6,10 @@
  */
 import { SYNC_ENTITIES, type SyncEntity } from "./sync-constants.js";
 
-export type WorkspaceUpdatedKind = SyncEntity | "project_update";
+export type WorkspaceUpdatedKind =
+  | SyncEntity
+  | "project_update"
+  | "chat_thread_message";
 
 export type WorkspaceUpdatedOperation = "upsert" | "delete";
 
@@ -29,6 +32,7 @@ const listenersByWorkspace = new Map<string, Set<WorkspaceUpdatedListener>>();
 const WORKSPACE_UPDATED_KIND_SET = new Set<string>([
   ...SYNC_ENTITIES,
   "project_update",
+  "chat_thread_message",
 ]);
 
 export function isWorkspaceUpdatedKind(
@@ -103,6 +107,18 @@ export function publishTaskWorkspaceUpdated(
     projectId: input?.projectId ?? null,
     reason: input?.reason,
     operation: input?.operation ?? "upsert",
+  });
+}
+
+/** Tier C chat wake — not a PowerSync entity. entityId is the thread id. */
+export function publishChatThreadMessageWorkspaceUpdated(
+  workspaceId: string,
+  threadId: string,
+  input?: { projectId?: string | null },
+): void {
+  publishEntityWorkspaceUpdated(workspaceId, "chat_thread_message", threadId, {
+    projectId: input?.projectId ?? null,
+    reason: "comment",
   });
 }
 

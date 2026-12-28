@@ -1674,6 +1674,13 @@
       "when": 1796854000000,
       "tag": "0237_drop_project_lead_channel",
       "breakpoints": true
+    },
+    {
+      "idx": 239,
+      "version": "7",
+      "when": 1796855000000,
+      "tag": "0238_firm_chat_threads",
+      "breakpoints": true
     }
   ]
 }

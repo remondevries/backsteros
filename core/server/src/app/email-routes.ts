@@ -271,7 +271,10 @@ export function registerEmailRoutes(app: Hono) {
   /** Live entity hints for open shells (agent document writes → Tier D refetch). */
   app.get("/api/v1/workspace/events", async (c) => {
     const auth = getAuth(c);
-    if (!requireScope("documents:read")(auth)) {
+    if (
+      !requireScope("documents:read")(auth) &&
+      !requireScope("chat:read")(auth)
+    ) {
       return c.json(auth ? forbidden() : unauthorized(), auth ? 403 : 401);
     }
     const workspaceId = auth.workspaceId;

@@ -102,6 +102,7 @@ import {
   publishAgentShellChatMessage,
   publishAgentShellChatStatus,
 } from "../lib/agent-shell-chat-events.js";
+import { publishChatThreadMessageWorkspaceUpdated } from "../lib/workspace-events.js";
 
 const CONTEXT_MESSAGE_LIMIT = 10;
 /** Hard cap for DM thread list (OS-162 / audit #13). */
@@ -123,8 +124,11 @@ export function isChatThreadPendingReplyStale(
 type ChatThreadRow = {
   id: string;
   workspaceId: string;
-  agentId: string;
+  agentId: string | null;
   projectId: string | null;
+  scope?: string | null;
+  title?: string | null;
+  claudeSessionId?: string | null;
   pendingReplyAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
@@ -211,6 +215,25 @@ async function resolveAgentAllowedToWrite(
   thread: ChatThreadRow,
   apiKeyId: string,
 ): Promise<AgentAuthRow> {
+  if (!thread.agentId) {
+    const [agent] = await db
+      .select({
+        id: agents.id,
+        name: agents.name,
+        enabled: agents.enabled,
+        contactId: agents.contactId,
+        apiKeyId: agents.apiKeyId,
+        webhookUrl: agents.webhookUrl,
+        webhookSecretCiphertext: agents.webhookSecretCiphertext,
+      })
+      .from(agents)
+      .where(
+        and(eq(agents.workspaceId, workspaceId), eq(agents.apiKeyId, apiKeyId)),
+      )
+      .limit(1);
+    if (!agent?.enabled) throw forbiddenAgentThread();
+    return agent;
+  }
   const [agent] = await db
     .select({
       id: agents.id,
@@ -244,6 +267,8 @@ async function insertSystemNotice(
       workspaceId,
       threadId,
       role: "system",
+      speakerKind: "agent",
+      source: "firm_chat",
       authorContactId: null,
       authorName: "BacksterOS",
       body,
@@ -288,20 +313,32 @@ function publishStatusEvent(input: {
   return payload;
 }
 
-function toThread(row: {
+export function toThread(row: {
   id: string;
   workspaceId: string;
-  agentId: string;
+  agentId: string | null;
   projectId?: string | null;
+  scope?: string | null;
+  title?: string | null;
+  claudeSessionId?: string | null;
   pendingReplyAt: Date | null;
   createdAt: Date;
   updatedAt: Date;
 }): ChatThread {
+  const scope =
+    row.scope === "global" || row.scope === "project" || row.scope === "agent_dm"
+      ? row.scope
+      : row.projectId
+        ? "project"
+        : "agent_dm";
   return {
     id: row.id,
     workspaceId: row.workspaceId,
     agentId: row.agentId,
     projectId: row.projectId ?? null,
+    scope,
+    title: row.title ?? null,
+    claudeSessionId: row.claudeSessionId ?? null,
     pendingReplyAt: row.pendingReplyAt?.toISOString() ?? null,
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
@@ -451,6 +488,10 @@ type MessageRow = {
   emailDraftResult?: unknown;
   progress?: unknown;
   linkPreviews?: unknown;
+  speakerKind?: string | null;
+  cards?: unknown;
+  source?: string | null;
+  readAt?: Date | null;
   createdAt: Date;
   updatedAt: Date;
 };
@@ -500,7 +541,7 @@ function toWebhookMessage(
   };
 }
 
-function toMessage(
+export function toMessage(
   row: MessageRow,
   mentions?: ChatResolvedMention[],
   attachments?: ChatThreadAttachment[],
@@ -551,6 +592,18 @@ function toMessage(
     ...(progress ? { progress } : {}),
     ...(attachments && attachments.length > 0 ? { attachments } : {}),
     ...(linkPreviews ? { linkPreviews } : {}),
+    speakerKind:
+      row.speakerKind === "claude" || row.speakerKind === "agent"
+        ? row.speakerKind
+        : row.role === "user"
+          ? "user"
+          : "agent",
+    cards: Array.isArray(row.cards) ? (row.cards as Record<string, unknown>[]) : null,
+    source:
+      row.source === "grok_handoff" || row.source === "proactive_routine"
+        ? row.source
+        : "firm_chat",
+    readAt: row.readAt ? row.readAt.toISOString() : null,
   };
 }
 
@@ -610,9 +663,13 @@ function conflict(message: string): Error {
 function publishShellMessageEvent(input: {
   workspaceId: string;
   threadId: string;
-  agentId: string;
+  agentId: string | null;
+  projectId?: string | null;
   message: ChatThreadMessage;
 }): void {
+  publishChatThreadMessageWorkspaceUpdated(input.workspaceId, input.threadId, {
+    projectId: input.projectId ?? null,
+  });
   const attachmentPreview =
     input.message.attachments && input.message.attachments.length > 0
       ? input.message.attachments
@@ -678,6 +735,7 @@ export async function listChatThreads(
   const conditions = [
     eq(chatThreads.workspaceId, workspaceId),
     isNull(chatThreads.projectId),
+    eq(chatThreads.scope, "agent_dm"),
   ];
   if (agentId) conditions.push(eq(chatThreads.agentId, agentId));
   const rows = await db
@@ -774,7 +832,7 @@ export async function getChatThreadWithMessages(
       agentName: agents.name,
     })
     .from(chatThreads)
-    .innerJoin(agents, eq(agents.id, chatThreads.agentId))
+    .leftJoin(agents, eq(agents.id, chatThreads.agentId))
     .where(
       and(
         eq(chatThreads.workspaceId, workspaceId),
@@ -787,7 +845,7 @@ export async function getChatThreadWithMessages(
   const loaded = await loadMessages(workspaceId, threadId);
   return {
     ...toThread(thread),
-    agentName: row.agentName,
+    ...(row.agentName ? { agentName: row.agentName } : {}),
     messages: loaded.messages,
     hasMore: loaded.hasMore,
   };
@@ -823,24 +881,26 @@ export async function getOrCreateChatThread(
       );
     }
 
-    const [roomAgent] = await db
-      .select()
-      .from(agents)
-      .where(
-        and(
-          eq(agents.workspaceId, workspaceId),
-          eq(agents.id, existing.agentId),
-        ),
-      )
-      .limit(1);
-    if (!roomAgent) throw notFound("Agent");
-    if (!roomAgent.enabled) throw badRequest("Agent is disabled");
+    const [roomAgent] = existing.agentId
+      ? await db
+          .select()
+          .from(agents)
+          .where(
+            and(
+              eq(agents.workspaceId, workspaceId),
+              eq(agents.id, existing.agentId),
+            ),
+          )
+          .limit(1)
+      : [null];
+    if (existing.agentId && !roomAgent) throw notFound("Agent");
+    if (roomAgent && !roomAgent.enabled) throw badRequest("Agent is disabled");
 
     const freshThread = await clearStalePendingReplyAt(existing);
     const loaded = await loadMessages(workspaceId, freshThread.id);
     return {
       ...toThread(freshThread),
-      agentName: roomAgent.name,
+      ...(roomAgent ? { agentName: roomAgent.name } : {}),
       messages: loaded.messages,
       hasMore: loaded.hasMore,
     };
@@ -876,6 +936,7 @@ export async function getOrCreateChatThread(
         workspaceId,
         agentId,
         projectId: null,
+        scope: "agent_dm",
         pendingReplyAt: null,
         createdAt: now,
         updatedAt: now,
@@ -1126,6 +1187,9 @@ export type PostChatThreadMessageOptions = {
   attachmentIds?: string[];
   skipLinkPreviews?: boolean;
   emailDraftDeps?: ChatEmailDraftDeps;
+  speakerKind?: "user" | "claude" | "agent";
+  source?: "firm_chat" | "grok_handoff" | "proactive_routine";
+  cards?: Record<string, unknown>[];
 };
 
 /**
@@ -1143,7 +1207,12 @@ export async function postChatThreadMessage(
 ): Promise<CreateChatThreadMessageResult> {
   const text = body.trim();
   const attachmentIds = options.attachmentIds ?? [];
-  if (!text && attachmentIds.length === 0 && !options.emailDraft) {
+  if (
+    !text &&
+    attachmentIds.length === 0 &&
+    !options.emailDraft &&
+    !(options.cards && options.cards.length > 0)
+  ) {
     throw badRequest("Message body or attachments are required");
   }
 
@@ -1168,7 +1237,7 @@ export async function postChatThreadMessage(
       thread,
       auth.apiKeyId!,
     );
-  } else {
+  } else if (thread.agentId) {
     const [row] = await db
       .select({
         id: agents.id,
@@ -1247,6 +1316,9 @@ export async function postChatThreadMessage(
         workspaceId,
         threadId,
         role: "assistant",
+        speakerKind: options.speakerKind ?? "agent",
+        source: options.source ?? "firm_chat",
+        cards: options.cards ?? null,
         authorContactId: agent.contactId,
         authorName: auth.authorName ?? agent.name,
         body: text || (resolvedEmailDraft ? "Email draft" : text),
@@ -1353,6 +1425,9 @@ export async function postChatThreadMessage(
       workspaceId,
       threadId,
       role: "user",
+      speakerKind: options.speakerKind ?? "user",
+      source: options.source ?? "firm_chat",
+      cards: options.cards ?? null,
       authorContactId: auth.authorContactId,
       authorName: auth.authorName ?? "Remon",
       body: text,
@@ -1381,7 +1456,27 @@ export async function postChatThreadMessage(
 
   let thinking = false;
   let webhookError: string | null = null;
-  let routeAgent = agent!;
+  if (!agent) {
+    publishShellMessageEvent({
+      workspaceId,
+      threadId,
+      agentId: null,
+      projectId: thread.projectId,
+      message: userMessage,
+    });
+    const [updatedThread] = await db
+      .update(chatThreads)
+      .set({ updatedAt: now })
+      .where(eq(chatThreads.id, threadId))
+      .returning();
+    return {
+      message: userMessage,
+      thread: toThread(updatedThread!),
+      thinking: false,
+      webhookError: null,
+    };
+  }
+  let routeAgent = agent;
   let webhookProject: AgentChatWebhookProject | undefined;
 
   if (thread.projectId) {
@@ -1495,6 +1590,10 @@ export async function postChatThreadMessage(
     .set({ updatedAt: now })
     .where(eq(chatThreads.id, threadId))
     .returning();
+
+  publishChatThreadMessageWorkspaceUpdated(workspaceId, threadId, {
+    projectId: thread.projectId,
+  });
 
   return {
     message: userMessage,

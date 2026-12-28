@@ -743,13 +743,14 @@ export const SEARCH_TYPE_VALUES = new Set([
   "journal",
   "task",
   "tasks",
+  "chat",
 ]);
 
 export type SearchDocumentType = "project" | "knowledge" | "journal";
 export type ParsedSearchQuery = {
   q: string;
   /** Normalized: `tasks` → `task`. */
-  type?: SearchDocumentType | "task";
+  type?: SearchDocumentType | "task" | "chat";
   projectId?: string;
   /** Task status filter (only meaningful when type=task). */
   statuses: string[];
@@ -778,7 +779,10 @@ export function parseSearchQuery(
     if (!SEARCH_TYPE_VALUES.has(typeRaw)) {
       throw new ListQueryError(`Invalid type: ${typeRaw}`, "type");
     }
-    type = typeRaw === "tasks" ? "task" : (typeRaw as ParsedSearchQuery["type"]);
+    type =
+      typeRaw === "tasks"
+        ? "task"
+        : (typeRaw as ParsedSearchQuery["type"]);
   }
 
   const statuses = parseTaskSearchStatuses(raw.status);

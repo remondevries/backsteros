@@ -3772,17 +3772,25 @@ export const chatThreads = pgTable(
     workspaceId: text("workspace_id")
       .notNull()
       .references(() => workspaces.id, { onDelete: "cascade" }),
-    agentId: text("agent_id")
-      .notNull()
-      .references(() => agents.id, { onDelete: "cascade" }),
+    /**
+     * Bound agent for DMs and legacy project rooms. Null on the unified
+     * Firm global thread and on project threads that are not tied to one bot.
+     */
+    agentId: text("agent_id").references(() => agents.id, {
+      onDelete: "cascade",
+    }),
     /**
      * When set, this is a project chat room (one per project). Null = DM with
-     * the agent. Project agent assignment lives in Firm webhooks; routing uses
-     * the agent already bound on this thread.
+     * the agent or the unified Firm global thread.
      */
     projectId: text("project_id").references(() => projects.id, {
       onDelete: "cascade",
     }),
+    /** global | project | agent_dm */
+    scope: text("scope").notNull().default("agent_dm"),
+    title: text("title"),
+    /** Claude session kept across Desktop, iPad, and iPhone. */
+    claudeSessionId: text("claude_session_id"),
     /**
      * When set, Remon is waiting for an agent reply ("Sander is thinking…").
      * Cleared when an assistant message lands or the webhook is missing/fails.
@@ -3798,13 +3806,22 @@ export const chatThreads = pgTable(
   (table) => [
     uniqueIndex("chat_threads_workspace_agent_dm_uidx")
       .on(table.workspaceId, table.agentId)
-      .where(sql`${table.projectId} is null`),
+      .where(
+        sql`${table.projectId} is null and ${table.agentId} is not null and ${table.scope} = 'agent_dm'`,
+      ),
     uniqueIndex("chat_threads_workspace_project_uidx")
       .on(table.workspaceId, table.projectId)
       .where(sql`${table.projectId} is not null`),
+    uniqueIndex("chat_threads_workspace_global_uidx")
+      .on(table.workspaceId)
+      .where(sql`${table.scope} = 'global' and ${table.projectId} is null`),
     index("chat_threads_workspace_id_idx").on(table.workspaceId),
     index("chat_threads_agent_id_idx").on(table.agentId),
     index("chat_threads_project_id_idx").on(table.projectId),
+    index("chat_threads_workspace_scope_idx").on(
+      table.workspaceId,
+      table.scope,
+    ),
   ],
 );
 
@@ -3884,6 +3901,14 @@ export const chatThreadMessages = pgTable(
      * Null when skipped or none found.
      */
     linkPreviews: jsonb("link_previews").$type<unknown[] | null>(),
+    /** user | claude | agent */
+    speakerKind: text("speaker_kind").notNull().default("user"),
+    /** Rendered entity display cards; null when the message has none. */
+    cards: jsonb("cards").$type<unknown[] | null>(),
+    /** firm_chat | grok_handoff | proactive_routine */
+    source: text("source").notNull().default("firm_chat"),
+    /** Null until the owner reads a proactive wake-up (or other unread row). */
+    readAt: timestamp("read_at", { withTimezone: true }),
     /** Soft-delete — excluded from lists / DM last-assistant. */
     deletedAt: timestamp("deleted_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true })
@@ -3899,6 +3924,9 @@ export const chatThreadMessages = pgTable(
       table.createdAt,
     ),
     index("chat_thread_messages_workspace_id_idx").on(table.workspaceId),
+    index("chat_thread_messages_thread_unread_idx")
+      .on(table.threadId, table.readAt)
+      .where(sql`${table.deletedAt} is null and ${table.readAt} is null`),
   ],
 );
 

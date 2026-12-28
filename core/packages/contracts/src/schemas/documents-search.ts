@@ -290,16 +290,31 @@ export const taskSearchResultSchema = z.object({
   updatedAt: z.string().datetime(),
 });
 
+export const chatSearchResultSchema = z.object({
+  id: z.string(),
+  type: z.literal("chat"),
+  threadId: z.string(),
+  projectId: z.string().nullable(),
+  scope: z.enum(["global", "project", "agent_dm"]),
+  speakerKind: z.enum(["user", "claude", "agent"]),
+  source: z.enum(["firm_chat", "grok_handoff", "proactive_routine"]),
+  title: z.string().nullable(),
+  snippet: z.string().nullable(),
+  updatedAt: z.string().datetime(),
+});
+
 export const searchResultSchema = z.union([
   documentSearchResultSchema,
   taskSearchResultSchema,
+  chatSearchResultSchema,
 ]);
 
-/** Query `type` for `/search`: document types + `task` (alias `tasks`). */
+/** Query `type` for `/search`: document types + `task` (alias `tasks`) + Firm chat. */
 export const SEARCH_TYPE_QUERY_VALUES = [
   ...DOCUMENT_TYPES,
   "task",
   "tasks",
+  "chat",
 ] as const;
 
 export const searchTypeQuerySchema = z.enum(SEARCH_TYPE_QUERY_VALUES);
@@ -326,7 +341,7 @@ export const searchQuerySchema = z.object({
 
 export const searchResponseSchema = z.object({
   results: z.array(searchResultSchema),
-  /** Present for `type=task` (opaque keyset on updatedAt desc, id). */
+  /** Present for `type=task` and `type=chat` (opaque keyset). */
   nextCursor: z.string().nullable().optional(),
   /**
    * Present when task search hid terminal statuses by default (OS-81).

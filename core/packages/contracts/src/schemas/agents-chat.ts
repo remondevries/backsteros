@@ -92,6 +92,25 @@ export const chatThreadMessageRoleSchema = z.enum([
   "system",
 ]);
 
+export const chatThreadScopeSchema = z.enum(["global", "project", "agent_dm"]);
+
+export const chatThreadMessageSpeakerKindSchema = z.enum([
+  "user",
+  "claude",
+  "agent",
+]);
+
+export const chatThreadMessageSourceSchema = z.enum([
+  "firm_chat",
+  "grok_handoff",
+  "proactive_routine",
+]);
+
+/** Rendered entity / interactive cards stored with a Firm chat message. */
+export const chatThreadMessageCardsSchema = z
+  .array(z.record(z.string(), z.unknown()))
+  .max(12);
+
 export const chatThreadMessageStatusSchema = z.enum([
   "pending",
   "streaming",
@@ -786,21 +805,30 @@ export const chatThreadMessageSchema = z.object({
   attachments: z.array(chatThreadAttachmentSchema).optional(),
   /** URL previews for http(s) links in `body` (unless skipped). */
   linkPreviews: z.array(chatThreadLinkPreviewSchema).optional(),
+  speakerKind: chatThreadMessageSpeakerKindSchema.optional(),
+  cards: chatThreadMessageCardsSchema.nullable().optional(),
+  source: chatThreadMessageSourceSchema.optional(),
+  readAt: z.string().datetime().nullable().optional(),
 });
 
 export const chatThreadSchema = z.object({
   id: z.string(),
   workspaceId: z.string(),
-  agentId: z.string(),
+  /** Null on the unified Firm global thread (and unbound project threads). */
+  agentId: z.string().nullable(),
   /**
    * Project chat room id when this thread is a project room (one per
-   * project). Null for direct agent DMs.
+   * project). Null for direct agent DMs and the unified global thread.
    */
   projectId: z.string().nullable(),
+  scope: chatThreadScopeSchema.optional(),
+  title: z.string().nullable().optional(),
+  claudeSessionId: z.string().nullable().optional(),
   /** ISO timestamp while waiting for an agent reply; null otherwise. */
   pendingReplyAt: z.string().datetime().nullable(),
   createdAt: z.string().datetime(),
   updatedAt: z.string().datetime(),
+  unreadCount: z.number().int().nonnegative().optional(),
 });
 
 export const chatThreadWithMessagesSchema = chatThreadSchema.extend({
@@ -828,6 +856,90 @@ export const chatThreadMessagesListSchema = z.object({
   messages: z.array(chatThreadMessageSchema),
   /** True when more messages exist beyond the server cap (OS-162). */
   has_more: z.boolean().optional(),
+  nextCursor: z.string().nullable().optional(),
+});
+
+export const firmChatThreadsListSchema = z.object({
+  threads: z.array(chatThreadSchema),
+  nextCursor: z.string().nullable(),
+});
+
+export const getOrCreateFirmChatThreadInputSchema = z
+  .object({
+    scope: z.enum(["global", "project"]),
+    projectId: z.string().trim().min(1).optional(),
+    title: z.string().trim().min(1).max(200).nullable().optional(),
+  })
+  .superRefine((value, ctx) => {
+    if (value.scope === "project" && !value.projectId) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "projectId is required when scope is project",
+        path: ["projectId"],
+      });
+    }
+    if (value.scope === "global" && value.projectId) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "projectId must be omitted when scope is global",
+        path: ["projectId"],
+      });
+    }
+  });
+
+export const updateFirmChatThreadInputSchema = z
+  .object({
+    title: z.string().trim().min(1).max(200).nullable().optional(),
+    claudeSessionId: z.string().trim().min(1).max(200).nullable().optional(),
+  })
+  .refine(
+    (value) => value.title !== undefined || value.claudeSessionId !== undefined,
+    { message: "At least one of title or claudeSessionId is required" },
+  );
+
+export const markChatThreadMessagesReadInputSchema = z.object({
+  messageIds: z.array(z.string().trim().min(1)).max(200).optional(),
+});
+
+export const markChatThreadMessagesReadResultSchema = z.object({
+  updated: z.number().int().nonnegative(),
+  unreadCount: z.number().int().nonnegative(),
+});
+
+export const createFirmChatMessageInputSchema = z.object({
+  body: z.string().trim().max(32_000).default(""),
+  speakerKind: chatThreadMessageSpeakerKindSchema.optional(),
+  source: chatThreadMessageSourceSchema.optional(),
+  cards: chatThreadMessageCardsSchema.optional(),
+  authorName: z.string().trim().min(1).max(200).optional(),
+});
+
+export const proactiveChatMessageInputSchema = z.object({
+  body: z.string().trim().min(1).max(32_000),
+  threadId: z.string().trim().min(1).optional(),
+  projectId: z.string().trim().min(1).optional(),
+  cards: chatThreadMessageCardsSchema.optional(),
+  title: z.string().trim().min(1).max(200).optional(),
+});
+
+export const chatMessageSearchHitSchema = z.object({
+  id: z.string(),
+  type: z.literal("chat"),
+  threadId: z.string(),
+  projectId: z.string().nullable(),
+  scope: chatThreadScopeSchema,
+  speakerKind: chatThreadMessageSpeakerKindSchema,
+  source: chatThreadMessageSourceSchema,
+  title: z.string().nullable(),
+  snippet: z.string().nullable(),
+  body: z.string(),
+  createdAt: z.string().datetime(),
+  updatedAt: z.string().datetime(),
+});
+
+export const chatMessageSearchResultSchema = z.object({
+  results: z.array(chatMessageSearchHitSchema),
+  nextCursor: z.string().nullable(),
 });
 
 /**
@@ -887,15 +999,20 @@ export const createChatThreadMessageInputSchema = z
      * usually leaves it unset.
      */
     skipLinkPreviews: z.boolean().optional(),
+    /** Firm chat speaker. Owner posts default to user; agent keys default to agent. */
+    speakerKind: chatThreadMessageSpeakerKindSchema.optional(),
+    source: chatThreadMessageSourceSchema.optional(),
+    cards: chatThreadMessageCardsSchema.optional(),
   })
   .superRefine((value, ctx) => {
     const hasBody = value.body.trim().length > 0;
     const hasAttachments = (value.attachmentIds?.length ?? 0) > 0;
     const hasEmailDraft = value.emailDraft != null;
-    if (!hasBody && !hasAttachments && !hasEmailDraft) {
+    const hasCards = (value.cards?.length ?? 0) > 0;
+    if (!hasBody && !hasAttachments && !hasEmailDraft && !hasCards) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
-        message: "Message body, attachments, or emailDraft are required",
+        message: "Message body, attachments, emailDraft, or cards are required",
         path: ["body"],
       });
     }
@@ -1081,6 +1198,29 @@ export type AgentWebhookTestResult = z.infer<
   typeof agentWebhookTestResultSchema
 >;
 export type ChatThread = z.infer<typeof chatThreadSchema>;
+export type ChatThreadScope = z.infer<typeof chatThreadScopeSchema>;
+export type ChatThreadMessageSpeakerKind = z.infer<
+  typeof chatThreadMessageSpeakerKindSchema
+>;
+export type ChatThreadMessageSource = z.infer<
+  typeof chatThreadMessageSourceSchema
+>;
+export type GetOrCreateFirmChatThreadInput = z.infer<
+  typeof getOrCreateFirmChatThreadInputSchema
+>;
+export type UpdateFirmChatThreadInput = z.infer<
+  typeof updateFirmChatThreadInputSchema
+>;
+export type MarkChatThreadMessagesReadInput = z.infer<
+  typeof markChatThreadMessagesReadInputSchema
+>;
+export type CreateFirmChatMessageInput = z.infer<
+  typeof createFirmChatMessageInputSchema
+>;
+export type ProactiveChatMessageInput = z.infer<
+  typeof proactiveChatMessageInputSchema
+>;
+export type ChatMessageSearchHit = z.infer<typeof chatMessageSearchHitSchema>;
 export type ChatResolvedMention = z.infer<typeof chatResolvedMentionSchema>;
 export type ChatThreadMessageChoiceStyle = z.infer<
   typeof chatThreadMessageChoiceStyleSchema

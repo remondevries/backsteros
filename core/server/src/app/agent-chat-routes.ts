@@ -8,11 +8,17 @@ import {
   createChatThreadMessageInputSchema,
   deleteChatThreadMessagesInputSchema,
   getOrCreateChatThreadInputSchema,
+  getOrCreateFirmChatThreadInputSchema,
+  updateFirmChatThreadInputSchema,
+  markChatThreadMessagesReadInputSchema,
+  createFirmChatMessageInputSchema,
+  proactiveChatMessageInputSchema,
   updateChatThreadAgentStatusInputSchema,
   updateChatThreadMessageInputSchema,
 } from "@backsteros/contracts";
 
 import * as agentChat from "../services/agent-chat.js";
+import * as firmChat from "../services/firm-chat.js";
 import * as chatAttachments from "../services/chat-attachments.js";
 import {
   AGENT_SHELL_CHAT_SSE_EVENT,
@@ -257,6 +263,9 @@ export function registerAgentChatRoutes(app: Hono) {
           progress: parsed.data.progress,
           attachmentIds: parsed.data.attachmentIds,
           skipLinkPreviews: parsed.data.skipLinkPreviews,
+          speakerKind: parsed.data.speakerKind,
+          source: parsed.data.source,
+          cards: parsed.data.cards,
         },
       );
       return c.json(result, 201);
@@ -561,6 +570,262 @@ export function registerAgentChatRoutes(app: Hono) {
       const status = errorStatus(error);
       const message =
         error instanceof Error ? error.message : "Could not update status";
+      return c.json({ error: message, code: errorCode(status) }, status);
+    }
+  });
+
+  app.get("/api/v1/chat/firm/threads", async (c) => {
+    const auth = getAuth(c);
+    if (!canReadChat(auth)) return c.json(forbidden(), 403);
+    const scopeRaw = c.req.query("scope")?.trim();
+    const scope =
+      scopeRaw === "global" || scopeRaw === "project" ? scopeRaw : undefined;
+    if (scopeRaw && !scope) {
+      return c.json({ error: "Invalid scope", code: "bad_request" }, 400);
+    }
+    const limitRaw = c.req.query("limit");
+    const page = await firmChat.listFirmChatThreads(auth.workspaceId, {
+      scope,
+      projectId: c.req.query("projectId")?.trim() || undefined,
+      limit: limitRaw ? Number(limitRaw) : undefined,
+      cursor: c.req.query("cursor")?.trim() || undefined,
+    });
+    return c.json(page);
+  });
+
+  app.post("/api/v1/chat/firm/threads", async (c) => {
+    const auth = getAuth(c);
+    if (!canWriteUserMessage(auth) && !canReadChat(auth)) {
+      return c.json(forbidden(), 403);
+    }
+    let body: unknown;
+    try {
+      body = await c.req.json();
+    } catch {
+      return c.json({ error: "Invalid JSON body", code: "bad_request" }, 400);
+    }
+    const parsed = getOrCreateFirmChatThreadInputSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json(
+        { error: "Invalid Firm thread payload", code: "bad_request" },
+        400,
+      );
+    }
+    try {
+      const thread = await firmChat.getOrCreateFirmChatThread(auth.workspaceId, {
+        scope: parsed.data.scope,
+        projectId: parsed.data.projectId,
+        title: parsed.data.title,
+      });
+      return c.json(thread);
+    } catch (error) {
+      const status = errorStatus(error);
+      const message =
+        error instanceof Error ? error.message : "Could not open Firm thread";
+      return c.json({ error: message, code: errorCode(status) }, status);
+    }
+  });
+
+  app.patch("/api/v1/chat/threads/:threadId", async (c) => {
+    const auth = getAuth(c);
+    if (!canWriteUserMessage(auth)) return c.json(forbidden(), 403);
+    let body: unknown;
+    try {
+      body = await c.req.json();
+    } catch {
+      return c.json({ error: "Invalid JSON body", code: "bad_request" }, 400);
+    }
+    const parsed = updateFirmChatThreadInputSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json(
+        { error: "Invalid thread update", code: "bad_request" },
+        400,
+      );
+    }
+    try {
+      const thread = await firmChat.updateFirmChatThread(
+        auth.workspaceId,
+        c.req.param("threadId"),
+        parsed.data,
+      );
+      return c.json(thread);
+    } catch (error) {
+      const status = errorStatus(error);
+      const message =
+        error instanceof Error ? error.message : "Could not update thread";
+      return c.json({ error: message, code: errorCode(status) }, status);
+    }
+  });
+
+  app.get("/api/v1/chat/firm/threads/:threadId/messages", async (c) => {
+    const auth = getAuth(c);
+    if (!canReadChat(auth)) return c.json(forbidden(), 403);
+    const limitRaw = c.req.query("limit");
+    const page = await firmChat.listFirmChatMessages(
+      auth.workspaceId,
+      c.req.param("threadId"),
+      {
+        limit: limitRaw ? Number(limitRaw) : undefined,
+        cursor: c.req.query("cursor")?.trim() || undefined,
+      },
+    );
+    if (!page) return c.json(notFound("Thread"), 404);
+    return c.json({
+      messages: page.messages,
+      has_more: page.hasMore,
+      nextCursor: page.nextCursor,
+    });
+  });
+
+  app.post("/api/v1/chat/firm/threads/:threadId/messages", async (c) => {
+    const auth = getAuth(c);
+    const asAgent = canWriteAgentReply(auth);
+    const asUser = canWriteUserMessage(auth);
+    if (!asAgent && !asUser) return c.json(forbidden(), 403);
+    let body: unknown;
+    try {
+      body = await c.req.json();
+    } catch {
+      return c.json({ error: "Invalid JSON body", code: "bad_request" }, 400);
+    }
+    const parsed = createFirmChatMessageInputSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json(
+        { error: "Invalid message payload", code: "bad_request" },
+        400,
+      );
+    }
+    const speakerKind = asAgent
+      ? "agent"
+      : (parsed.data.speakerKind ?? "user");
+    if (!asAgent && speakerKind === "agent") {
+      return c.json(forbidden(), 403);
+    }
+    if (asAgent && parsed.data.speakerKind && parsed.data.speakerKind !== "agent") {
+      return c.json(forbidden(), 403);
+    }
+    try {
+      let authorName = parsed.data.authorName ?? (asAgent ? null : "Remon");
+      if (asAgent && auth.apiKeyId) {
+        const agent = await firmChat.resolveAgentForApiKey(
+          auth.workspaceId,
+          auth.apiKeyId,
+        );
+        authorName = agent.name;
+      }
+      const result = await firmChat.postFirmChatMessage(
+        auth.workspaceId,
+        c.req.param("threadId"),
+        {
+          body: parsed.data.body,
+          speakerKind,
+          source: parsed.data.source ?? "firm_chat",
+          cards: parsed.data.cards ?? null,
+          authorContactId: auth.contactId ?? null,
+          authorName,
+        },
+      );
+      return c.json(result, 201);
+    } catch (error) {
+      const status = errorStatus(error);
+      const message =
+        error instanceof Error ? error.message : "Could not post message";
+      return c.json({ error: message, code: errorCode(status) }, status);
+    }
+  });
+
+  app.post("/api/v1/chat/threads/:threadId/messages/read", async (c) => {
+    const auth = getAuth(c);
+    if (!canWriteUserMessage(auth) && !canReadChat(auth)) {
+      return c.json(forbidden(), 403);
+    }
+    if (isAgentPersonaAuth(auth)) return c.json(forbidden(), 403);
+    let body: unknown = {};
+    try {
+      const text = await c.req.text();
+      body = text ? JSON.parse(text) : {};
+    } catch {
+      return c.json({ error: "Invalid JSON body", code: "bad_request" }, 400);
+    }
+    const parsed = markChatThreadMessagesReadInputSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json({ error: "Invalid read payload", code: "bad_request" }, 400);
+    }
+    try {
+      const result = await firmChat.markChatThreadMessagesRead(
+        auth.workspaceId,
+        c.req.param("threadId"),
+        parsed.data.messageIds,
+      );
+      return c.json(result);
+    } catch (error) {
+      const status = errorStatus(error);
+      const message =
+        error instanceof Error ? error.message : "Could not mark messages read";
+      return c.json({ error: message, code: errorCode(status) }, status);
+    }
+  });
+
+  app.post("/api/v1/chat/proactive", async (c) => {
+    const auth = getAuth(c);
+    if (!canWriteAgentReply(auth) || !auth.apiKeyId) {
+      return c.json(forbidden(), 403);
+    }
+    let body: unknown;
+    try {
+      body = await c.req.json();
+    } catch {
+      return c.json({ error: "Invalid JSON body", code: "bad_request" }, 400);
+    }
+    const parsed = proactiveChatMessageInputSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json(
+        { error: "Invalid proactive payload", code: "bad_request" },
+        400,
+      );
+    }
+    try {
+      const result = await firmChat.postProactiveChatMessage(auth.workspaceId, {
+        apiKeyId: auth.apiKeyId,
+        contactId: auth.contactId ?? null,
+        body: parsed.data.body,
+        threadId: parsed.data.threadId,
+        projectId: parsed.data.projectId,
+        cards: parsed.data.cards,
+        title: parsed.data.title,
+      });
+      return c.json(result, 201);
+    } catch (error) {
+      const status = errorStatus(error);
+      const message =
+        error instanceof Error ? error.message : "Could not post wake-up";
+      return c.json({ error: message, code: errorCode(status) }, status);
+    }
+  });
+
+  app.get("/api/v1/chat/messages/search", async (c) => {
+    const auth = getAuth(c);
+    if (!canReadChat(auth) && !can(auth, "search:query")) {
+      return c.json(forbidden(), 403);
+    }
+    const q = c.req.query("q")?.trim() ?? "";
+    if (!q) {
+      return c.json({ error: "Query parameter q is required", code: "bad_request" }, 400);
+    }
+    const limitRaw = c.req.query("limit");
+    try {
+      const result = await firmChat.searchFirmChatMessages(auth.workspaceId, {
+        q,
+        projectId: c.req.query("projectId")?.trim() || undefined,
+        threadId: c.req.query("threadId")?.trim() || undefined,
+        limit: limitRaw ? Number(limitRaw) : undefined,
+        cursor: c.req.query("cursor")?.trim() || undefined,
+      });
+      return c.json(result);
+    } catch (error) {
+      const status = errorStatus(error);
+      const message =
+        error instanceof Error ? error.message : "Could not search chat";
       return c.json({ error: message, code: errorCode(status) }, status);
     }
   });

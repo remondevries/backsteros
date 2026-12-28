@@ -63,4 +63,20 @@ describe("project chat thread contracts", () => {
       false,
     );
   });
+
+  it("allows a unified global Firm thread with a null agentId", () => {
+    const parsed = chatThreadSchema.safeParse({
+      id: "th_global",
+      workspaceId: "ws_1",
+      agentId: null,
+      projectId: null,
+      scope: "global",
+      title: "Firm",
+      claudeSessionId: "sess_1",
+      pendingReplyAt: null,
+      createdAt: "2026-12-28T12:00:00.000Z",
+      updatedAt: "2026-12-28T12:00:00.000Z",
+    });
+    assert.equal(parsed.success, true);
+  });
 });

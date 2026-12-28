@@ -34,6 +34,7 @@ import {
   runAgentRetrieve,
   runAgentSearch,
 } from "../services/agent-search.js";
+import { searchFirmChatMessages } from "../services/firm-chat.js";
 import {
   forbidden,
   getAuth,
@@ -136,6 +137,37 @@ export async function handleMergedSearch(
     throw error;
   }
 
+  if (parsed.type === "chat") {
+    try {
+      const payload = await searchFirmChatMessages(auth.workspaceId, {
+        q: parsed.q,
+        projectId: parsed.projectId,
+        limit: parsed.limit,
+        cursor: parsed.cursor,
+      });
+      return c.json({
+        results: payload.results.map((hit) => ({
+          id: hit.id,
+          type: "chat" as const,
+          threadId: hit.threadId,
+          projectId: hit.projectId,
+          scope: hit.scope,
+          speakerKind: hit.speakerKind,
+          source: hit.source,
+          title: hit.title,
+          snippet: hit.snippet,
+          updatedAt: hit.updatedAt,
+        })),
+        nextCursor: payload.nextCursor,
+      });
+    } catch (error) {
+      if (error instanceof ListQueryError) {
+        return c.json(listQueryErrorBody(error), 400);
+      }
+      throw error;
+    }
+  }
+
   try {
     const payload = await agentSearch({
       workspaceId: auth.workspaceId,
@@ -192,7 +224,8 @@ async function runBatchItem(
         : typeRaw === "task" ||
             typeRaw === "project" ||
             typeRaw === "knowledge" ||
-            typeRaw === "journal"
+            typeRaw === "journal" ||
+            typeRaw === "chat"
           ? typeRaw
           : undefined;
     const includeTasks =
@@ -209,6 +242,31 @@ async function runBatchItem(
     }
 
     const statuses = parseTaskSearchStatuses(item.status);
+    if (type === "chat") {
+      const payload = await searchFirmChatMessages(workspaceId, {
+        q: item.q,
+        projectId: item.projectId,
+        limit: item.limit,
+        cursor: item.cursor,
+      });
+      return {
+        id: item.id,
+        kind: "search",
+        results: payload.results.map((hit) => ({
+          id: hit.id,
+          type: "chat" as const,
+          threadId: hit.threadId,
+          projectId: hit.projectId,
+          scope: hit.scope,
+          speakerKind: hit.speakerKind,
+          source: hit.source,
+          title: hit.title,
+          snippet: hit.snippet,
+          updatedAt: hit.updatedAt,
+        })),
+        nextCursor: payload.nextCursor,
+      };
+    }
     const payload = await runAgentSearch({
       workspaceId,
       q: item.q,

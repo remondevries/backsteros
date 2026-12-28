@@ -250,6 +250,7 @@ test("project chat room: bound thread agent, no project lead fields", async (con
     workspaceId,
     agentId: leadAgentId,
     projectId,
+    scope: "project",
   });
 
   const open = await json(app, "/api/v1/chat/threads", ownerSecret, {

@@ -1,0 +1,644 @@
+/**
+ * Firm unified chat (OS-222). Tier C — paginated REST + workspace push.
+ * Does not PowerSync chat rows.
+ */
+import { and, desc, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
+
+import type {
+  ChatMessageSearchHit,
+  ChatThread,
+  ChatThreadMessage,
+  ChatThreadMessageSource,
+  ChatThreadMessageSpeakerKind,
+  CreateChatThreadMessageResult,
+} from "@backsteros/contracts";
+
+import { db } from "../db/index.js";
+import {
+  agents,
+  chatThreadMessages,
+  chatThreads,
+  contacts,
+  projects,
+} from "../db/schema.js";
+import { newId } from "../lib/crypto.js";
+import { publishChatThreadMessageWorkspaceUpdated } from "../lib/workspace-events.js";
+import { toMessage, toThread } from "./agent-chat.js";
+
+const DEFAULT_THREAD_LIMIT = 30;
+const DEFAULT_MESSAGE_LIMIT = 50;
+const MAX_MESSAGE_LIMIT = 100;
+
+function httpError(status: number, message: string): Error {
+  return Object.assign(new Error(message), { status });
+}
+
+function encodeCursor(createdAt: Date, id: string): string {
+  return Buffer.from(
+    JSON.stringify({ createdAt: createdAt.toISOString(), id }),
+    "utf8",
+  ).toString("base64url");
+}
+
+function decodeCursor(
+  cursor: string | undefined,
+): { createdAt: Date; id: string } | null {
+  if (!cursor) return null;
+  try {
+    const parsed = JSON.parse(
+      Buffer.from(cursor, "base64url").toString("utf8"),
+    ) as { createdAt?: string; id?: string };
+    if (typeof parsed.createdAt !== "string" || typeof parsed.id !== "string") {
+      return null;
+    }
+    const createdAt = new Date(parsed.createdAt);
+    if (Number.isNaN(createdAt.getTime())) return null;
+    return { createdAt, id: parsed.id };
+  } catch {
+    return null;
+  }
+}
+
+function clampLimit(limit: number | undefined, fallback: number, max: number) {
+  if (limit == null || !Number.isFinite(limit)) return fallback;
+  return Math.min(Math.max(Math.trunc(limit), 1), max);
+}
+
+async function unreadCount(
+  workspaceId: string,
+  threadId: string,
+): Promise<number> {
+  const [row] = await db
+    .select({ value: sql<number>`count(*)::int` })
+    .from(chatThreadMessages)
+    .where(
+      and(
+        eq(chatThreadMessages.workspaceId, workspaceId),
+        eq(chatThreadMessages.threadId, threadId),
+        isNull(chatThreadMessages.deletedAt),
+        isNull(chatThreadMessages.readAt),
+        eq(chatThreadMessages.source, "proactive_routine"),
+      ),
+    );
+  return Number(row?.value ?? 0);
+}
+
+async function withUnread(thread: ChatThread): Promise<ChatThread> {
+  return {
+    ...thread,
+    unreadCount: await unreadCount(thread.workspaceId, thread.id),
+  };
+}
+
+export async function getOrCreateFirmChatThread(
+  workspaceId: string,
+  input: {
+    scope: "global" | "project";
+    projectId?: string;
+    title?: string | null;
+  },
+): Promise<ChatThread> {
+  if (input.scope === "global") {
+    const [existing] = await db
+      .select()
+      .from(chatThreads)
+      .where(
+        and(
+          eq(chatThreads.workspaceId, workspaceId),
+          eq(chatThreads.scope, "global"),
+          isNull(chatThreads.projectId),
+        ),
+      )
+      .limit(1);
+    if (existing) return withUnread(toThread(existing));
+
+    const now = new Date();
+    try {
+      const [created] = await db
+        .insert(chatThreads)
+        .values({
+          id: newId(),
+          workspaceId,
+          agentId: null,
+          projectId: null,
+          scope: "global",
+          title: input.title?.trim() || "Firm",
+          pendingReplyAt: null,
+          createdAt: now,
+          updatedAt: now,
+        })
+        .returning();
+      return withUnread(toThread(created!));
+    } catch (error) {
+      const [raced] = await db
+        .select()
+        .from(chatThreads)
+        .where(
+          and(
+            eq(chatThreads.workspaceId, workspaceId),
+            eq(chatThreads.scope, "global"),
+            isNull(chatThreads.projectId),
+          ),
+        )
+        .limit(1);
+      if (raced) return withUnread(toThread(raced));
+      throw error;
+    }
+  }
+
+  const projectId = input.projectId?.trim() ?? "";
+  if (!projectId) throw httpError(400, "projectId is required");
+  const [project] = await db
+    .select({ id: projects.id, name: projects.name })
+    .from(projects)
+    .where(and(eq(projects.workspaceId, workspaceId), eq(projects.id, projectId)))
+    .limit(1);
+  if (!project) throw httpError(404, "Project not found");
+
+  const [existing] = await db
+    .select()
+    .from(chatThreads)
+    .where(
+      and(
+        eq(chatThreads.workspaceId, workspaceId),
+        eq(chatThreads.projectId, projectId),
+      ),
+    )
+    .limit(1);
+  if (existing) {
+    if (existing.scope !== "project") {
+      const [updated] = await db
+        .update(chatThreads)
+        .set({ scope: "project", updatedAt: new Date() })
+        .where(eq(chatThreads.id, existing.id))
+        .returning();
+      return withUnread(toThread(updated ?? existing));
+    }
+    return withUnread(toThread(existing));
+  }
+
+  const now = new Date();
+  try {
+    const [created] = await db
+      .insert(chatThreads)
+      .values({
+        id: newId(),
+        workspaceId,
+        agentId: null,
+        projectId,
+        scope: "project",
+        title: input.title?.trim() || project.name,
+        pendingReplyAt: null,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .returning();
+    return withUnread(toThread(created!));
+  } catch (error) {
+    const [raced] = await db
+      .select()
+      .from(chatThreads)
+      .where(
+        and(
+          eq(chatThreads.workspaceId, workspaceId),
+          eq(chatThreads.projectId, projectId),
+        ),
+      )
+      .limit(1);
+    if (raced) return withUnread(toThread(raced));
+    throw error;
+  }
+}
+
+export async function listFirmChatThreads(
+  workspaceId: string,
+  input: {
+    scope?: "global" | "project";
+    projectId?: string;
+    limit?: number;
+    cursor?: string;
+  },
+): Promise<{ threads: ChatThread[]; nextCursor: string | null }> {
+  const limit = clampLimit(input.limit, DEFAULT_THREAD_LIMIT, 100);
+  const cursor = decodeCursor(input.cursor);
+  const conditions = [
+    eq(chatThreads.workspaceId, workspaceId),
+    inArray(chatThreads.scope, ["global", "project"]),
+  ];
+  if (input.scope) conditions.push(eq(chatThreads.scope, input.scope));
+  if (input.projectId) {
+    conditions.push(eq(chatThreads.projectId, input.projectId));
+  }
+  if (cursor) {
+    conditions.push(
+      or(
+        lt(chatThreads.updatedAt, cursor.createdAt),
+        and(
+          eq(chatThreads.updatedAt, cursor.createdAt),
+          lt(chatThreads.id, cursor.id),
+        ),
+      )!,
+    );
+  }
+
+  const rows = await db
+    .select()
+    .from(chatThreads)
+    .where(and(...conditions))
+    .orderBy(desc(chatThreads.updatedAt), desc(chatThreads.id))
+    .limit(limit + 1);
+
+  const page = rows.slice(0, limit);
+  const threads = await Promise.all(page.map((row) => withUnread(toThread(row))));
+  const last = page[page.length - 1];
+  return {
+    threads,
+    nextCursor:
+      rows.length > limit && last
+        ? encodeCursor(last.updatedAt, last.id)
+        : null,
+  };
+}
+
+export async function updateFirmChatThread(
+  workspaceId: string,
+  threadId: string,
+  input: { title?: string | null; claudeSessionId?: string | null },
+): Promise<ChatThread> {
+  const [existing] = await db
+    .select()
+    .from(chatThreads)
+    .where(
+      and(eq(chatThreads.workspaceId, workspaceId), eq(chatThreads.id, threadId)),
+    )
+    .limit(1);
+  if (!existing) throw httpError(404, "Thread not found");
+  if (existing.scope !== "global" && existing.scope !== "project") {
+    throw httpError(400, "Only Firm chat threads can be updated here");
+  }
+
+  const [updated] = await db
+    .update(chatThreads)
+    .set({
+      ...(input.title !== undefined ? { title: input.title } : {}),
+      ...(input.claudeSessionId !== undefined
+        ? { claudeSessionId: input.claudeSessionId }
+        : {}),
+      updatedAt: new Date(),
+    })
+    .where(eq(chatThreads.id, threadId))
+    .returning();
+  return withUnread(toThread(updated!));
+}
+
+export async function listFirmChatMessages(
+  workspaceId: string,
+  threadId: string,
+  input: { limit?: number; cursor?: string },
+): Promise<{
+  messages: ChatThreadMessage[];
+  nextCursor: string | null;
+  hasMore: boolean;
+} | null> {
+  const [thread] = await db
+    .select({ id: chatThreads.id })
+    .from(chatThreads)
+    .where(
+      and(eq(chatThreads.workspaceId, workspaceId), eq(chatThreads.id, threadId)),
+    )
+    .limit(1);
+  if (!thread) return null;
+
+  const limit = clampLimit(input.limit, DEFAULT_MESSAGE_LIMIT, MAX_MESSAGE_LIMIT);
+  const cursor = decodeCursor(input.cursor);
+  const conditions = [
+    eq(chatThreadMessages.workspaceId, workspaceId),
+    eq(chatThreadMessages.threadId, threadId),
+    isNull(chatThreadMessages.deletedAt),
+  ];
+  if (cursor) {
+    conditions.push(
+      or(
+        lt(chatThreadMessages.createdAt, cursor.createdAt),
+        and(
+          eq(chatThreadMessages.createdAt, cursor.createdAt),
+          lt(chatThreadMessages.id, cursor.id),
+        ),
+      )!,
+    );
+  }
+
+  const newestFirst = await db
+    .select()
+    .from(chatThreadMessages)
+    .where(and(...conditions))
+    .orderBy(desc(chatThreadMessages.createdAt), desc(chatThreadMessages.id))
+    .limit(limit + 1);
+
+  const page = newestFirst.slice(0, limit);
+  const oldest = page[page.length - 1];
+  const chronological = page.slice().reverse();
+  return {
+    messages: chronological.map((row) => toMessage(row)),
+    hasMore: newestFirst.length > limit,
+    nextCursor:
+      newestFirst.length > limit && oldest
+        ? encodeCursor(oldest.createdAt, oldest.id)
+        : null,
+  };
+}
+
+async function loadFirmThread(workspaceId: string, threadId: string) {
+  const [thread] = await db
+    .select()
+    .from(chatThreads)
+    .where(
+      and(eq(chatThreads.workspaceId, workspaceId), eq(chatThreads.id, threadId)),
+    )
+    .limit(1);
+  if (!thread) throw httpError(404, "Thread not found");
+  if (thread.scope !== "global" && thread.scope !== "project") {
+    throw httpError(400, "Thread is not a Firm chat thread");
+  }
+  return thread;
+}
+
+export async function postFirmChatMessage(
+  workspaceId: string,
+  threadId: string,
+  input: {
+    body: string;
+    speakerKind: ChatThreadMessageSpeakerKind;
+    source: ChatThreadMessageSource;
+    cards?: Record<string, unknown>[] | null;
+    authorContactId: string | null;
+    authorName: string | null;
+  },
+): Promise<CreateChatThreadMessageResult> {
+  const thread = await loadFirmThread(workspaceId, threadId);
+  const text = input.body.trim();
+  if (!text && !(input.cards && input.cards.length > 0)) {
+    throw httpError(400, "Message body or cards are required");
+  }
+
+  const now = new Date();
+  const role =
+    input.speakerKind === "user"
+      ? "user"
+      : input.speakerKind === "claude"
+        ? "assistant"
+        : "assistant";
+  const [messageRow] = await db
+    .insert(chatThreadMessages)
+    .values({
+      id: newId(),
+      workspaceId,
+      threadId,
+      role,
+      speakerKind: input.speakerKind,
+      source: input.source,
+      cards: input.cards ?? null,
+      authorContactId: input.authorContactId,
+      authorName: input.authorName,
+      body: text,
+      status: "done",
+      readAt: input.source === "proactive_routine" ? null : now,
+      createdAt: now,
+      updatedAt: now,
+    })
+    .returning();
+
+  const [updatedThread] = await db
+    .update(chatThreads)
+    .set({ updatedAt: now })
+    .where(eq(chatThreads.id, threadId))
+    .returning();
+
+  const message = toMessage(messageRow!);
+  publishChatThreadMessageWorkspaceUpdated(workspaceId, threadId, {
+    projectId: thread.projectId,
+  });
+
+  return {
+    message,
+    thread: toThread(updatedThread!),
+    thinking: false,
+    webhookError: null,
+  };
+}
+
+export async function markChatThreadMessagesRead(
+  workspaceId: string,
+  threadId: string,
+  messageIds?: string[],
+): Promise<{ updated: number; unreadCount: number }> {
+  const [thread] = await db
+    .select({ id: chatThreads.id })
+    .from(chatThreads)
+    .where(
+      and(eq(chatThreads.workspaceId, workspaceId), eq(chatThreads.id, threadId)),
+    )
+    .limit(1);
+  if (!thread) throw httpError(404, "Thread not found");
+
+  const now = new Date();
+  const conditions = [
+    eq(chatThreadMessages.workspaceId, workspaceId),
+    eq(chatThreadMessages.threadId, threadId),
+    isNull(chatThreadMessages.deletedAt),
+    isNull(chatThreadMessages.readAt),
+  ];
+  if (messageIds && messageIds.length > 0) {
+    conditions.push(inArray(chatThreadMessages.id, messageIds));
+  }
+
+  const updated = await db
+    .update(chatThreadMessages)
+    .set({ readAt: now, updatedAt: now })
+    .where(and(...conditions))
+    .returning({ id: chatThreadMessages.id });
+
+  return {
+    updated: updated.length,
+    unreadCount: await unreadCount(workspaceId, threadId),
+  };
+}
+
+export async function resolveAgentForApiKey(
+  workspaceId: string,
+  apiKeyId: string,
+): Promise<{
+  id: string;
+  name: string;
+  contactId: string | null;
+  enabled: boolean;
+}> {
+  const [agent] = await db
+    .select({
+      id: agents.id,
+      name: agents.name,
+      contactId: agents.contactId,
+      enabled: agents.enabled,
+    })
+    .from(agents)
+    .where(and(eq(agents.workspaceId, workspaceId), eq(agents.apiKeyId, apiKeyId)))
+    .limit(1);
+  if (!agent) throw httpError(403, "API key is not linked to an agent");
+  if (!agent.enabled) throw httpError(403, "Agent is disabled");
+  return agent;
+}
+
+export async function postProactiveChatMessage(
+  workspaceId: string,
+  input: {
+    apiKeyId: string;
+    contactId: string | null;
+    body: string;
+    threadId?: string;
+    projectId?: string;
+    cards?: Record<string, unknown>[];
+    title?: string;
+  },
+): Promise<CreateChatThreadMessageResult> {
+  const agent = await resolveAgentForApiKey(workspaceId, input.apiKeyId);
+  const authorContactId = input.contactId ?? agent.contactId;
+  let authorName = agent.name;
+  if (authorContactId) {
+    const [contact] = await db
+      .select({ name: contacts.name })
+      .from(contacts)
+      .where(
+        and(
+          eq(contacts.workspaceId, workspaceId),
+          eq(contacts.id, authorContactId),
+        ),
+      )
+      .limit(1);
+    if (contact?.name) authorName = contact.name;
+  }
+
+  let threadId = input.threadId?.trim() || "";
+  if (!threadId) {
+    const thread = input.projectId
+      ? await getOrCreateFirmChatThread(workspaceId, {
+          scope: "project",
+          projectId: input.projectId,
+          title: input.title,
+        })
+      : await getOrCreateFirmChatThread(workspaceId, {
+          scope: "global",
+          title: input.title,
+        });
+    threadId = thread.id;
+  }
+
+  return postFirmChatMessage(workspaceId, threadId, {
+    body: input.body,
+    speakerKind: "agent",
+    source: "proactive_routine",
+    cards: input.cards ?? null,
+    authorContactId,
+    authorName,
+  });
+}
+
+function snippetFor(body: string, q: string): string | null {
+  const text = body.replace(/\s+/g, " ").trim();
+  if (!text) return null;
+  const index = text.toLowerCase().indexOf(q.toLowerCase());
+  if (index < 0) return text.slice(0, 180);
+  const start = Math.max(0, index - 40);
+  return text.slice(start, start + 180);
+}
+
+export async function searchFirmChatMessages(
+  workspaceId: string,
+  input: {
+    q: string;
+    projectId?: string;
+    threadId?: string;
+    limit?: number;
+    cursor?: string;
+    scopes?: Array<"global" | "project" | "agent_dm">;
+  },
+): Promise<{ results: ChatMessageSearchHit[]; nextCursor: string | null }> {
+  const q = input.q.trim();
+  if (!q) throw httpError(400, "Query parameter q is required");
+  const limit = clampLimit(input.limit, 20, 50);
+  const cursor = decodeCursor(input.cursor);
+  const scopes = input.scopes ?? ["global", "project"];
+  const pattern = `%${q.replace(/[%_]/g, "\\$&")}%`;
+
+  const conditions = [
+    eq(chatThreadMessages.workspaceId, workspaceId),
+    isNull(chatThreadMessages.deletedAt),
+    inArray(chatThreads.scope, scopes),
+    sql`${chatThreadMessages.body} ILIKE ${pattern} ESCAPE '\\'`,
+  ];
+  if (input.threadId) {
+    conditions.push(eq(chatThreadMessages.threadId, input.threadId));
+  }
+  if (input.projectId) {
+    conditions.push(eq(chatThreads.projectId, input.projectId));
+  }
+  if (cursor) {
+    conditions.push(
+      or(
+        lt(chatThreadMessages.createdAt, cursor.createdAt),
+        and(
+          eq(chatThreadMessages.createdAt, cursor.createdAt),
+          lt(chatThreadMessages.id, cursor.id),
+        ),
+      )!,
+    );
+  }
+
+  const rows = await db
+    .select({
+      message: chatThreadMessages,
+      scope: chatThreads.scope,
+      projectId: chatThreads.projectId,
+      title: chatThreads.title,
+    })
+    .from(chatThreadMessages)
+    .innerJoin(chatThreads, eq(chatThreads.id, chatThreadMessages.threadId))
+    .where(and(...conditions))
+    .orderBy(desc(chatThreadMessages.createdAt), desc(chatThreadMessages.id))
+    .limit(limit + 1);
+
+  const page = rows.slice(0, limit);
+  const last = page[page.length - 1];
+  return {
+    results: page.map((row) => {
+      const speakerKind: ChatMessageSearchHit["speakerKind"] =
+        row.message.speakerKind === "claude" || row.message.speakerKind === "agent"
+          ? row.message.speakerKind
+          : "user";
+      const source: ChatMessageSearchHit["source"] =
+        row.message.source === "grok_handoff" ||
+        row.message.source === "proactive_routine"
+          ? row.message.source
+          : "firm_chat";
+      const scope: ChatMessageSearchHit["scope"] =
+        row.scope === "global" || row.scope === "project" ? row.scope : "agent_dm";
+      return {
+        id: row.message.id,
+        type: "chat" as const,
+        threadId: row.message.threadId,
+        projectId: row.projectId,
+        scope,
+        speakerKind,
+        source,
+        title: row.title,
+        snippet: snippetFor(row.message.body, q),
+        body: row.message.body,
+        createdAt: row.message.createdAt.toISOString(),
+        updatedAt: row.message.updatedAt.toISOString(),
+      };
+    }),
+    nextCursor:
+      rows.length > limit && last
+        ? encodeCursor(last.message.createdAt, last.message.id)
+        : null,
+  };
+}

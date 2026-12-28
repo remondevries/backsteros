@@ -139,7 +139,7 @@ export type AgentShellChatMessageProgress = {
 export type AgentShellChatMessageEvent = {
   workspaceId: string;
   threadId: string;
-  agentId: string;
+  agentId: string | null;
   message: {
     id: string;
     /** Truncated plain preview for the sidebar card. */
