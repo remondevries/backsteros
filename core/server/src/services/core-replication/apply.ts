@@ -1,5 +1,6 @@
 import { and, eq, sql } from "drizzle-orm";
 
+import { DENNIS_HEALTH_API_KEY_ID } from "../health/access.js";
 import { db, sqlClient } from "../../db/index.js";
 import {
   apiKeyAuditLogs,
@@ -1174,6 +1175,18 @@ async function applyApiKeyRow(
       existing?.secretCiphertext,
     );
     keyHash = preserveApiKeySecret(sanitized.key_hash, existing?.keyHash);
+  }
+
+  // Keep Dennis's health:read on local Core while the cloud has not yet run
+  // migration 0248. Revoking the key itself still applies.
+  if (
+    localRole === "local" &&
+    existing &&
+    String(sanitized.id) === DENNIS_HEALTH_API_KEY_ID &&
+    existing.scopes.includes("health:read") &&
+    !nextScopes.includes("health:read")
+  ) {
+    nextScopes = [...nextScopes, "health:read"];
   }
 
   if (!keyHash) {

@@ -27,8 +27,10 @@ test("AGENT_API_KEY_SCOPES excludes exclusive doors and marker scopes", () => {
   assert.equal(AGENT_API_KEY_SCOPES.includes("portal" as never), false);
   assert.equal(AGENT_API_KEY_SCOPES.includes("carddav" as never), false);
   assert.equal(AGENT_API_KEY_SCOPES.includes("tv.today_counts" as never), false);
-  // 2 exclusive doors + portal + applications markers
-  assert.equal(AGENT_API_KEY_SCOPES.length + 4, API_KEY_SCOPES.length);
+  assert.equal(AGENT_API_KEY_SCOPES.includes("health:read" as never), false);
+  assert.equal(AGENT_API_KEY_SCOPES.includes("health:write" as never), false);
+  // 3 exclusive doors + portal + applications markers + health:read
+  assert.equal(AGENT_API_KEY_SCOPES.length + 6, API_KEY_SCOPES.length);
 });
 
 test("APPLICATIONS_API_KEY_SCOPES is data-only (no settings)", () => {

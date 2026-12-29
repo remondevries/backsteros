@@ -729,6 +729,15 @@ export async function withAuth(c: Context, next: Next) {
     return c.json(unauthorized(), 401);
   }
   c.set("auth", auth);
+  // The Apple Health device key may only reach the health routes.
+  if (
+    auth.kind === "api_key" &&
+    auth.scopes.length === 1 &&
+    auth.scopes[0] === "health:write" &&
+    !c.req.path.startsWith("/api/v1/health/")
+  ) {
+    return c.json({ error: "Insufficient scope", code: "forbidden" as const }, 403);
+  }
   if (auth.kind === "api_key" && auth.apiKeyId) {
     void apiKeyService.touchApiKeyLastUsed(
       auth.apiKeyId,

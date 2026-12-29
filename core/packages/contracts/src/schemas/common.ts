@@ -99,12 +99,33 @@ export const API_KEY_SCOPES = [
    * rejects unknown scopes.
    */
   "portal",
+  /**
+   * Apple Health read access (OS-227). Never part of a default scope set and
+   * never minted through the generic key create route.
+   */
+  "health:read",
+  /** Exclusive door for the iPhone Apple Health device key (OS-226). */
+  "health:write",
 ] as const;
+
+export const HEALTH_READ_SCOPE = "health:read" as const;
+export const HEALTH_WRITE_SCOPE = "health:write" as const;
+export const HEALTH_API_KEY_SCOPES = [HEALTH_READ_SCOPE, HEALTH_WRITE_SCOPE] as const;
+const HEALTH_API_KEY_SCOPE_SET = new Set<string>(HEALTH_API_KEY_SCOPES);
+
+export function isHealthApiKeyScope(scope: string): boolean {
+  return HEALTH_API_KEY_SCOPE_SET.has(scope);
+}
+
+export function isHealthDeviceKeyScopes(scopes: readonly string[] | null | undefined): boolean {
+  return scopes?.length === 1 && scopes[0] === HEALTH_WRITE_SCOPE;
+}
 
 /** Exclusive single-scope doors — never mixed into Access/Agent/Applications. */
 export const EXCLUSIVE_API_KEY_DOOR_SCOPES = [
   "carddav",
   "tv.today_counts",
+  "health:write",
 ] as const satisfies ReadonlyArray<(typeof API_KEY_SCOPES)[number]>;
 
 const EXCLUSIVE_API_KEY_DOOR_SCOPE_SET = new Set<string>(
@@ -149,7 +170,8 @@ export const AGENT_API_KEY_SCOPES = API_KEY_SCOPES.filter(
   (scope) =>
     !EXCLUSIVE_API_KEY_DOOR_SCOPE_SET.has(scope) &&
     scope !== PORTAL_API_KEY_MARKER_SCOPE &&
-    scope !== APPLICATIONS_API_KEY_MARKER_SCOPE,
+    scope !== APPLICATIONS_API_KEY_MARKER_SCOPE &&
+    !HEALTH_API_KEY_SCOPE_SET.has(scope),
 );
 
 const AGENT_API_KEY_SCOPE_SET = new Set<string>(AGENT_API_KEY_SCOPES);
@@ -163,7 +185,7 @@ export const AGENT_KEY_SCOPES = AGENT_API_KEY_SCOPES.filter(
   (scope) => scope !== "settings:write" && scope !== "settings:read",
 );
 
-const AGENT_KEY_SCOPE_SET = new Set<string>(AGENT_KEY_SCOPES);
+const AGENT_KEY_SCOPE_SET = new Set<string>([...AGENT_KEY_SCOPES, HEALTH_READ_SCOPE]);
 
 /**
  * Data scopes Applications keys may hold. Same surface as Access for
@@ -309,8 +331,8 @@ export function hasFullAccessApiKeyScopes(scopes: readonly string[]): boolean {
 /** Drop settings:write and any door scopes from an agent create payload. */
 export function sanitizeAgentKeyScopes(
   scopes: readonly string[],
-): Array<(typeof AGENT_KEY_SCOPES)[number]> {
-  return scopes.filter((scope): scope is (typeof AGENT_KEY_SCOPES)[number] =>
+): Array<(typeof API_KEY_SCOPES)[number]> {
+  return scopes.filter((scope): scope is (typeof API_KEY_SCOPES)[number] =>
     AGENT_KEY_SCOPE_SET.has(scope),
   );
 }
@@ -318,6 +340,7 @@ export function sanitizeAgentKeyScopes(
 const ACCESS_KEY_ALLOWED_SCOPE_SET = new Set<string>([
   ...AGENT_API_KEY_SCOPES,
   PORTAL_API_KEY_MARKER_SCOPE,
+  HEALTH_READ_SCOPE,
 ]);
 
 /**
@@ -384,11 +407,14 @@ export function sanitizeApplicationsKeyScopes(
  * Resolve contact + scopes from an explicit create `kind`.
  * Never treats "missing contact" as Access — that requires kind === "access".
  */
-export function resolveCreateApiKeyFields(input: {
+export function resolveCreateApiKeyFields(raw: {
   kind: ApiKeyCreateKind;
   contactId: string | null;
   scopes: readonly string[];
 }): { contactId: string | null; scopes: Array<(typeof API_KEY_SCOPES)[number]> } {
+  // Health scopes are never granted through generic key creation. Firm copies
+  // its own scopes onto new keys, so drop them instead of failing.
+  const input = { ...raw, scopes: raw.scopes.filter((scope) => !isHealthApiKeyScope(scope.trim())) };
   switch (input.kind) {
     case "access": {
       const scopes = sanitizeAccessKeyScopes(input.scopes);

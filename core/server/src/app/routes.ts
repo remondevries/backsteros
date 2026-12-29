@@ -17,6 +17,7 @@ import { registerFinanceRoutes } from "./finance-routes.js";
 import { registerTimeEntryRoutes } from "./time-entry-routes.js";
 import { registerAgentAiRoutes } from "./agent-ai-routes.js";
 import { registerApiKeyRoutes } from "./api-key-routes.js";
+import { registerHealthRoutes } from "./health-routes.js";
 import { registerAgentMessageWebhookRoutes } from "./agent-message-webhook-routes.js";
 import { registerAgentRoutes } from "./agent-routes.js";
 import { registerAgentChatRoutes } from "./agent-chat-routes.js";
@@ -60,4 +61,5 @@ export function registerApiRoutes(app: Hono) {
   registerTimeEntryRoutes(app);
   registerAgentAiRoutes(app);
   registerApiKeyRoutes(app);
+  registerHealthRoutes(app);
 }
