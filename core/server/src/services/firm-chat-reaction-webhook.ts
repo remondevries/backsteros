@@ -176,7 +176,7 @@ function buildMetadata(
       "email_thread",
       "email_conversation",
     ]),
-    cards: message.cards ?? [],
+    cards: (message.cards ?? []).filter((card) => card.type !== "handoff-raw"),
     mentions,
   };
 }

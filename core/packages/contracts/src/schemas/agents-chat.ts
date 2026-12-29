@@ -94,6 +94,10 @@ export const chatThreadMessageRoleSchema = z.enum([
 
 export const chatThreadScopeSchema = z.enum(["global", "project", "agent_dm"]);
 
+/** Chat environment. Unset means production. */
+export const chatEnvironmentSchema = z.enum(["production", "dev"]);
+export type ChatEnvironment = z.infer<typeof chatEnvironmentSchema>;
+
 export const chatThreadMessageSpeakerKindSchema = z.enum([
   "user",
   "claude",
@@ -898,6 +902,7 @@ export const chatThreadSchema = z.object({
    */
   projectId: z.string().nullable(),
   scope: chatThreadScopeSchema.optional(),
+  environment: chatEnvironmentSchema.optional(),
   title: z.string().nullable().optional(),
   claudeSessionId: z.string().nullable().optional(),
   /** ISO timestamp while waiting for an agent reply; null otherwise. */
@@ -943,6 +948,7 @@ export const firmChatThreadsListSchema = z.object({
 export const getOrCreateFirmChatThreadInputSchema = z
   .object({
     scope: z.enum(["global", "project"]),
+    environment: chatEnvironmentSchema.optional(),
     projectId: z.string().trim().min(1).optional(),
     title: z.string().trim().min(1).max(200).nullable().optional(),
   })
@@ -1009,10 +1015,34 @@ export const updateFirmChatMessageRecipientInputSchema = z
 
 export const proactiveChatMessageInputSchema = z.object({
   body: z.string().trim().min(1).max(32_000),
+  /** Defaults to production. Only "dev" posts into the dev chat. */
+  environment: chatEnvironmentSchema.optional(),
   threadId: z.string().trim().min(1).optional(),
   projectId: z.string().trim().min(1).optional(),
   cards: chatThreadMessageCardsSchema.optional(),
   title: z.string().trim().min(1).max(200).optional(),
+});
+
+export const createFirmChatHandoffInputSchema = z.object({
+  threadId: z.string().trim().min(1).nullable().optional(),
+  agentName: z.string().trim().min(1).max(200),
+  environment: chatEnvironmentSchema.optional(),
+});
+
+export const firmChatHandoffSchema = z.object({
+  id: z.string(),
+  environment: chatEnvironmentSchema,
+  threadId: z.string().nullable(),
+  replyUrl: z.string(),
+  /** One-time token the bot sends back with its reply. */
+  replyToken: z.string(),
+  expiresAt: z.string().datetime(),
+});
+
+export const firmChatHandoffWaitSchema = z.object({
+  state: z.enum(["waiting", "reply", "closed"]),
+  text: z.string().optional(),
+  cards: z.array(z.record(z.string(), z.unknown())).optional(),
 });
 
 export const chatMessageSearchHitSchema = z.object({
@@ -1043,6 +1073,7 @@ export const getOrCreateChatThreadInputSchema = z
   .object({
     agentId: z.string().trim().min(1).optional(),
     projectId: z.string().trim().min(1).optional(),
+    environment: chatEnvironmentSchema.optional(),
   })
   .superRefine((value, ctx) => {
     const hasAgent = Boolean(value.agentId?.trim());

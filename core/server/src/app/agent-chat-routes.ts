@@ -1,9 +1,11 @@
 /**
  * Shell chat threads (OS-150) — Remon sends; agent API key replies.
  */
-import type { Hono } from "hono";
+import type { Context, Hono, Next } from "hono";
 import { streamSSE } from "hono/streaming";
 import {
+  createFirmChatHandoffInputSchema,
+  type ChatEnvironment,
   answerChatThreadMessageInputSchema,
   createChatThreadMessageInputSchema,
   deleteChatThreadMessagesInputSchema,
@@ -21,6 +23,12 @@ import {
 
 import * as agentChat from "../services/agent-chat.js";
 import * as firmChat from "../services/firm-chat.js";
+import * as handoffs from "../services/firm-chat-handoffs.js";
+import {
+  cachedThreadEnvironment,
+  chatEnvironmentEventFilter,
+  requestedChatEnvironment,
+} from "../lib/chat-environment.js";
 import { fireFirmChatReactionWebhook } from "../services/firm-chat-reaction-webhook.js";
 import * as chatAttachments from "../services/chat-attachments.js";
 import {
@@ -85,7 +93,42 @@ function errorCode(status: 400 | 403 | 404 | 409): string {
   return "bad_request";
 }
 
+const INVALID_ENVIRONMENT = {
+  error: "environment must be production or dev",
+  code: "bad_request",
+};
+
+/** Validated by the /api/v1/chat/* middleware below. */
+function chatEnvironment(c: Context): ChatEnvironment {
+  const value = requestedChatEnvironment(c);
+  return value === "dev" ? "dev" : "production";
+}
+
 export function registerAgentChatRoutes(app: Hono) {
+  app.use("/api/v1/chat/*", async (c, next) => {
+    if (requestedChatEnvironment(c) === "invalid") {
+      return c.json(INVALID_ENVIRONMENT, 400);
+    }
+    await next();
+  });
+
+  // A caller that names its environment cannot touch the other one's threads.
+  const guardThreadEnvironment = async (c: Context, next: Next) => {
+    const wanted = requestedChatEnvironment(c);
+    const threadId = c.req.param("threadId");
+    if ((wanted === "dev" || wanted === "production") && threadId && threadId !== "events") {
+      const actual =
+        cachedThreadEnvironment(threadId) ??
+        (await firmChat.getChatThreadEnvironment(getAuth(c).workspaceId, threadId));
+      if (actual && actual !== wanted) return c.json(notFound("Thread"), 404);
+    }
+    await next();
+  };
+  for (const base of ["/api/v1/chat/threads/:threadId", "/api/v1/chat/firm/threads/:threadId"]) {
+    app.use(base, guardThreadEnvironment);
+    app.use(`${base}/*`, guardThreadEnvironment);
+  }
+
   /**
    * Live shell DM hints for the desktop sidebar (owner SSE via agents door).
    * Agents posting replies cannot subscribe.
@@ -94,6 +137,7 @@ export function registerAgentChatRoutes(app: Hono) {
     const auth = getAuth(c);
     if (!canSubscribeShellChatEvents(auth)) return c.json(forbidden(), 403);
     const workspaceId = auth.workspaceId;
+    const environment = chatEnvironment(c);
     return streamSSE(c, async (stream) => {
       let closed = false;
       let pendingWrites = 0;
@@ -115,26 +159,42 @@ export function registerAgentChatRoutes(app: Hono) {
             pendingWrites = Math.max(0, pendingWrites - 1);
           });
       };
+      const emit = chatEnvironmentEventFilter<{
+        name: string;
+        data: { threadId: string } & Record<string, unknown>;
+      }>({
+        environment,
+        threadIdOf: (event) => event.data.threadId,
+        lookup: async (threadId) =>
+          (await firmChat.getChatThreadEnvironment(workspaceId, threadId)) ?? "production",
+        forward: (event) => writeEvent(event.name, event.data),
+      });
       const unsubscribeMessage = subscribeAgentShellChatMessage(
         workspaceId,
         (event) => {
-          writeEvent(AGENT_SHELL_CHAT_SSE_EVENT, {
-            threadId: event.threadId,
-            agentId: event.agentId,
-            message: event.message,
+          emit({
+            name: AGENT_SHELL_CHAT_SSE_EVENT,
+            data: {
+              threadId: event.threadId,
+              agentId: event.agentId,
+              message: event.message,
+            },
           });
         },
       );
       const unsubscribeStatus = subscribeAgentShellChatStatus(
         workspaceId,
         (event) => {
-          writeEvent(AGENT_SHELL_CHAT_STATUS_SSE_EVENT, {
-            threadId: event.threadId,
-            agentId: event.agentId,
-            state: event.state,
-            at: event.at,
-            pendingReplyAt: event.pendingReplyAt,
-            label: event.label,
+          emit({
+            name: AGENT_SHELL_CHAT_STATUS_SSE_EVENT,
+            data: {
+              threadId: event.threadId,
+              agentId: event.agentId,
+              state: event.state,
+              at: event.at,
+              pendingReplyAt: event.pendingReplyAt,
+              label: event.label,
+            },
           });
         },
       );
@@ -166,7 +226,11 @@ export function registerAgentChatRoutes(app: Hono) {
     const auth = getAuth(c);
     if (!canReadChat(auth)) return c.json(forbidden(), 403);
     const agentId = c.req.query("agentId")?.trim() || undefined;
-    const page = await agentChat.listChatThreads(auth.workspaceId, agentId);
+    const page = await agentChat.listChatThreads(
+      auth.workspaceId,
+      agentId,
+      chatEnvironment(c),
+    );
     return c.json({ threads: page.threads, has_more: page.hasMore });
   });
 
@@ -194,6 +258,7 @@ export function registerAgentChatRoutes(app: Hono) {
         {
           agentId: parsed.data.agentId,
           projectId: parsed.data.projectId,
+          environment: parsed.data.environment ?? chatEnvironment(c),
         },
       );
       return c.json(thread);
@@ -602,6 +667,7 @@ export function registerAgentChatRoutes(app: Hono) {
     const limitRaw = c.req.query("limit");
     const page = await firmChat.listFirmChatThreads(auth.workspaceId, {
       scope,
+      environment: chatEnvironment(c),
       projectId: c.req.query("projectId")?.trim() || undefined,
       limit: limitRaw ? Number(limitRaw) : undefined,
       cursor: c.req.query("cursor")?.trim() || undefined,
@@ -632,6 +698,7 @@ export function registerAgentChatRoutes(app: Hono) {
         scope: parsed.data.scope,
         projectId: parsed.data.projectId,
         title: parsed.data.title,
+        environment: parsed.data.environment ?? chatEnvironment(c),
       });
       return c.json(thread);
     } catch (error) {
@@ -640,6 +707,103 @@ export function registerAgentChatRoutes(app: Hono) {
         error instanceof Error ? error.message : "Could not open Firm thread";
       return c.json({ error: message, code: errorCode(status) }, status);
     }
+  });
+
+  app.post("/api/v1/chat/firm/handoffs", async (c) => {
+    const auth = getAuth(c);
+    if (!canWriteUserMessage(auth)) return c.json(forbidden(), 403);
+    const body = await c.req.json().catch(() => null);
+    const parsed = createFirmChatHandoffInputSchema.safeParse(body);
+    if (!parsed.success) {
+      return c.json({ error: "Invalid handoff payload", code: "bad_request" }, 400);
+    }
+    try {
+      const handoff = await handoffs.createFirmChatHandoff(auth.workspaceId, {
+        threadId: parsed.data.threadId,
+        agentName: parsed.data.agentName,
+        environment: parsed.data.environment ?? chatEnvironment(c),
+        authorContactId: auth.contactId ?? null,
+      });
+      c.header("Cache-Control", "no-store");
+      return c.json(handoff, 201);
+    } catch (error) {
+      const status = errorStatus(error);
+      const message = error instanceof Error ? error.message : "Could not open handoff";
+      return c.json({ error: message, code: errorCode(status) }, status);
+    }
+  });
+
+  app.post("/api/v1/chat/firm/handoffs/:handoffId/wait", async (c) => {
+    const auth = getAuth(c);
+    if (!canWriteUserMessage(auth)) return c.json(forbidden(), 403);
+    const body = (await c.req.json().catch(() => null)) as { waitMs?: unknown } | null;
+    const waitMs =
+      typeof body?.waitMs === "number" && Number.isFinite(body.waitMs)
+        ? Math.max(0, Math.min(body.waitMs, handoffs.FIRM_CHAT_HANDOFF_MAX_WAIT_MS))
+        : 0;
+    try {
+      const result = await handoffs.waitForFirmChatHandoff(
+        auth.workspaceId,
+        c.req.param("handoffId"),
+        chatEnvironment(c),
+        waitMs,
+        c.req.raw.signal,
+      );
+      c.header("Cache-Control", "no-store");
+      return c.json(result);
+    } catch (error) {
+      const status = errorStatus(error);
+      const message = error instanceof Error ? error.message : "Could not read handoff";
+      return c.json({ error: message, code: errorCode(status) }, status);
+    }
+  });
+
+  app.post("/api/v1/chat/firm/handoffs/:handoffId/release", async (c) => {
+    const auth = getAuth(c);
+    if (!canWriteUserMessage(auth)) return c.json(forbidden(), 403);
+    const body = (await c.req.json().catch(() => null)) as { close?: unknown } | null;
+    try {
+      await handoffs.releaseFirmChatHandoff(
+        auth.workspaceId,
+        c.req.param("handoffId"),
+        chatEnvironment(c),
+        body?.close === true,
+      );
+      return c.json({ ok: true });
+    } catch (error) {
+      const status = errorStatus(error);
+      const message = error instanceof Error ? error.message : "Could not release handoff";
+      return c.json({ error: message, code: errorCode(status) }, status);
+    }
+  });
+
+  /** Bot callback. No API key: the one-time replyToken authorizes it. */
+  app.post("/api/v1/chat/firm/handoffs/:handoffId/reply", async (c) => {
+    const body = (await c.req.json().catch(() => null)) as unknown;
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return c.json({ error: "Invalid JSON body", code: "bad_request" }, 400);
+    }
+    const record = body as Record<string, unknown>;
+    const token = typeof record.replyToken === "string" ? record.replyToken.trim() : "";
+    if (!token || !handoffs.readHandoffReplyText(record)) {
+      return c.json(
+        { error: "replyToken and reply are required.", code: "bad_request" },
+        400,
+      );
+    }
+    const result = await handoffs.acceptFirmChatHandoffReply(
+      c.req.param("handoffId"),
+      token,
+      record,
+    );
+    if (result === "missing") {
+      return c.json(
+        { error: "That handoff is no longer waiting.", code: "not_found" },
+        404,
+      );
+    }
+    c.header("Cache-Control", "no-store");
+    return c.json({ ok: true });
   });
 
   app.patch("/api/v1/chat/threads/:threadId", async (c) => {
@@ -958,6 +1122,7 @@ export function registerAgentChatRoutes(app: Hono) {
         projectId: parsed.data.projectId,
         cards: parsed.data.cards,
         title: parsed.data.title,
+        environment: parsed.data.environment ?? chatEnvironment(c),
       });
       return c.json(result, 201);
     } catch (error) {
@@ -981,6 +1146,7 @@ export function registerAgentChatRoutes(app: Hono) {
     try {
       const result = await firmChat.searchFirmChatMessages(auth.workspaceId, {
         q,
+        environment: chatEnvironment(c),
         projectId: c.req.query("projectId")?.trim() || undefined,
         threadId: c.req.query("threadId")?.trim() || undefined,
         limit: limitRaw ? Number(limitRaw) : undefined,

@@ -38,6 +38,10 @@ import {
   toggleChatThreadMessageReactionInputSchema,
   proactiveChatMessageInputSchema,
   chatMessageSearchResultSchema,
+  chatEnvironmentSchema,
+  createFirmChatHandoffInputSchema,
+  firmChatHandoffSchema,
+  firmChatHandoffWaitSchema,
 } from "../schemas.js";
 
 const c = initContract();
@@ -345,6 +349,7 @@ export const agentsChatRoutes: AppRouter = c.router({
     path: "/api/v1/chat/firm/threads",
     query: z.object({
       scope: z.enum(["global", "project"]).optional(),
+      environment: chatEnvironmentSchema.optional(),
       projectId: z.string().optional(),
       limit: z.coerce.number().int().min(1).max(100).optional(),
       cursor: z.string().optional(),
@@ -368,6 +373,57 @@ export const agentsChatRoutes: AppRouter = c.router({
       404: errorSchema,
     },
     summary: "Get or create the unified global thread or a per-project Firm thread",
+  },
+  createFirmChatHandoff: {
+    method: "POST",
+    path: "/api/v1/chat/firm/handoffs",
+    body: createFirmChatHandoffInputSchema,
+    responses: {
+      201: firmChatHandoffSchema,
+      400: badRequestSchema,
+      401: errorSchema,
+      403: errorSchema,
+      404: errorSchema,
+    },
+    summary: "Open a Firm chat handoff that waits for a bot reply",
+  },
+  waitFirmChatHandoff: {
+    method: "POST",
+    path: "/api/v1/chat/firm/handoffs/:handoffId/wait",
+    pathParams: z.object({ handoffId: z.string() }),
+    body: z.object({ waitMs: z.number().int().min(0).max(25_000).optional() }),
+    responses: {
+      200: firmChatHandoffWaitSchema,
+      401: errorSchema,
+      403: errorSchema,
+      404: errorSchema,
+    },
+    summary: "Wait for and collect a Firm chat handoff reply",
+  },
+  releaseFirmChatHandoff: {
+    method: "POST",
+    path: "/api/v1/chat/firm/handoffs/:handoffId/release",
+    pathParams: z.object({ handoffId: z.string() }),
+    body: z.object({ close: z.boolean().optional() }),
+    responses: {
+      200: z.object({ ok: z.literal(true) }),
+      401: errorSchema,
+      403: errorSchema,
+      404: errorSchema,
+    },
+    summary: "Stop waiting for a handoff reply, or close the handoff",
+  },
+  replyFirmChatHandoff: {
+    method: "POST",
+    path: "/api/v1/chat/firm/handoffs/:handoffId/reply",
+    pathParams: z.object({ handoffId: z.string() }),
+    body: z.object({ replyToken: z.string(), reply: z.string() }).passthrough(),
+    responses: {
+      200: z.object({ ok: z.literal(true) }),
+      400: badRequestSchema,
+      404: errorSchema,
+    },
+    summary: "Bot reply to a Firm chat handoff, authorized by its one-time replyToken",
   },
   updateFirmChatThread: {
     method: "PATCH",
@@ -502,6 +558,7 @@ export const agentsChatRoutes: AppRouter = c.router({
     path: "/api/v1/chat/messages/search",
     query: z.object({
       q: z.string().min(1).max(500),
+      environment: chatEnvironmentSchema.optional(),
       projectId: z.string().optional(),
       threadId: z.string().optional(),
       limit: z.coerce.number().int().min(1).max(50).optional(),

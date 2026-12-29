@@ -707,7 +707,10 @@ export async function withAuth(c: Context, next: Next) {
     c.req.path.startsWith("/api/v1/public/avatars/") ||
     c.req.path.startsWith("/api/v1/public/spaces/") ||
     c.req.path.startsWith("/api/v1/public/file-task-callbacks/") ||
-    c.req.path.startsWith("/api/v1/public/email-agent-callbacks/")
+    c.req.path.startsWith("/api/v1/public/email-agent-callbacks/") ||
+    // Bot reply to a Firm chat handoff; the one-time token is checked in the route.
+    (c.req.method === "POST" &&
+      /^\/api\/v1\/chat\/firm\/handoffs\/[^/]+\/reply$/.test(c.req.path))
   ) {
     await next();
     return;

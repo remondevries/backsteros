@@ -24,6 +24,7 @@ import {
   type AnswerChatThreadMessageEmailDraftEdits,
   type AnswerChatThreadMessageResult,
   type ChatResolvedMention,
+  type ChatEnvironment,
   type ChatThread,
   type ChatThreadAgentStatus,
   type ChatThreadAgentStatusState,
@@ -107,6 +108,12 @@ import {
 } from "../lib/agent-shell-chat-events.js";
 import { publishChatThreadMessageWorkspaceUpdated } from "../lib/workspace-events.js";
 import {
+  cachedThreadEnvironment,
+  DEV_CHAT_INSTRUCTIONS,
+  rememberThreadEnvironment,
+  toChatEnvironment,
+} from "../lib/chat-environment.js";
+import {
   fireFirmChatMessagePush,
   firmChatPushPayload,
 } from "./firm-chat-push.js";
@@ -134,6 +141,7 @@ type ChatThreadRow = {
   agentId: string | null;
   projectId: string | null;
   scope?: string | null;
+  environment?: string | null;
   title?: string | null;
   claudeSessionId?: string | null;
   pendingReplyAt: Date | null;
@@ -326,6 +334,7 @@ export function toThread(row: {
   agentId: string | null;
   projectId?: string | null;
   scope?: string | null;
+  environment?: string | null;
   title?: string | null;
   claudeSessionId?: string | null;
   pendingReplyAt: Date | null;
@@ -338,12 +347,14 @@ export function toThread(row: {
       : row.projectId
         ? "project"
         : "agent_dm";
+  if (row.environment) rememberThreadEnvironment(row.id, row.environment);
   return {
     id: row.id,
     workspaceId: row.workspaceId,
     agentId: row.agentId,
     projectId: row.projectId ?? null,
     scope,
+    environment: toChatEnvironment(row.environment),
     title: row.title ?? null,
     claudeSessionId: row.claudeSessionId ?? null,
     pendingReplyAt: row.pendingReplyAt?.toISOString() ?? null,
@@ -874,10 +885,12 @@ function publishShellMessageEvent(input: {
 export async function listChatThreads(
   workspaceId: string,
   agentId?: string,
+  environment: ChatEnvironment = "production",
 ): Promise<{ threads: ChatThreadListItem[]; hasMore: boolean }> {
   // DM notification list — project rooms are opened elsewhere.
   const conditions = [
     eq(chatThreads.workspaceId, workspaceId),
+    eq(chatThreads.environment, environment),
     isNull(chatThreads.projectId),
     eq(chatThreads.scope, "agent_dm"),
   ];
@@ -997,8 +1010,9 @@ export async function getChatThreadWithMessages(
 
 export async function getOrCreateChatThread(
   workspaceId: string,
-  input: { agentId?: string; projectId?: string },
+  input: { agentId?: string; projectId?: string; environment?: ChatEnvironment },
 ): Promise<ChatThreadWithMessages> {
+  const environment = input.environment ?? "production";
   const projectId = input.projectId?.trim() || "";
   const agentId = input.agentId?.trim() || "";
   if (Boolean(projectId) === Boolean(agentId)) {
@@ -1016,6 +1030,7 @@ export async function getOrCreateChatThread(
         and(
           eq(chatThreads.workspaceId, workspaceId),
           eq(chatThreads.projectId, projectId),
+          eq(chatThreads.environment, environment),
         ),
       )
       .limit(1);
@@ -1065,6 +1080,7 @@ export async function getOrCreateChatThread(
       and(
         eq(chatThreads.workspaceId, workspaceId),
         eq(chatThreads.agentId, agentId),
+        eq(chatThreads.environment, environment),
         isNull(chatThreads.projectId),
       ),
     )
@@ -1081,6 +1097,7 @@ export async function getOrCreateChatThread(
         agentId,
         projectId: null,
         scope: "agent_dm",
+        environment,
         pendingReplyAt: null,
         createdAt: now,
         updatedAt: now,
@@ -1254,6 +1271,41 @@ export async function testAgentWebhook(
   };
 }
 
+/** Tag outbound chat webhooks with the thread's environment (FIR-6). */
+async function withChatEnvironment(
+  payload: AgentOutboundWebhookPayload,
+): Promise<AgentOutboundWebhookPayload> {
+  let environment = cachedThreadEnvironment(payload.threadId);
+  if (!environment) {
+    try {
+      const [row] = await db
+        .select({ environment: chatThreads.environment })
+        .from(chatThreads)
+        .where(
+          and(
+            eq(chatThreads.workspaceId, payload.workspaceId),
+            eq(chatThreads.id, payload.threadId),
+          ),
+        )
+        .limit(1);
+      if (row) rememberThreadEnvironment(payload.threadId, row.environment);
+      environment = toChatEnvironment(row?.environment);
+    } catch {
+      environment = "production";
+    }
+  }
+  if (environment !== "dev") return { ...payload, environment };
+  return {
+    ...payload,
+    environment,
+    instructions: DEV_CHAT_INSTRUCTIONS,
+    message: {
+      ...payload.message,
+      text: `[${DEV_CHAT_INSTRUCTIONS}]\n\n${payload.message.text}`,
+    },
+  } as AgentOutboundWebhookPayload;
+}
+
 export async function deliverAgentChatWebhook(
   payload: AgentOutboundWebhookPayload,
   agent: {
@@ -1287,7 +1339,7 @@ export async function deliverAgentChatWebhook(
 
   const fetchImpl = deps.fetchImpl ?? fetch;
   const secret = decryptAgentChatWebhookSecret(agent.webhookSecretCiphertext);
-  const body = JSON.stringify(payload);
+  const body = JSON.stringify(await withChatEnvironment(payload));
   const headers = buildAgentChatWebhookHeaders({
     secret,
     deliveryId: payload.deliveryId,
@@ -1559,7 +1611,7 @@ export async function postChatThreadMessage(
       projectId: thread.projectId,
       message,
     });
-    if (firmThread) {
+    if (firmThread && toChatEnvironment(thread.environment) === "production") {
       fireFirmChatMessagePush(
         workspaceId,
         firmChatPushPayload({

@@ -1,3 +1,9 @@
+import {
+  chatEnvironmentEventFilter,
+  requestedChatEnvironment,
+} from "../lib/chat-environment.js";
+import type { WorkspaceUpdatedEvent } from "../lib/workspace-events.js";
+import { getChatThreadEnvironment } from "../services/firm-chat.js";
 /**
  * email-routes routes (OS-73 split from routes.ts).
  */
@@ -278,13 +284,14 @@ export function registerEmailRoutes(app: Hono) {
       return c.json(auth ? forbidden() : unauthorized(), auth ? 403 : 401);
     }
     const workspaceId = auth.workspaceId;
+    const chatEnv = requestedChatEnvironment(c) === "dev" ? "dev" : "production";
     return streamSSE(c, async (stream) => {
       let closed = false;
       /** Drop events when the client is slow — unbounded writeSSE filled TCP
        *  buffers (~1MB+) and, with HTTP/1.1's 6-conn limit, starved REST. */
       let pendingWrites = 0;
       const MAX_PENDING_WRITES = 16;
-      const unsubscribe = subscribeWorkspaceUpdated(workspaceId, (event) => {
+      const write = (event: WorkspaceUpdatedEvent) => {
         if (closed || pendingWrites >= MAX_PENDING_WRITES) return;
         pendingWrites += 1;
         void stream
@@ -306,7 +313,18 @@ export function registerEmailRoutes(app: Hono) {
           .finally(() => {
             pendingWrites = Math.max(0, pendingWrites - 1);
           });
-      });
+      };
+      const unsubscribe = subscribeWorkspaceUpdated(
+        workspaceId,
+        chatEnvironmentEventFilter<WorkspaceUpdatedEvent>({
+          environment: chatEnv,
+          threadIdOf: (event) =>
+            event.kind === "chat_thread_message" ? event.entityId : null,
+          lookup: async (threadId) =>
+            (await getChatThreadEnvironment(workspaceId, threadId)) ?? "production",
+          forward: write,
+        }),
+      );
       stream.onAbort(() => {
         closed = true;
         unsubscribe();

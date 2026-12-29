@@ -20,6 +20,7 @@ import { startRecurringTaskRunner } from "./services/recurring-tasks.js";
 import { startPlannedPostPublisher } from "./social/planned-publish.js";
 import { startAutoReviewWebhookWorker } from "./services/auto-review-webhook.js";
 import { startBunqPaymentSweeper } from "./services/bunq-payment-proposals.js";
+import { startFirmChatHandoffSweeper } from "./services/firm-chat-handoffs.js";
 import { startBunqTransactionSyncScheduler } from "./services/finance/bunq-transaction-sync-scheduler.js";
 import { startMoneybirdTransactionSyncScheduler } from "./services/finance/moneybird-transaction-sync-scheduler.js";
 import { startGoogleCalendarSyncScheduler } from "./services/google-calendar-sync-scheduler.js";
@@ -109,6 +110,7 @@ serve(
     startCoreReplicationWorker();
     startSyncEventsRetentionPruner();
     startBunqPaymentSweeper();
+    startFirmChatHandoffSweeper();
     startBunqTransactionSyncScheduler();
     void import("./services/finance/bunq-callbacks.js")
       .then(({ ensureBunqMutationCallbacks }) => ensureBunqMutationCallbacks())

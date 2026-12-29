@@ -35,6 +35,7 @@ import {
   runAgentSearch,
 } from "../services/agent-search.js";
 import { searchFirmChatMessages } from "../services/firm-chat.js";
+import { requestedChatEnvironment } from "../lib/chat-environment.js";
 import {
   forbidden,
   getAuth,
@@ -141,6 +142,7 @@ export async function handleMergedSearch(
     try {
       const payload = await searchFirmChatMessages(auth.workspaceId, {
         q: parsed.q,
+        environment: requestedChatEnvironment(c) === "dev" ? "dev" : "production",
         projectId: parsed.projectId,
         limit: parsed.limit,
         cursor: parsed.cursor,

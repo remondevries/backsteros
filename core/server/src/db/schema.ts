@@ -3795,6 +3795,8 @@ export const chatThreads = pgTable(
     }),
     /** global | project | agent_dm */
     scope: text("scope").notNull().default("agent_dm"),
+    /** production | dev. Each Firm instance only sees its own environment. */
+    environment: text("environment").notNull().default("production"),
     title: text("title"),
     /** Claude session kept across Desktop, iPad, and iPhone. */
     claudeSessionId: text("claude_session_id"),
@@ -3812,15 +3814,15 @@ export const chatThreads = pgTable(
   },
   (table) => [
     uniqueIndex("chat_threads_workspace_agent_dm_uidx")
-      .on(table.workspaceId, table.agentId)
+      .on(table.workspaceId, table.agentId, table.environment)
       .where(
         sql`${table.projectId} is null and ${table.agentId} is not null and ${table.scope} = 'agent_dm'`,
       ),
     uniqueIndex("chat_threads_workspace_project_uidx")
-      .on(table.workspaceId, table.projectId)
+      .on(table.workspaceId, table.projectId, table.environment)
       .where(sql`${table.projectId} is not null`),
     uniqueIndex("chat_threads_workspace_global_uidx")
-      .on(table.workspaceId)
+      .on(table.workspaceId, table.environment)
       .where(sql`${table.scope} = 'global' and ${table.projectId} is null`),
     index("chat_threads_workspace_id_idx").on(table.workspaceId),
     index("chat_threads_agent_id_idx").on(table.agentId),
@@ -3833,6 +3835,52 @@ export const chatThreads = pgTable(
 );
 
 export type DbChatThread = typeof chatThreads.$inferSelect;
+
+/**
+ * Firm chat handoffs waiting for a bot reply (FIR-6). Stored here so a reply
+ * survives a Firm restart or deploy. Only a hash of the one-time token is kept.
+ */
+export const firmChatHandoffs = pgTable(
+  "firm_chat_handoffs",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    environment: text("environment").notNull().default("production"),
+    threadId: text("thread_id").references(() => chatThreads.id, {
+      onDelete: "cascade",
+    }),
+    agentName: text("agent_name").notNull(),
+    authorContactId: text("author_contact_id").references(() => contacts.id, {
+      onDelete: "set null",
+    }),
+    tokenHash: text("token_hash").notNull(),
+    /** pending | replied | delivered | persisted | closed */
+    status: text("status").notNull().default("pending"),
+    replyText: text("reply_text"),
+    replyCards: jsonb("reply_cards").$type<Record<string, unknown>[] | null>(),
+    messageId: text("message_id"),
+    /** While in the future, a Firm instance is waiting to collect the reply. */
+    leaseUntil: timestamp("lease_until", { withTimezone: true }),
+    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (table) => [
+    index("firm_chat_handoffs_status_idx").on(table.status, table.leaseUntil),
+    index("firm_chat_handoffs_workspace_environment_idx").on(
+      table.workspaceId,
+      table.environment,
+    ),
+  ],
+);
+
+export type DbFirmChatHandoff = typeof firmChatHandoffs.$inferSelect;
 
 export const chatThreadMessages = pgTable(
   "chat_thread_messages",

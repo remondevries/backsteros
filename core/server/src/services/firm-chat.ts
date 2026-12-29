@@ -5,6 +5,7 @@
 import { and, desc, eq, inArray, isNull, lt, or, sql } from "drizzle-orm";
 
 import type {
+  ChatEnvironment,
   ChatMessageSearchHit,
   ChatThread,
   ChatThreadMessage,
@@ -22,6 +23,10 @@ import {
   contacts,
   projects,
 } from "../db/schema.js";
+import {
+  rememberThreadEnvironment,
+  toChatEnvironment,
+} from "../lib/chat-environment.js";
 import { newId } from "../lib/crypto.js";
 import { publishChatThreadMessageWorkspaceUpdated } from "../lib/workspace-events.js";
 import {
@@ -153,6 +158,21 @@ function clampLimit(limit: number | undefined, fallback: number, max: number) {
   return Math.min(Math.max(Math.trunc(limit), 1), max);
 }
 
+/** Environment of one thread, or null when it does not exist. */
+export async function getChatThreadEnvironment(
+  workspaceId: string,
+  threadId: string,
+): Promise<ChatEnvironment | null> {
+  const [row] = await db
+    .select({ environment: chatThreads.environment })
+    .from(chatThreads)
+    .where(and(eq(chatThreads.workspaceId, workspaceId), eq(chatThreads.id, threadId)))
+    .limit(1);
+  if (!row) return null;
+  rememberThreadEnvironment(threadId, row.environment);
+  return toChatEnvironment(row.environment);
+}
+
 async function unreadCount(
   workspaceId: string,
   threadId: string,
@@ -185,8 +205,10 @@ export async function getOrCreateFirmChatThread(
     scope: "global" | "project";
     projectId?: string;
     title?: string | null;
+    environment?: ChatEnvironment;
   },
 ): Promise<ChatThread> {
+  const environment = input.environment ?? "production";
   if (input.scope === "global") {
     const [existing] = await db
       .select()
@@ -195,6 +217,7 @@ export async function getOrCreateFirmChatThread(
         and(
           eq(chatThreads.workspaceId, workspaceId),
           eq(chatThreads.scope, "global"),
+          eq(chatThreads.environment, environment),
           isNull(chatThreads.projectId),
         ),
       )
@@ -211,6 +234,7 @@ export async function getOrCreateFirmChatThread(
           agentId: null,
           projectId: null,
           scope: "global",
+          environment,
           title: input.title?.trim() || "Firm",
           pendingReplyAt: null,
           createdAt: now,
@@ -226,6 +250,7 @@ export async function getOrCreateFirmChatThread(
           and(
             eq(chatThreads.workspaceId, workspaceId),
             eq(chatThreads.scope, "global"),
+            eq(chatThreads.environment, environment),
             isNull(chatThreads.projectId),
           ),
         )
@@ -251,6 +276,7 @@ export async function getOrCreateFirmChatThread(
       and(
         eq(chatThreads.workspaceId, workspaceId),
         eq(chatThreads.projectId, projectId),
+        eq(chatThreads.environment, environment),
       ),
     )
     .limit(1);
@@ -276,6 +302,7 @@ export async function getOrCreateFirmChatThread(
         agentId: null,
         projectId,
         scope: "project",
+        environment,
         title: input.title?.trim() || project.name,
         pendingReplyAt: null,
         createdAt: now,
@@ -291,6 +318,7 @@ export async function getOrCreateFirmChatThread(
         and(
           eq(chatThreads.workspaceId, workspaceId),
           eq(chatThreads.projectId, projectId),
+          eq(chatThreads.environment, environment),
         ),
       )
       .limit(1);
@@ -303,6 +331,7 @@ export async function listFirmChatThreads(
   workspaceId: string,
   input: {
     scope?: "global" | "project";
+    environment?: ChatEnvironment;
     projectId?: string;
     limit?: number;
     cursor?: string;
@@ -312,6 +341,7 @@ export async function listFirmChatThreads(
   const cursor = decodeCursor(input.cursor);
   const conditions = [
     eq(chatThreads.workspaceId, workspaceId),
+    eq(chatThreads.environment, input.environment ?? "production"),
     inArray(chatThreads.scope, ["global", "project"]),
   ];
   if (input.scope) conditions.push(eq(chatThreads.scope, input.scope));
@@ -572,6 +602,7 @@ export async function postFirmChatMessage(
   });
 
   if (
+    toChatEnvironment(thread.environment) === "production" &&
     shouldPushFirmChatMessage({
       speakerKind: input.speakerKind,
       source: input.source,
@@ -674,8 +705,10 @@ export async function postProactiveChatMessage(
     projectId?: string;
     cards?: Record<string, unknown>[];
     title?: string;
+    environment?: ChatEnvironment;
   },
 ): Promise<CreateChatThreadMessageResult> {
+  const environment = input.environment ?? "production";
   const agent = await resolveAgentForApiKey(workspaceId, input.apiKeyId);
   const authorContactId = input.contactId ?? agent.contactId;
   let authorName = agent.name;
@@ -700,12 +733,22 @@ export async function postProactiveChatMessage(
           scope: "project",
           projectId: input.projectId,
           title: input.title,
+          environment,
         })
       : await getOrCreateFirmChatThread(workspaceId, {
           scope: "global",
           title: input.title,
+          environment,
         });
     threadId = thread.id;
+  } else {
+    const thread = await loadFirmThread(workspaceId, threadId);
+    if (toChatEnvironment(thread.environment) !== environment) {
+      throw httpError(
+        409,
+        `Thread belongs to the ${thread.environment} chat environment`,
+      );
+    }
   }
 
   return postFirmChatMessage(workspaceId, threadId, {
@@ -870,6 +913,7 @@ export async function searchFirmChatMessages(
     limit?: number;
     cursor?: string;
     scopes?: Array<"global" | "project" | "agent_dm">;
+    environment?: ChatEnvironment;
   },
 ): Promise<{ results: ChatMessageSearchHit[]; nextCursor: string | null }> {
   const q = input.q.trim();
@@ -883,6 +927,7 @@ export async function searchFirmChatMessages(
     eq(chatThreadMessages.workspaceId, workspaceId),
     isNull(chatThreadMessages.deletedAt),
     inArray(chatThreads.scope, scopes),
+    eq(chatThreads.environment, input.environment ?? "production"),
     sql`${chatThreadMessages.body} ILIKE ${pattern} ESCAPE '\\'`,
   ];
   if (input.threadId) {

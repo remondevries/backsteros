@@ -270,6 +270,10 @@ type AgentWebhookPayloadBase = {
    * same `threadId` / `replyUrl` (not the shell DM).
    */
   project?: AgentChatWebhookProject;
+  /** Chat environment of the thread. */
+  environment?: "production" | "dev";
+  /** Present on dev threads: this is a test chat. */
+  instructions?: string;
 };
 
 export type AgentChatWebhookPayload = AgentWebhookPayloadBase & {

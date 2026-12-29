@@ -1730,6 +1730,13 @@
       "when": 1796862000000,
       "tag": "0245_api_key_project",
       "breakpoints": true
+    },
+    {
+      "idx": 247,
+      "version": "7",
+      "when": 1796862500000,
+      "tag": "0246_chat_environment",
+      "breakpoints": true
     }
   ]
 }
