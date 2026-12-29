@@ -1786,6 +1786,20 @@
       "when": 1796866000000,
       "tag": "0253_project_pagespeed_checks",
       "breakpoints": true
+    },
+    {
+      "idx": 255,
+      "version": "7",
+      "when": 1796867000000,
+      "tag": "0254_project_pagespeed_agentic",
+      "breakpoints": true
+    },
+    {
+      "idx": 256,
+      "version": "7",
+      "when": 1796868000000,
+      "tag": "0255_project_pagespeed_issues",
+      "breakpoints": true
     }
   ]
 }

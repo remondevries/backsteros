@@ -22,9 +22,19 @@ export type PagespeedScores = {
   accessibility: number | null;
   bestPractices: number | null;
   seo: number | null;
+  /** Checks passed for AI agents; null when Google did not run them. */
+  agenticBrowsing: { passed: number; total: number } | null;
 };
 
-export type PagespeedCheck = PagespeedScores & { checkedAt: string };
+/** A check the page failed. */
+export type PagespeedIssue = NonNullable<
+  (typeof projectPagespeedChecks.$inferSelect)["issues"]
+>[number];
+
+export type PagespeedCheck = PagespeedScores & {
+  issues: PagespeedIssue[];
+  checkedAt: string;
+};
 
 export type ProjectPagespeed = {
   /** False without a website address or a workspace PageSpeed key. */
@@ -65,11 +75,46 @@ export function pagespeedUrl(domain: string | null): string | null {
   return /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(host) ? `https://${host}/` : null;
 }
 
-type PagespeedBody = GoogleErrorBody & {
+type Audit = {
+  score?: number | null;
+  scoreDisplayMode?: string;
+  title?: string;
+  description?: string;
+  displayValue?: string;
+  details?: { items?: unknown };
+};
+
+export type PagespeedBody = GoogleErrorBody & {
   lighthouseResult?: {
-    categories?: Record<string, { score?: number | null } | undefined>;
+    categories?: Record<
+      string,
+      | {
+          score?: number | null;
+          auditRefs?: Array<{ id: string; weight?: number; group?: string }>;
+        }
+      | undefined
+    >;
+    audits?: Record<string, Audit | undefined>;
   };
 };
+
+const UNCOUNTED = new Set(["notApplicable", "informative", "manual"]);
+
+/** Counted like Google's report: skip checks that do not apply; 0.9 is a pass. */
+function agenticResult(body: PagespeedBody | null): PagespeedScores["agenticBrowsing"] {
+  const result = body?.lighthouseResult;
+  const audits = (result?.categories?.["agentic-browsing"]?.auditRefs ?? []).flatMap(
+    ({ id }) => {
+      const audit = result?.audits?.[id];
+      return audit && !UNCOUNTED.has(audit.scoreDisplayMode ?? "") ? [audit] : [];
+    },
+  );
+  if (audits.length === 0) return null;
+  return {
+    passed: audits.filter((audit) => (audit.score ?? 0) >= 0.9).length,
+    total: audits.length,
+  };
+}
 
 /** Google answers 0–1 per category. Null when it returned no scores at all. */
 export function parsePagespeedScores(body: PagespeedBody | null): PagespeedScores | null {
@@ -83,11 +128,107 @@ export function parsePagespeedScores(body: PagespeedBody | null): PagespeedScore
     accessibility: score("accessibility"),
     bestPractices: score("best-practices"),
     seo: score("seo"),
+    agenticBrowsing: agenticResult(body),
   };
   return Object.values(scores).some((value) => value !== null) ? scores : null;
 }
 
-type RunResult = { ok: true; scores: PagespeedScores } | { ok: false; error: string };
+const CATEGORIES = [
+  ["performance", "performance"],
+  ["accessibility", "accessibility"],
+  ["best-practices", "bestPractices"],
+  ["seo", "seo"],
+  ["agentic-browsing", "agenticBrowsing"],
+] as const;
+
+/** Measurements (already in the score) and audits Google's own report hides. */
+const SKIPPED_GROUPS = new Set(["metrics", "hidden"]);
+const MAX_WHERE = 5;
+
+const clip = (value: string, max: number) =>
+  value.length > max ? `${value.slice(0, max - 1)}…` : value;
+
+/** Google writes Markdown: keep the sentences, and the last link as the help page. */
+function plainExplanation(markdown: string): { explanation: string; helpUrl: string | null } {
+  const links = [...markdown.matchAll(/\[[^\]]*\]\((https:\/\/[^)\s]+)\)/g)];
+  return {
+    explanation: clip(
+      markdown
+        .replace(/\s*\[Learn[^\]]*\]\([^)]*\)\.?/g, "")
+        .replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
+        .replaceAll("`", "")
+        .trim(),
+      500,
+    ),
+    helpUrl: links.at(-1)?.[1] ?? null,
+  };
+}
+
+/** The elements, files or messages an audit points at. Unknown shapes are skipped. */
+function auditPlaces(items: unknown): string[] {
+  const places = new Set<string>();
+  const visit = (value: unknown, depth: number) => {
+    if (places.size >= MAX_WHERE || depth > 4 || !value || typeof value !== "object") return;
+    if (Array.isArray(value)) {
+      for (const entry of value) visit(entry, depth + 1);
+      return;
+    }
+    const item = value as Record<string, unknown>;
+    const place = [
+      item.snippet,
+      item.scriptUrl,
+      item.url,
+      item.description,
+      item.message,
+      item.issue,
+    ].find(
+      // Markdown here is general advice, not a place on the page.
+      (entry): entry is string =>
+        typeof entry === "string" && entry.trim() !== "" && !entry.includes("]("),
+    );
+    if (place) {
+      places.add(clip(place.replace(/\s+/g, " ").trim(), 200));
+      return;
+    }
+    for (const key of ["node", "source", "value", "items"]) visit(item[key], depth + 1);
+  };
+  visit(items, 0);
+  return [...places];
+}
+
+/** Failed checks: those that lower a score first, heaviest first. */
+export function parsePagespeedIssues(body: PagespeedBody | null): PagespeedIssue[] {
+  const result = body?.lighthouseResult;
+  const found = CATEGORIES.flatMap(([key, category]) =>
+    (result?.categories?.[key]?.auditRefs ?? []).flatMap((ref) => {
+      const audit = result?.audits?.[ref.id];
+      if (!audit?.title || SKIPPED_GROUPS.has(ref.group ?? "")) return [];
+      if (UNCOUNTED.has(audit.scoreDisplayMode ?? "")) return [];
+      if (typeof audit.score !== "number" || audit.score >= 0.9) return [];
+      const issue: PagespeedIssue = {
+        id: ref.id,
+        category,
+        title: audit.title.replaceAll("`", "").replace(/\.$/, ""),
+        severity: audit.score < 0.5 ? "high" : "medium",
+        value: audit.displayValue?.trim() || null,
+        ...plainExplanation(audit.description ?? ""),
+        where: auditPlaces(audit.details?.items),
+      };
+      return [{ issue, weight: ref.weight ?? 0, score: audit.score }];
+    }),
+  );
+  return found
+    .sort((a, b) => b.weight - a.weight || a.score - b.score)
+    .map(({ issue }) => issue);
+}
+
+/** Status of an error page Google was given instead of the site, e.g. `403`. */
+function blockedStatus(body: PagespeedBody | null): string | null {
+  const audit = body?.lighthouseResult?.audits?.["http-status-code"];
+  return audit?.score === 0 ? audit.displayValue?.trim() || "error" : null;
+}
+
+type RunResult = { ok: true; scores: PagespeedScores; issues: PagespeedIssue[] } | { ok: false; error: string };
 
 async function runPagespeed(
   apiKey: string,
@@ -95,7 +236,13 @@ async function runPagespeed(
   device: PagespeedDevice,
 ): Promise<RunResult> {
   const params = new URLSearchParams({ url, strategy: device, key: apiKey });
-  for (const category of ["performance", "accessibility", "best-practices", "seo"]) {
+  for (const category of [
+    "performance",
+    "accessibility",
+    "best-practices",
+    "seo",
+    "agentic-browsing",
+  ]) {
     params.append("category", category);
   }
   try {
@@ -107,9 +254,17 @@ async function runPagespeed(
     if (!response.ok) {
       return { ok: false, error: describePagespeedError(response.status, body) };
     }
+    // Bot protection can hand Google an error page; its scores are not the site's.
+    const blocked = blockedStatus(body);
+    if (blocked) {
+      return {
+        ok: false,
+        error: `The website answered Google with an error page (${blocked}), so this check was not saved. This can be bot protection reacting to several checks in a row.`,
+      };
+    }
     const scores = parsePagespeedScores(body);
     return scores
-      ? { ok: true, scores }
+      ? { ok: true, scores, issues: parsePagespeedIssues(body) }
       : { ok: false, error: "Google PageSpeed returned no scores for this page." };
   } catch (error) {
     return {
@@ -149,6 +304,11 @@ async function latestCheck(
     accessibility: row.accessibility,
     bestPractices: row.bestPractices,
     seo: row.seo,
+    agenticBrowsing:
+      row.agenticPassed !== null && row.agenticTotal !== null
+        ? { passed: row.agenticPassed, total: row.agenticTotal }
+        : null,
+    issues: row.issues ?? [],
     checkedAt: row.checkedAt.toISOString(),
   };
 }
@@ -197,7 +357,15 @@ async function runCheck(
       const result = await runPagespeed(apiKey, url, device);
       if (!result.ok) return result.error;
       const checkedAt = new Date();
-      const values = { ...result.scores, url, checkedAt };
+      const { agenticBrowsing, ...scores } = result.scores;
+      const values = {
+        ...scores,
+        issues: result.issues,
+        agenticPassed: agenticBrowsing?.passed ?? null,
+        agenticTotal: agenticBrowsing?.total ?? null,
+        url,
+        checkedAt,
+      };
       await db
         .insert(projectPagespeedChecks)
         .values({

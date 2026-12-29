@@ -1235,6 +1235,22 @@ export const projectPagespeedChecks = pgTable(
     accessibility: integer("accessibility"),
     bestPractices: integer("best_practices"),
     seo: integer("seo"),
+    /** Agentic Browsing: checks passed, of those that apply to the page. */
+    agenticPassed: integer("agentic_passed"),
+    agenticTotal: integer("agentic_total"),
+    /** Checks the page failed, most important first. */
+    issues: jsonb("issues").$type<
+      Array<{
+        id: string;
+        category: "performance" | "accessibility" | "bestPractices" | "seo" | "agenticBrowsing";
+        title: string;
+        severity: "high" | "medium";
+        value: string | null;
+        explanation: string;
+        helpUrl: string | null;
+        where: string[];
+      }>
+    >(),
     checkedAt: timestamp("checked_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
