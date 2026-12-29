@@ -254,6 +254,16 @@ export const workspaceIntegrationSecrets = pgTable(
       { withTimezone: true },
     ),
     googleDriveAccountEmail: text("google_drive_account_email"),
+    /** Google Search Console OAuth — never returned in full. */
+    googleSearchConsoleClientId: text("google_search_console_client_id"),
+    googleSearchConsoleClientSecret: text("google_search_console_client_secret"),
+    googleSearchConsoleRefreshToken: text("google_search_console_refresh_token"),
+    googleSearchConsoleAccessToken: text("google_search_console_access_token"),
+    googleSearchConsoleAccessTokenExpiresAt: timestamp(
+      "google_search_console_access_token_expires_at",
+      { withTimezone: true },
+    ),
+    googleSearchConsoleAccountEmail: text("google_search_console_account_email"),
     updatedAt: timestamp("updated_at", { withTimezone: true })
       .notNull()
       .defaultNow()

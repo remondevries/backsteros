@@ -928,6 +928,38 @@ export const googleDrivePickerSessionSchema = z.object({
   accountEmail: z.string().nullable(),
 });
 
+/** Google Search Console integration (OAuth, read-only). Tokens stay redacted. */
+export const googleSearchConsoleSettingsSchema = z.object({
+  clientIdConfigured: z.boolean(),
+  clientSecretConfigured: z.boolean(),
+  refreshTokenConfigured: z.boolean(),
+  connected: z.boolean(),
+  accountEmail: z.string().nullable(),
+  /** Redirect URI to register on the Google Cloud OAuth client. */
+  oauthRedirectUri: z.string(),
+});
+
+export const updateGoogleSearchConsoleSettingsSchema = z.object({
+  /** OAuth client id; empty string clears. Omit to leave unchanged. */
+  clientId: z.string().optional(),
+  /** OAuth client secret; empty string clears. Omit to leave unchanged. */
+  clientSecret: z.string().optional(),
+  /** Refresh token (power-user paste); empty string clears. Omit to leave unchanged. */
+  refreshToken: z.string().optional(),
+});
+
+export const googleSearchConsoleTestConnectionResultSchema = z.object({
+  ok: z.boolean(),
+  error: z.string().nullable(),
+  accountEmail: z.string().nullable(),
+  siteCount: z.number().int().nullable(),
+});
+
+export const googleSearchConsoleOAuthStartResultSchema = z.object({
+  authorizeUrl: z.string().url(),
+  redirectUri: z.string(),
+});
+
 export const externalCalendarEventSchema = z.object({
   id: z.string(),
   provider: z.string(),
@@ -1693,6 +1725,22 @@ export type GoogleDriveFilesResponse = z.infer<
 
 export type GoogleDrivePickerSession = z.infer<
   typeof googleDrivePickerSessionSchema
+>;
+
+export type GoogleSearchConsoleSettings = z.infer<
+  typeof googleSearchConsoleSettingsSchema
+>;
+
+export type UpdateGoogleSearchConsoleSettingsInput = z.infer<
+  typeof updateGoogleSearchConsoleSettingsSchema
+>;
+
+export type GoogleSearchConsoleTestConnectionResult = z.infer<
+  typeof googleSearchConsoleTestConnectionResultSchema
+>;
+
+export type GoogleSearchConsoleOAuthStartResult = z.infer<
+  typeof googleSearchConsoleOAuthStartResultSchema
 >;
 
 export type ExternalCalendarEvent = z.infer<typeof externalCalendarEventSchema>;

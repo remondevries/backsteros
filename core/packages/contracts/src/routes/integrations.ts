@@ -628,6 +628,50 @@ export const integrationsRoutes: AppRouter = c.router({
     summary:
       "Short-lived Drive access token for the official Google Picker UI",
   },
+  getGoogleSearchConsoleSettings: {
+    method: "GET",
+    path: "/api/v1/settings/google-search-console",
+    responses: {
+      200: s.googleSearchConsoleSettingsSchema,
+      401: errorSchema,
+      403: errorSchema,
+    },
+    summary: "Get Google Search Console integration settings (tokens redacted)",
+  },
+  updateGoogleSearchConsoleSettings: {
+    method: "PATCH",
+    path: "/api/v1/settings/google-search-console",
+    body: s.updateGoogleSearchConsoleSettingsSchema,
+    responses: {
+      200: s.googleSearchConsoleSettingsSchema,
+      400: badRequestSchema,
+      401: errorSchema,
+      403: errorSchema,
+    },
+    summary: "Update Google Search Console OAuth client credentials",
+  },
+  testGoogleSearchConsoleConnection: {
+    method: "GET",
+    path: "/api/v1/settings/google-search-console/test",
+    responses: {
+      200: s.googleSearchConsoleTestConnectionResultSchema,
+      401: errorSchema,
+      403: errorSchema,
+    },
+    summary: "Test Google Search Console OAuth tokens by listing sites",
+  },
+  startGoogleSearchConsoleOAuth: {
+    method: "POST",
+    path: "/api/v1/settings/google-search-console/oauth/start",
+    body: z.object({}).optional(),
+    responses: {
+      200: s.googleSearchConsoleOAuthStartResultSchema,
+      400: badRequestSchema,
+      401: errorSchema,
+      403: errorSchema,
+    },
+    summary: "Start Google Search Console OAuth (returns authorize URL)",
+  },
   listGoogleDriveFiles: {
     method: "GET",
     path: "/api/v1/settings/google-drive/files",
