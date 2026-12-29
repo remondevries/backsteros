@@ -10,6 +10,7 @@ import {
   unauthorized,
 } from "../route-deps.js";
 import type { Hono } from "../route-deps.js";
+import * as projectReadmeService from "../../services/project-readme.js";
 
 /** GitHub status, repositories and per-project branches/commits/pulls. */
 export function registerProjectGithubRoutes(app: Hono) {
@@ -598,6 +599,93 @@ export function registerProjectGithubRoutes(app: Hono) {
           { error: error.message, code: error.code },
           error.status,
         );
+      }
+      throw error;
+    }
+  });
+
+  async function loadReadmeProject(workspaceId: string, ref: string) {
+    const projectId = await routeProjectId(workspaceId, ref);
+    if (!projectId) return null;
+    return (await taskProjectService.getProjectById(workspaceId, projectId)) ?? null;
+  }
+
+  app.get("/api/v1/projects/:id/github/readme", async (c) => {
+    const auth = getAuth(c);
+    if (!auth) return c.json(unauthorized(), 401);
+    if (!requireScope("projects:read")(auth)) return c.json(forbidden(), 403);
+    const project = await loadReadmeProject(auth.workspaceId, c.req.param("id"));
+    if (!project) return c.json(notFound("Project"), 404);
+    if (project.type !== "codebase") {
+      return c.json(
+        { error: "README is only available for codebase projects", code: "github_requires_codebase" },
+        400,
+      );
+    }
+    try {
+      const readme = await projectReadmeService.getProjectReadme({
+        workspaceId: auth.workspaceId,
+        githubRepository: project.githubRepository,
+        projectBranch: project.production?.branch ?? null,
+        localDirectory: project.localPath ?? project.localWorkingDirectory,
+        overrideBranch: projectReadmeService.normalizeReadmeBranch(c.req.query("branch")),
+        refresh: c.req.query("refresh") === "1" || c.req.query("refresh") === "true",
+        resolveToken: () => resolveGithubAccessToken(auth),
+      });
+      return c.json(readme);
+    } catch (error) {
+      if (error instanceof githubService.GithubServiceError) {
+        return c.json({ error: error.message, code: error.code }, error.status);
+      }
+      throw error;
+    }
+  });
+
+  app.get("/api/v1/projects/:id/github/readme/asset", async (c) => {
+    const auth = getAuth(c);
+    if (!auth) return c.json(unauthorized(), 401);
+    if (!requireScope("projects:read")(auth)) return c.json(forbidden(), 403);
+    const project = await loadReadmeProject(auth.workspaceId, c.req.param("id"));
+    if (!project) return c.json(notFound("Project"), 404);
+    if (project.type !== "codebase") {
+      return c.json(
+        { error: "README is only available for codebase projects", code: "github_requires_codebase" },
+        400,
+      );
+    }
+    try {
+      const asset = projectReadmeService.normalizeReadmeAssetPath(c.req.query("path"));
+      let bytes: Buffer;
+      if (c.req.query("source") === "local" || !project.githubRepository) {
+        const directory = project.localPath ?? project.localWorkingDirectory;
+        if (!directory) return c.json(notFound("Image"), 404);
+        bytes = await projectReadmeService.readLocalReadmeAsset(directory, asset.path);
+      } else {
+        const token = await resolveGithubAccessToken(auth);
+        const { owner, repo } = githubService.parseGithubRepositoryFullName(project.githubRepository);
+        const branch =
+          projectReadmeService.normalizeReadmeBranch(c.req.query("branch")) ??
+          (await githubService.getRepository(token, owner, repo)).defaultBranch;
+        bytes = await githubService.getRepositoryFileBytes(
+          token,
+          owner,
+          repo,
+          asset.path,
+          branch,
+          projectReadmeService.MAX_README_ASSET_BYTES,
+        );
+      }
+      return new Response(new Uint8Array(bytes), {
+        headers: {
+          "Content-Type": asset.contentType,
+          "X-Content-Type-Options": "nosniff",
+          "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+          "Cache-Control": "private, max-age=600",
+        },
+      });
+    } catch (error) {
+      if (error instanceof githubService.GithubServiceError) {
+        return c.json({ error: error.message, code: error.code }, error.status);
       }
       throw error;
     }

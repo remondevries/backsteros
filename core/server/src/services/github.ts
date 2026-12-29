@@ -648,3 +648,141 @@ export {
   PULLS_PER_PAGE,
   REQUIRED_SCOPES as GITHUB_REQUIRED_SCOPES,
 };
+
+type GithubApiContent = {
+  type?: string;
+  name?: string;
+  path?: string;
+  sha?: string;
+  size?: number;
+  encoding?: string;
+  content?: string;
+  html_url?: string | null;
+};
+
+function repoApiPath(owner: string, repo: string): string {
+  return `/repos/${encodeURIComponent(owner)}/${encodeURIComponent(repo)}`;
+}
+
+function encodeRef(ref: string): string {
+  return ref.split("/").map(encodeURIComponent).join("/");
+}
+
+export type GithubReadme = {
+  path: string;
+  sha: string | null;
+  htmlUrl: string | null;
+  content: string;
+};
+
+/** The repository README on `ref`, or null when that ref has none. */
+export async function getRepositoryReadme(
+  token: string,
+  owner: string,
+  repo: string,
+  ref: string,
+): Promise<GithubReadme | null> {
+  const path = `${repoApiPath(owner, repo)}/readme?ref=${encodeURIComponent(ref)}`;
+  let body: GithubApiContent;
+  try {
+    ({ body } = await githubFetch<GithubApiContent>(token, path));
+  } catch (error) {
+    if (error instanceof GithubServiceError && error.code === "github_not_found") {
+      return null;
+    }
+    throw error;
+  }
+  const content =
+    body.encoding === "base64" && typeof body.content === "string"
+      ? Buffer.from(body.content, "base64").toString("utf8")
+      : (await getRepositoryRaw(token, path, 2_000_000)).toString("utf8");
+  return {
+    path: body.path ?? body.name ?? "README.md",
+    sha: body.sha ?? null,
+    htmlUrl: body.html_url ?? null,
+    content,
+  };
+}
+
+export type GithubComparison = {
+  aheadBy: number;
+  behindBy: number;
+};
+
+/** Compare `head` against `base`; null when the branches share no history. */
+export async function compareRepositoryBranches(
+  token: string,
+  owner: string,
+  repo: string,
+  base: string,
+  head: string,
+): Promise<GithubComparison | null> {
+  try {
+    const { body } = await githubFetch<{
+      ahead_by?: number;
+      behind_by?: number;
+    }>(
+      token,
+      `${repoApiPath(owner, repo)}/compare/${encodeRef(base)}...${encodeRef(head)}?per_page=1`,
+    );
+    return {
+      aheadBy: body.ahead_by ?? 0,
+      behindBy: body.behind_by ?? 0,
+    };
+  } catch (error) {
+    if (error instanceof GithubServiceError && error.code === "github_not_found") {
+      return null;
+    }
+    throw error;
+  }
+}
+
+async function getRepositoryRaw(
+  token: string,
+  path: string,
+  maxBytes: number,
+): Promise<Buffer> {
+  const response = await fetch(`${GITHUB_API}${path}`, {
+    headers: {
+      Accept: "application/vnd.github.raw+json",
+      Authorization: `Bearer ${token}`,
+      "X-GitHub-Api-Version": "2022-11-28",
+      "User-Agent": "backsteros-api",
+    },
+  });
+  if (response.status === 404) {
+    throw new GithubServiceError("GitHub resource not found", "github_not_found", 404);
+  }
+  if (!response.ok) {
+    throw new GithubServiceError(
+      `GitHub request failed (${response.status})`,
+      "github_upstream_error",
+      502,
+    );
+  }
+  const declared = Number(response.headers.get("content-length") ?? 0);
+  if (declared > maxBytes) {
+    throw new GithubServiceError("File is too large", "github_file_too_large", 400);
+  }
+  const bytes = Buffer.from(await response.arrayBuffer());
+  if (bytes.length > maxBytes) {
+    throw new GithubServiceError("File is too large", "github_file_too_large", 400);
+  }
+  return bytes;
+}
+
+/** Raw bytes of one repository file. */
+export async function getRepositoryFileBytes(
+  token: string,
+  owner: string,
+  repo: string,
+  filePath: string,
+  ref: string,
+  maxBytes: number,
+): Promise<Buffer> {
+  return getRepositoryRaw(
+    token,
+    `${repoApiPath(owner, repo)}/contents/${encodeRef(filePath)}?ref=${encodeURIComponent(ref)}`,
+    maxBytes,
+  );
+}
