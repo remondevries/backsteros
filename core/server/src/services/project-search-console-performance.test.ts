@@ -3,6 +3,8 @@ import { describe, it } from "node:test";
 
 import {
   fillSearchConsoleDays,
+  rankSearchConsolePages,
+  rankSearchConsoleQueries,
   searchConsoleRange,
 } from "./project-search-console-performance.js";
 
@@ -31,5 +33,46 @@ describe("Search Console performance range", () => {
         ["2026-12-03", 0],
       ],
     );
+  });
+
+  it("ranks queries by clicks and reports places gained", () => {
+    const rows = rankSearchConsoleQueries(
+      [
+        { keys: ["quiet query"], clicks: 2, impressions: 40, ctr: 0.05, position: 8 },
+        { keys: ["busy query"], clicks: 9, impressions: 30, ctr: 0.3, position: 3.24 },
+      ],
+      [{ keys: ["busy query"], clicks: 4, impressions: 20, ctr: 0.2, position: 5.1 }],
+    );
+    assert.deepEqual(rows, [
+      {
+        query: "busy query",
+        clicks: 9,
+        impressions: 30,
+        position: 3.2,
+        positionChange: 1.9,
+      },
+      {
+        query: "quiet query",
+        clicks: 2,
+        impressions: 40,
+        position: 8,
+        positionChange: 0,
+      },
+    ]);
+  });
+
+  it("splits pages into gaining and losing click changes", () => {
+    const pages = rankSearchConsolePages(
+      [
+        { keys: ["https://no-besitas.com/up"], clicks: 12, impressions: 20, ctr: 0.6, position: 2 },
+        { keys: ["https://no-besitas.com/down"], clicks: 4, impressions: 10, ctr: 0.4, position: 4 },
+      ],
+      [
+        { keys: ["https://no-besitas.com/up"], clicks: 6, impressions: 12, ctr: 0.5, position: 3 },
+        { keys: ["https://no-besitas.com/down"], clicks: 8, impressions: 16, ctr: 0.5, position: 3 },
+      ],
+    );
+    assert.deepEqual(pages.gainingPages, [{ path: "/up", clicks: 12, change: 100 }]);
+    assert.deepEqual(pages.losingPages, [{ path: "/down", clicks: 4, change: -50 }]);
   });
 });

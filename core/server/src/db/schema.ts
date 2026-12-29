@@ -1213,6 +1213,27 @@ export const projectSearchConsole = pgTable(
 );
 
 /**
+ * Codebase projects: page to check at Google PageSpeed.
+ * REST-only (not synced to PowerSync).
+ */
+export const projectPagespeed = pgTable(
+  "project_pagespeed",
+  {
+    projectId: text("project_id")
+      .primaryKey()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    /** Null = home page of the health-check domain. Cleared, not deleted, so the other core follows. */
+    url: text("url"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index("project_pagespeed_workspace_id_idx").on(table.workspaceId)],
+);
+
+/**
  * Codebase projects: Google PageSpeed scores (0–100), one row per device per
  * day. Core-local: a derived result, not synced and not twinned between cores.
  */

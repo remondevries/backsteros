@@ -28,6 +28,8 @@ export const REPLICATED_TABLES = [
   "project_google_analytics",
   /** Codebase Search Console property. REST-only; tokens stay on the workspace connection. */
   "project_search_console",
+  /** Page a codebase is checked on at PageSpeed. REST-only; scores stay core-local. */
+  "project_pagespeed",
   "habits",
   "bank_accounts",
   "financial_categories",

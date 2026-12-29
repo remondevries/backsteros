@@ -22,6 +22,22 @@ export type SearchConsoleDay = {
   position: number;
 };
 
+export type SearchConsoleQueryRow = {
+  query: string;
+  clicks: number;
+  impressions: number;
+  position: number;
+  /** Places gained against the previous period. Positive is better. */
+  positionChange: number;
+};
+
+export type SearchConsolePageRow = {
+  path: string;
+  clicks: number;
+  /** Click change against the previous period, in percent. */
+  change: number;
+};
+
 export type ProjectSearchConsolePerformance = {
   siteUrl: string;
   rangeDays: number;
@@ -37,6 +53,9 @@ export type ProjectSearchConsolePerformance = {
   previousPosition: number;
   days: SearchConsoleDay[];
   previousDays: SearchConsoleDay[];
+  queries: SearchConsoleQueryRow[];
+  gainingPages: SearchConsolePageRow[];
+  losingPages: SearchConsolePageRow[];
 };
 
 export class ProjectSearchConsoleError extends Error {
@@ -92,6 +111,92 @@ function eachDate(start: string, end: string): string[] {
     cursor.setUTCDate(cursor.getUTCDate() + 1);
   }
   return dates;
+}
+
+function pagePath(value: string): string {
+  try {
+    const url = new URL(value);
+    return `${url.pathname}${url.search}` || "/";
+  } catch {
+    return value.startsWith("/") ? value : `/${value}`;
+  }
+}
+
+function round1(value: number): number {
+  return Math.round(value * 10) / 10;
+}
+
+/** Top queries by clicks, with position change against the previous period. */
+export function rankSearchConsoleQueries(
+  current: GoogleSearchAnalyticsRow[],
+  previous: GoogleSearchAnalyticsRow[],
+  limit = 6,
+): SearchConsoleQueryRow[] {
+  const previousByQuery = new Map(
+    previous.flatMap((row) => {
+      const query = row.keys[0]?.trim();
+      return query ? [[query, row] as const] : [];
+    }),
+  );
+  return current
+    .flatMap((row) => {
+      const query = row.keys[0]?.trim();
+      if (!query) return [];
+      const prior = previousByQuery.get(query);
+      return [
+        {
+          query,
+          clicks: row.clicks,
+          impressions: row.impressions,
+          position: round1(row.position),
+          positionChange: prior ? round1(prior.position - row.position) : 0,
+        },
+      ];
+    })
+    .sort((a, b) => b.clicks - a.clicks || b.impressions - a.impressions)
+    .slice(0, limit);
+}
+
+function pageChange(clicks: number, previousClicks: number): number {
+  if (previousClicks > 0) return Math.round(((clicks - previousClicks) / previousClicks) * 100);
+  return clicks > 0 ? 100 : 0;
+}
+
+/** Pages whose clicks rose or fell against the previous period. */
+export function rankSearchConsolePages(
+  current: GoogleSearchAnalyticsRow[],
+  previous: GoogleSearchAnalyticsRow[],
+  limit = 3,
+): { gainingPages: SearchConsolePageRow[]; losingPages: SearchConsolePageRow[] } {
+  const previousByPath = new Map<string, number>();
+  for (const row of previous) {
+    const raw = row.keys[0]?.trim();
+    if (!raw) continue;
+    const path = pagePath(raw);
+    previousByPath.set(path, (previousByPath.get(path) ?? 0) + row.clicks);
+  }
+  const currentByPath = new Map<string, number>();
+  for (const row of current) {
+    const raw = row.keys[0]?.trim();
+    if (!raw) continue;
+    const path = pagePath(raw);
+    currentByPath.set(path, (currentByPath.get(path) ?? 0) + row.clicks);
+  }
+  const rows = [...currentByPath.entries()].map(([path, clicks]) => ({
+    path,
+    clicks,
+    change: pageChange(clicks, previousByPath.get(path) ?? 0),
+  }));
+  return {
+    gainingPages: rows
+      .filter((row) => row.change > 0)
+      .sort((a, b) => b.change - a.change || b.clicks - a.clicks)
+      .slice(0, limit),
+    losingPages: rows
+      .filter((row) => row.change < 0)
+      .sort((a, b) => a.change - b.change || b.clicks - a.clicks)
+      .slice(0, limit),
+  };
 }
 
 function totals(rows: GoogleSearchAnalyticsRow[]) {
@@ -187,8 +292,16 @@ export async function getProjectSearchConsolePerformance(
 
   const previous = previousStatsWindow(window.from, window.to);
   try {
-    const [current, previousTotalsRows, currentDays, previousDays] =
-      await Promise.all([
+    const [
+      current,
+      previousTotalsRows,
+      currentDays,
+      previousDays,
+      currentQueries,
+      previousQueries,
+      currentPages,
+      previousPages,
+    ] = await Promise.all([
         client.querySearchAnalytics(matched.siteUrl, {
           startDate: window.from,
           endDate: window.to,
@@ -206,10 +319,31 @@ export async function getProjectSearchConsolePerformance(
           startDate: previous[0],
           endDate: previous[1],
           dimensions: ["date"],
+        }),
+        client.querySearchAnalytics(matched.siteUrl, {
+          startDate: window.from,
+          endDate: window.to,
+          dimensions: ["query"],
+        }),
+        client.querySearchAnalytics(matched.siteUrl, {
+          startDate: previous[0],
+          endDate: previous[1],
+          dimensions: ["query"],
+        }),
+        client.querySearchAnalytics(matched.siteUrl, {
+          startDate: window.from,
+          endDate: window.to,
+          dimensions: ["page"],
+        }),
+        client.querySearchAnalytics(matched.siteUrl, {
+          startDate: previous[0],
+          endDate: previous[1],
+          dimensions: ["page"],
         }),
       ]);
     const currentTotals = totals(current);
     const previousTotals = totals(previousTotalsRows);
+    const pages = rankSearchConsolePages(currentPages, previousPages);
     return {
       siteUrl: matched.siteUrl,
       rangeDays: window.rangeDays,
@@ -226,6 +360,9 @@ export async function getProjectSearchConsolePerformance(
         previous[1],
         previousDays,
       ),
+      queries: rankSearchConsoleQueries(currentQueries, previousQueries),
+      gainingPages: pages.gainingPages,
+      losingPages: pages.losingPages,
     };
   } catch (error) {
     if (error instanceof ProjectSearchConsoleError) throw error;

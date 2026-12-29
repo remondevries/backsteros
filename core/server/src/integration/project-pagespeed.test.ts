@@ -18,7 +18,7 @@ import {
   workspaces,
 } from "../db/schema.js";
 import { apiKeyLookupPrefix, hashApiKey } from "../lib/crypto.js";
-import { pagespeedUrl, parsePagespeedIssues, parsePagespeedScores } from "../services/project-pagespeed.js";
+import { normalizePagespeedUrl, pagespeedUrl, parsePagespeedIssues, parsePagespeedScores } from "../services/project-pagespeed.js";
 
 const id = (prefix: string) => `${prefix}-${randomUUID()}`;
 
@@ -31,6 +31,14 @@ test("pagespeedUrl accepts a domain and refuses anything else", () => {
   assert.equal(pagespeedUrl("https://shop.example.com/a?b"), "https://shop.example.com/");
   for (const bad of [null, "", "localhost", "a b.com", "user@example.com"]) {
     assert.equal(pagespeedUrl(bad), null);
+  }
+});
+
+test("normalizePagespeedUrl keeps the page and refuses what Google cannot open", () => {
+  assert.equal(normalizePagespeedUrl(" Example.com/shop?a=1#top "), "https://example.com/shop?a=1");
+  assert.equal(normalizePagespeedUrl("http://example.com"), "http://example.com/");
+  for (const bad of ["localhost", "https://10.0.0.1/", "ftp://example.com", "https://a:b@example.com", "a b"]) {
+    assert.throws(() => normalizePagespeedUrl(bad), /public page address/);
   }
 });
 
@@ -190,10 +198,11 @@ test("PageSpeed routes check, save and read scores", async (context) => {
       },
     });
   });
-  const send = async (method: string, path: string) => {
+  const send = async (method: string, path: string, body?: unknown) => {
     const response = await app.request(path, {
       method,
-      headers: { authorization: `Bearer ${secret}` },
+      headers: { authorization: `Bearer ${secret}`, "content-type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
     });
     return { status: response.status, body: (await response.json()) as Record<string, any> };
   };
@@ -249,4 +258,19 @@ test("PageSpeed routes check, save and read scores", async (context) => {
   const plain = await send("GET", `/api/v1/projects/${plainId}/pagespeed`);
   assert.equal(plain.body.configured, false);
   assert.equal((await send("POST", `/api/v1/projects/${plainId}/pagespeed/check`)).status, 400);
+
+  // A chosen page is checked instead, also without a website address.
+  blocked = false;
+  const target = `/api/v1/projects/${plainId}/pagespeed`;
+  assert.equal((await send("PATCH", target, { url: "localhost" })).status, 400);
+  assert.equal((await send("PATCH", target, {})).status, 400);
+  const chosen = await send("PATCH", target, { url: "example.com/shop" });
+  assert.equal(chosen.status, 200);
+  assert.equal(chosen.body.url, "https://example.com/shop");
+  assert.equal(chosen.body.stale, true);
+  await send("POST", `${target}/check`);
+  assert.equal(requested.at(-1)?.searchParams.get("url"), "https://example.com/shop");
+  const cleared = await send("PATCH", target, { url: null });
+  assert.equal(cleared.body.customUrl, null);
+  assert.equal(cleared.body.configured, false);
 });

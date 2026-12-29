@@ -1,11 +1,12 @@
 /**
- * Google PageSpeed scores for a codebase project's website (its health-check
- * domain), checked on request for mobile and desktop and kept per day.
+ * Google PageSpeed scores for a page of a codebase project: the one chosen on
+ * the project, or else the home page of its health-check domain. Checked on
+ * request for mobile and desktop and kept per day.
  */
 import { and, desc, eq } from "drizzle-orm";
 
 import { db } from "../db/index.js";
-import { projectPagespeedChecks } from "../db/schema.js";
+import { projectPagespeed, projectPagespeedChecks } from "../db/schema.js";
 import {
   describePagespeedError,
   PAGESPEED_ENDPOINT,
@@ -39,7 +40,14 @@ export type PagespeedCheck = PagespeedScores & {
 export type ProjectPagespeed = {
   /** False without a website address or a workspace PageSpeed key. */
   configured: boolean;
+  /** Whether the workspace has a PageSpeed key. */
+  hasKey: boolean;
+  /** Page that is checked. */
   url: string | null;
+  /** The page chosen on the project; null when the default is used. */
+  customUrl: string | null;
+  /** Home page of the health-check domain. */
+  defaultUrl: string | null;
   mobile: PagespeedCheck | null;
   desktop: PagespeedCheck | null;
   /** A device has no scores yet, or its last check is over a day old. */
@@ -73,6 +81,50 @@ export function pagespeedUrl(domain: string | null): string | null {
     .replace(/[/?#].*$/, "")
     .replace(/\.$/, "");
   return /^[a-z0-9-]+(?:\.[a-z0-9-]+)+$/.test(host) ? `https://${host}/` : null;
+}
+
+/** Page address typed by a person: https is assumed, path and query are kept. */
+export function normalizePagespeedUrl(value: string): string {
+  const text = value.trim();
+  let parsed: URL | null = null;
+  try {
+    parsed = new URL(/^[a-z][a-z0-9+.-]*:\/\//i.test(text) ? text : `https://${text}`);
+  } catch {
+    // Reported below.
+  }
+  if (
+    !parsed ||
+    text.length > 2000 ||
+    !["https:", "http:"].includes(parsed.protocol) ||
+    parsed.username ||
+    parsed.password ||
+    !/^[a-z0-9-]+(?:\.[a-z0-9-]+)*\.(?:[a-z]{2,}|xn--[a-z0-9-]+)$/.test(parsed.hostname)
+  ) {
+    throw new ProjectPagespeedError(
+      "Enter a public page address, for example https://example.com/shop.",
+      400,
+      "invalid_url",
+    );
+  }
+  parsed.hash = "";
+  return parsed.href;
+}
+
+async function pagespeedTarget(workspaceId: string, project: ProjectRef) {
+  if (project.type !== "codebase") return { url: null, customUrl: null, defaultUrl: null };
+  const [row] = await db
+    .select({ url: projectPagespeed.url })
+    .from(projectPagespeed)
+    .where(
+      and(
+        eq(projectPagespeed.workspaceId, workspaceId),
+        eq(projectPagespeed.projectId, project.id),
+      ),
+    )
+    .limit(1);
+  const customUrl = row?.url ?? null;
+  const defaultUrl = pagespeedUrl(project.healthCheckDomain);
+  return { url: customUrl ?? defaultUrl, customUrl, defaultUrl };
 }
 
 type Audit = {
@@ -318,9 +370,22 @@ export async function getProjectPagespeed(
   project: ProjectRef,
   error: string | null = null,
 ): Promise<ProjectPagespeed> {
-  const url = project.type === "codebase" ? pagespeedUrl(project.healthCheckDomain) : null;
-  if (!url || !(await getPagespeedApiKey(workspaceId))) {
-    return { configured: false, url, mobile: null, desktop: null, stale: false, error: null };
+  const [target, apiKey] = await Promise.all([
+    pagespeedTarget(workspaceId, project),
+    getPagespeedApiKey(workspaceId),
+  ]);
+  const { url } = target;
+  const hasKey = Boolean(apiKey);
+  if (!url || !hasKey) {
+    return {
+      ...target,
+      configured: false,
+      hasKey,
+      mobile: null,
+      desktop: null,
+      stale: false,
+      error: null,
+    };
   }
   const [mobile, desktop] = await Promise.all([
     latestCheck(workspaceId, project.id, url, "mobile"),
@@ -329,17 +394,42 @@ export async function getProjectPagespeed(
   const stale = [mobile, desktop].some(
     (check) => !check || Date.now() - Date.parse(check.checkedAt) > STALE_AFTER_MS,
   );
-  return { configured: true, url, mobile, desktop, stale, error };
+  return { ...target, configured: true, hasKey, mobile, desktop, stale, error };
+}
+
+/** Choose the page to check. Null or empty goes back to the website's home page. */
+export async function updateProjectPagespeed(
+  workspaceId: string,
+  project: ProjectRef,
+  value: string | null,
+): Promise<ProjectPagespeed> {
+  if (project.type !== "codebase") {
+    throw new ProjectPagespeedError(
+      "PageSpeed is only available on codebase projects.",
+      400,
+      "not_codebase",
+    );
+  }
+  const url = value?.trim() ? normalizePagespeedUrl(value) : null;
+  const now = new Date();
+  await db
+    .insert(projectPagespeed)
+    .values({ projectId: project.id, workspaceId, url, createdAt: now, updatedAt: now })
+    .onConflictDoUpdate({
+      target: projectPagespeed.projectId,
+      set: { url, updatedAt: now },
+    });
+  return getProjectPagespeed(workspaceId, project);
 }
 
 async function runCheck(
   workspaceId: string,
   project: ProjectRef,
+  url: string | null,
 ): Promise<ProjectPagespeed> {
-  const url = project.type === "codebase" ? pagespeedUrl(project.healthCheckDomain) : null;
   if (!url) {
     throw new ProjectPagespeedError(
-      "Set a website address on this project first.",
+      "Set a website or PageSpeed address on this project first.",
       400,
       "no_website",
     );
@@ -396,14 +486,15 @@ async function runCheck(
 const running = new Map<string, Promise<ProjectPagespeed>>();
 
 /** Check both devices now. Callers during a run share that run. */
-export function checkProjectPagespeed(
+export async function checkProjectPagespeed(
   workspaceId: string,
   project: ProjectRef,
 ): Promise<ProjectPagespeed> {
-  const key = `${workspaceId}:${project.id}:${project.healthCheckDomain ?? ""}`;
+  const { url } = await pagespeedTarget(workspaceId, project);
+  const key = `${workspaceId}:${project.id}:${url ?? ""}`;
   const active = running.get(key);
   if (active) return active;
-  const run = runCheck(workspaceId, project).finally(() => running.delete(key));
+  const run = runCheck(workspaceId, project, url).finally(() => running.delete(key));
   running.set(key, run);
   return run;
 }
