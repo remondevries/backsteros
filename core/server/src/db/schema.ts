@@ -1188,6 +1188,30 @@ export const projectGoogleAnalytics = pgTable(
   ],
 );
 
+/**
+ * Codebase projects: Google Search Console property for search performance.
+ * REST-only (not synced to PowerSync). Tokens stay on the workspace connection.
+ */
+export const projectSearchConsole = pgTable(
+  "project_search_console",
+  {
+    projectId: text("project_id")
+      .primaryKey()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    /** Search Console property, e.g. `sc-domain:example.com`. */
+    siteUrl: text("site_url").notNull(),
+    permissionLevel: text("permission_level"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("project_search_console_workspace_id_idx").on(table.workspaceId),
+  ],
+);
+
 export const tasks = pgTable(
   "tasks",
   {

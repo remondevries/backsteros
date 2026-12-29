@@ -122,15 +122,21 @@ export function parseGoogleSearchConsoleSites(
 export class GoogleSearchConsoleClient {
   constructor(private readonly accessToken: string) {}
 
-  private async requestJson<T>(path: string): Promise<T> {
+  private async requestJson<T>(
+    path: string,
+    init?: { method?: string; body?: unknown },
+  ): Promise<T> {
     const url = path.startsWith("http")
       ? path
       : `${GOOGLE_SEARCH_CONSOLE_API_BASE}${path}`;
     const response = await fetch(url, {
+      method: init?.method ?? "GET",
       headers: {
         authorization: `Bearer ${this.accessToken}`,
         accept: "application/json",
+        ...(init?.body !== undefined ? { "content-type": "application/json" } : {}),
       },
+      body: init?.body !== undefined ? JSON.stringify(init.body) : undefined,
     });
     if (!response.ok) {
       throw new GoogleSearchConsoleApiError(
@@ -160,4 +166,65 @@ export class GoogleSearchConsoleClient {
     const body = await this.requestJson<unknown>("/sites");
     return parseGoogleSearchConsoleSites(body);
   }
+
+  /** Search analytics for one property. Dates are YYYY-MM-DD. */
+  async querySearchAnalytics(
+    siteUrl: string,
+    input: {
+      startDate: string;
+      endDate: string;
+      dimensions?: string[];
+    },
+  ): Promise<GoogleSearchAnalyticsRow[]> {
+    const path = `/sites/${encodeURIComponent(siteUrl)}/searchAnalytics/query`;
+    const body = await this.requestJson<unknown>(path, {
+      method: "POST",
+      body: {
+        startDate: input.startDate,
+        endDate: input.endDate,
+        dataState: "all",
+        ...(input.dimensions?.length
+          ? { dimensions: input.dimensions, rowLimit: 1000 }
+          : {}),
+      },
+    });
+    return parseGoogleSearchAnalytics(body);
+  }
+}
+
+export type GoogleSearchAnalyticsRow = {
+  keys: string[];
+  clicks: number;
+  impressions: number;
+  ctr: number;
+  position: number;
+};
+
+function finiteNumber(value: unknown): number {
+  return typeof value === "number" && Number.isFinite(value) ? value : 0;
+}
+
+/** Rows from a Search Analytics query. Missing metrics count as zero. */
+export function parseGoogleSearchAnalytics(
+  body: unknown,
+): GoogleSearchAnalyticsRow[] {
+  const record = asRecord(body);
+  const rows = record?.rows;
+  if (!Array.isArray(rows)) return [];
+  const parsed: GoogleSearchAnalyticsRow[] = [];
+  for (const entry of rows) {
+    const row = asRecord(entry);
+    if (!row) continue;
+    const keys = Array.isArray(row.keys)
+      ? row.keys.filter((key): key is string => typeof key === "string")
+      : [];
+    parsed.push({
+      keys,
+      clicks: finiteNumber(row.clicks),
+      impressions: finiteNumber(row.impressions),
+      ctr: finiteNumber(row.ctr),
+      position: finiteNumber(row.position),
+    });
+  }
+  return parsed;
 }

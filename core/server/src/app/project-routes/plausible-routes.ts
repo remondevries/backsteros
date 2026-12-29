@@ -107,10 +107,16 @@ export function registerProjectPlausibleRoutes(app: Hono) {
     if (!rangeDays) {
       return c.json({ error: "range must be 7, 28, or 90", code: "bad_request" }, 400);
     }
+    const channel = c.req.query("channel");
+    if (channel && channel !== "search") {
+      return c.json({ error: "channel must be search", code: "bad_request" }, 400);
+    }
     try {
       c.header("Cache-Control", "no-store");
       return c.json(
-        await getProjectPlausibleStats(auth.workspaceId, project, rangeDays),
+        await getProjectPlausibleStats(auth.workspaceId, project, rangeDays, {
+          organicSearch: channel === "search",
+        }),
       );
     } catch (error) {
       const mapped = plausibleError(error);

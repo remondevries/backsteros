@@ -6,6 +6,8 @@ import {
   GOOGLE_ANALYTICS_OAUTH_SCOPES,
   googleAnalyticsReportPropertyPath,
   parseGoogleAnalyticsAccountSummaries,
+  parseGoogleAnalyticsVisitorDays,
+  parseGoogleAnalyticsVisitorTotal,
 } from "./google-analytics-client.js";
 
 describe("Google Analytics client", () => {
@@ -57,6 +59,28 @@ describe("Google Analytics client", () => {
       ],
     );
     assert.deepEqual(parseGoogleAnalyticsAccountSummaries({}), []);
+  });
+
+  it("reads a visitor total and daily users from a Data API report", () => {
+    assert.equal(
+      parseGoogleAnalyticsVisitorTotal({
+        rows: [{ metricValues: [{ value: "366" }] }],
+      }),
+      366,
+    );
+    assert.equal(parseGoogleAnalyticsVisitorTotal({}), 0);
+    assert.deepEqual(
+      parseGoogleAnalyticsVisitorDays({
+        rows: [
+          {
+            dimensionValues: [{ value: "20261228" }],
+            metricValues: [{ value: "71" }],
+          },
+          { dimensionValues: [{ value: "bad" }], metricValues: [{ value: "1" }] },
+        ],
+      }),
+      [{ date: "2026-12-28", visitors: 71 }],
+    );
   });
 
   it("keeps a Data API property path", () => {

@@ -51,6 +51,9 @@ const TABLE_SPECS: TableSpec[] = [
   spec("project_google_analytics", ["project_id"], "updated_at", {
     optional: true,
   }),
+  spec("project_search_console", ["project_id"], "updated_at", {
+    optional: true,
+  }),
   spec("habits", ["id"]),
   spec("bank_accounts", ["id"]),
   spec("financial_categories", ["id"]),

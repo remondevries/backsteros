@@ -211,17 +211,67 @@ export class GoogleAnalyticsClient {
 
   /** Confirms the Data API can read a property. */
   async checkReportAccess(property: string): Promise<void> {
+    await this.runReport(property, {
+      dateRanges: [{ startDate: "yesterday", endDate: "yesterday" }],
+      metrics: [{ name: "activeUsers" }],
+      limit: 1,
+    });
+  }
+
+  async runReport(
+    property: string,
+    body: Record<string, unknown>,
+  ): Promise<unknown> {
     const path = googleAnalyticsReportPropertyPath(property);
-    await this.requestJson(
+    return this.requestJson(
       `${GOOGLE_ANALYTICS_DATA_API_BASE}/${path}:runReport`,
-      {
-        method: "POST",
-        body: {
-          dateRanges: [{ startDate: "yesterday", endDate: "yesterday" }],
-          metrics: [{ name: "activeUsers" }],
-          limit: 1,
-        },
-      },
+      { method: "POST", body },
     );
   }
+}
+
+function metricCount(value: unknown): number {
+  const count = typeof value === "string" || typeof value === "number" ? Number(value) : 0;
+  return Number.isFinite(count) ? Math.round(count) : 0;
+}
+
+function reportRows(body: unknown): Record<string, unknown>[] {
+  const record = asRecord(body);
+  if (!Array.isArray(record?.rows)) return [];
+  return record.rows.flatMap((row) => {
+    const parsed = asRecord(row);
+    return parsed ? [parsed] : [];
+  });
+}
+
+/** Unique users for a range with no date dimension. An empty report is zero. */
+export function parseGoogleAnalyticsVisitorTotal(body: unknown): number {
+  const row = reportRows(body)[0];
+  const metrics = row?.metricValues;
+  if (!Array.isArray(metrics)) return 0;
+  return metricCount(asRecord(metrics[0])?.value);
+}
+
+export function formatGoogleAnalyticsDate(value: string): string | null {
+  const trimmed = value.trim();
+  if (/^\d{8}$/.test(trimmed)) {
+    return `${trimmed.slice(0, 4)}-${trimmed.slice(4, 6)}-${trimmed.slice(6, 8)}`;
+  }
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+  return null;
+}
+
+/** Daily active users. Google omits days with no users. */
+export function parseGoogleAnalyticsVisitorDays(
+  body: unknown,
+): Array<{ date: string; visitors: number }> {
+  return reportRows(body).flatMap((row) => {
+    const dimensions = row.dimensionValues;
+    const metrics = row.metricValues;
+    if (!Array.isArray(dimensions) || !Array.isArray(metrics)) return [];
+    const raw = asRecord(dimensions[0])?.value;
+    const date = typeof raw === "string" ? formatGoogleAnalyticsDate(raw) : null;
+    if (!date) return [];
+    return [{ date, visitors: metricCount(asRecord(metrics[0])?.value) }];
+  });
 }

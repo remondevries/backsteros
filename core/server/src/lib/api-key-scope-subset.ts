@@ -28,6 +28,26 @@ export function scopesMissingFromCaller(
   return missing;
 }
 
+/** What a Contacts sync (CardDAV) key can reach: both address books, read and write. */
+const CONTACTS_SYNC_REACH = ["contacts:write", "organizations:write"] as const;
+
+/**
+ * Access keys can never hold the `carddav` door scope, so a full Access key may
+ * mint a Contacts sync key when it already has the same reach itself. Only for
+ * exactly `["carddav"]`; mixed with any other scope the normal ceiling applies.
+ */
+function mayGrantContactsSync(
+  auth: ScopeCeilingAuth,
+  requestedScopes: readonly string[],
+): boolean {
+  return (
+    requestedScopes.length === 1 &&
+    requestedScopes[0]?.trim() === "carddav" &&
+    isOwnerAccessKeyAuth({ apiKeyId: null, ...auth }) &&
+    scopesMissingFromCaller(auth.scopes, CONTACTS_SYNC_REACH).length === 0
+  );
+}
+
 /**
  * Throws SCOPE_ESCALATION when an API-key caller requests scopes it does not hold.
  * local_shell / powersync skip the check.
@@ -41,6 +61,7 @@ export function assertScopesWithinCaller(input: {
   requestedScopes: readonly string[];
 }): void {
   if (input.auth.kind !== "api_key") return;
+  if (mayGrantContactsSync(input.auth, input.requestedScopes)) return;
   // A full Access key may mint Project (Applications) keys: the marker only
   // labels the key type and grants no data. Data scopes stay capped.
   const requested = isOwnerAccessKeyAuth({ apiKeyId: null, ...input.auth })

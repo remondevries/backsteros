@@ -393,32 +393,26 @@ export async function getProjectPlausibleStats(
   workspaceId: string,
   project: ProjectRef,
   rangeDays: 7 | 28 | 90,
+  options?: { organicSearch?: boolean },
 ): Promise<ProjectPlausibleStats> {
   const connection = await loadConnection(workspaceId, project);
   const range = rangeEndingYesterday(rangeDays);
+  const filters = options?.organicSearch
+    ? [["is", "visit:channel", ["Organic Search"]]]
+    : undefined;
+  const query = (dateRange: [string, string], dimensions?: string[]) =>
+    plausibleQuery(connection.apiUrl, connection.apiKey, {
+      site_id: connection.siteId,
+      metrics: ["visitors"],
+      date_range: dateRange,
+      ...(dimensions ? { dimensions } : {}),
+      ...(filters ? { filters } : {}),
+    });
   const [current, previous, currentDays, previousDays] = await Promise.all([
-    plausibleQuery(connection.apiUrl, connection.apiKey, {
-      site_id: connection.siteId,
-      metrics: ["visitors"],
-      date_range: range.current,
-    }),
-    plausibleQuery(connection.apiUrl, connection.apiKey, {
-      site_id: connection.siteId,
-      metrics: ["visitors"],
-      date_range: range.previous,
-    }),
-    plausibleQuery(connection.apiUrl, connection.apiKey, {
-      site_id: connection.siteId,
-      metrics: ["visitors"],
-      date_range: range.current,
-      dimensions: ["time:day"],
-    }),
-    plausibleQuery(connection.apiUrl, connection.apiKey, {
-      site_id: connection.siteId,
-      metrics: ["visitors"],
-      date_range: range.previous,
-      dimensions: ["time:day"],
-    }),
+    query(range.current),
+    query(range.previous),
+    query(range.current, ["time:day"]),
+    query(range.previous, ["time:day"]),
   ]);
 
   return {

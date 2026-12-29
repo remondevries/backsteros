@@ -9,6 +9,8 @@ import { projectGoogleAnalytics } from "../db/schema.js";
 import {
   GoogleAnalyticsApiError,
   GoogleAnalyticsClient,
+  parseGoogleAnalyticsVisitorDays,
+  parseGoogleAnalyticsVisitorTotal,
   type GoogleAnalyticsProperty,
 } from "../lib/google-analytics-client.js";
 import {
@@ -224,6 +226,111 @@ export async function updateProjectGoogleAnalyticsSettings(
     });
 
   return getProjectGoogleAnalyticsSettings(workspaceId, project);
+}
+
+export type ProjectGoogleAnalyticsStats = {
+  property: string;
+  displayName: string | null;
+  rangeDays: 7 | 28 | 90;
+  visitors: number;
+  previousVisitors: number;
+  days: Array<{ date: string; visitors: number }>;
+  previousDays: Array<{ date: string; visitors: number }>;
+};
+
+function isoDate(date: Date): string {
+  return date.toISOString().slice(0, 10);
+}
+
+function addUtcDays(date: Date, days: number): Date {
+  const next = new Date(date);
+  next.setUTCDate(next.getUTCDate() + days);
+  return next;
+}
+
+/** Match Plausible overview ranges: they end yesterday UTC. */
+function analyticsRangeWindows(rangeDays: 7 | 28 | 90, today = new Date()) {
+  const end = new Date(
+    Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate() - 1),
+  );
+  const start = addUtcDays(end, -(rangeDays - 1));
+  const previousEnd = addUtcDays(start, -1);
+  const previousStart = addUtcDays(previousEnd, -(rangeDays - 1));
+  return {
+    current: [isoDate(start), isoDate(end)] as [string, string],
+    previous: [isoDate(previousStart), isoDate(previousEnd)] as [string, string],
+  };
+}
+
+export async function getProjectGoogleAnalyticsStats(
+  workspaceId: string,
+  project: ProjectRef,
+  rangeDays: 7 | 28 | 90,
+): Promise<ProjectGoogleAnalyticsStats> {
+  assertCodebase(project);
+  const row = await readRow(workspaceId, project.id);
+  const property = trimOrNull(row?.property);
+  if (!property) {
+    throw new ProjectGoogleAnalyticsError(
+      "Choose a Google Analytics property on the codebase project.",
+      409,
+      "google_analytics_not_configured",
+    );
+  }
+
+  let accessToken: string;
+  try {
+    accessToken = await getGoogleAnalyticsAccessToken(workspaceId);
+  } catch (error) {
+    throw new ProjectGoogleAnalyticsError(
+      error instanceof Error ? error.message : "Google Analytics is not connected.",
+      409,
+      "google_analytics_not_connected",
+    );
+  }
+
+  const client = new GoogleAnalyticsClient(accessToken);
+  const windows = analyticsRangeWindows(rangeDays);
+  const normalized = normalizeGoogleAnalyticsProperty(property);
+  const total = (range: [string, string]) =>
+    client.runReport(normalized, {
+      dateRanges: [{ startDate: range[0], endDate: range[1] }],
+      metrics: [{ name: "activeUsers" }],
+    });
+  const daily = (range: [string, string]) =>
+    client.runReport(normalized, {
+      dateRanges: [{ startDate: range[0], endDate: range[1] }],
+      dimensions: [{ name: "date" }],
+      metrics: [{ name: "activeUsers" }],
+      orderBys: [{ dimension: { dimensionName: "date" } }],
+      limit: rangeDays,
+    });
+
+  try {
+    const [current, previous, currentDays, previousDays] = await Promise.all([
+      total(windows.current),
+      total(windows.previous),
+      daily(windows.current),
+      daily(windows.previous),
+    ]);
+    return {
+      property: normalized,
+      displayName: trimOrNull(row?.displayName),
+      rangeDays,
+      visitors: parseGoogleAnalyticsVisitorTotal(current),
+      previousVisitors: parseGoogleAnalyticsVisitorTotal(previous),
+      days: parseGoogleAnalyticsVisitorDays(currentDays),
+      previousDays: parseGoogleAnalyticsVisitorDays(previousDays),
+    };
+  } catch (error) {
+    throw new ProjectGoogleAnalyticsError(
+      error instanceof Error
+        ? error.message
+        : "Google Analytics did not return visitors.",
+      502,
+      "google_analytics_report_failed",
+    );
+  }
 }
 
 export async function testProjectGoogleAnalyticsConnection(

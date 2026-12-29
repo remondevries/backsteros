@@ -1772,6 +1772,13 @@
       "when": 1796865000000,
       "tag": "0251_project_google_analytics",
       "breakpoints": true
+    },
+    {
+      "idx": 253,
+      "version": "7",
+      "when": 1796865500000,
+      "tag": "0252_project_search_console",
+      "breakpoints": true
     }
   ]
 }

@@ -391,6 +391,7 @@ export async function testGoogleSearchConsoleConnection(
       error: null,
       accountEmail,
       siteCount: sites.length,
+      sites,
     };
   } catch (error) {
     return {
@@ -401,6 +402,7 @@ export async function testGoogleSearchConsoleConnection(
           : "Google Search Console connection test failed.",
       accountEmail: null,
       siteCount: null,
+      sites: null,
     };
   }
 }

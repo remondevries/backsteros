@@ -10,11 +10,14 @@ import {
 import type { Hono } from "../route-deps.js";
 import {
   getProjectGoogleAnalyticsSettings,
+  getProjectGoogleAnalyticsStats,
   ProjectGoogleAnalyticsError,
   testProjectGoogleAnalyticsConnection,
   updateProjectGoogleAnalyticsSettings,
   type ProjectGoogleAnalyticsPatch,
 } from "../../services/project-google-analytics.js";
+
+const RANGE_DAYS = new Set([7, 28, 90]);
 
 async function loadProject(workspaceId: string, rawId: string | undefined) {
   const projectId = await routeProjectId(workspaceId, rawId ?? "");
@@ -75,6 +78,30 @@ export function registerProjectGoogleAnalyticsRoutes(app: Hono) {
         await updateProjectGoogleAnalyticsSettings(auth.workspaceId, project, {
           property: body.property,
         }),
+      );
+    } catch (error) {
+      const mapped = analyticsError(error);
+      return c.json(mapped.body, mapped.status);
+    }
+  });
+
+  app.get("/api/v1/projects/:id/google-analytics/stats", async (c) => {
+    const auth = getAuth(c);
+    if (!auth) return c.json(unauthorized(), 401);
+    if (!requireScope("projects:read")(auth)) {
+      return c.json(forbidden(), 403);
+    }
+    const project = await loadProject(auth.workspaceId, c.req.param("id"));
+    if (!project) return c.json(notFound("Project"), 404);
+    const rangeRaw = Number(c.req.query("range") ?? "28");
+    const rangeDays = RANGE_DAYS.has(rangeRaw) ? (rangeRaw as 7 | 28 | 90) : null;
+    if (!rangeDays) {
+      return c.json({ error: "range must be 7, 28, or 90", code: "bad_request" }, 400);
+    }
+    try {
+      c.header("Cache-Control", "no-store");
+      return c.json(
+        await getProjectGoogleAnalyticsStats(auth.workspaceId, project, rangeDays),
       );
     } catch (error) {
       const mapped = analyticsError(error);

@@ -4,6 +4,7 @@ import { describe, it } from "node:test";
 import {
   buildGoogleSearchConsoleAuthorizeUrl,
   GOOGLE_SEARCH_CONSOLE_OAUTH_SCOPES,
+  parseGoogleSearchAnalytics,
   parseGoogleSearchConsoleSites,
 } from "./google-search-console-client.js";
 
@@ -53,5 +54,33 @@ describe("Google Search Console client", () => {
       ],
     );
     assert.deepEqual(parseGoogleSearchConsoleSites({}), []);
+  });
+
+  it("reads search analytics rows and treats missing metrics as zero", () => {
+    assert.deepEqual(
+      parseGoogleSearchAnalytics({
+        rows: [
+          {
+            keys: ["2026-12-01"],
+            clicks: 12,
+            impressions: 80,
+            ctr: 0.15,
+            position: 8.4,
+          },
+          { clicks: 3 },
+        ],
+      }),
+      [
+        {
+          keys: ["2026-12-01"],
+          clicks: 12,
+          impressions: 80,
+          ctr: 0.15,
+          position: 8.4,
+        },
+        { keys: [], clicks: 3, impressions: 0, ctr: 0, position: 0 },
+      ],
+    );
+    assert.deepEqual(parseGoogleSearchAnalytics({}), []);
   });
 });

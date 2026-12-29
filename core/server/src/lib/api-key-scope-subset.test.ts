@@ -137,4 +137,55 @@ describe("api-key scope subset (OS-214)", () => {
       }
     });
   });
+
+  describe("Contacts sync (carddav)", () => {
+    const access = {
+      kind: "api_key" as const,
+      apiKeyId: "firm",
+      contactId: null,
+      apiKeyExpiresAt: null,
+      scopes: [
+        "contacts:write",
+        "organizations:write",
+        "settings:write",
+      ] as never[],
+    };
+
+    it("a full Access key with contact and organization write may grant it", () => {
+      assert.doesNotThrow(() =>
+        assertScopesWithinCaller({ auth: access, requestedScopes: ["carddav"] }),
+      );
+    });
+
+    it("refuses it next to other scopes, and the TV door", () => {
+      for (const requestedScopes of [
+        ["carddav", "contacts:write"],
+        ["tv.today_counts"],
+      ]) {
+        assert.throws(
+          () => assertScopesWithinCaller({ auth: access, requestedScopes }),
+          /SCOPE_ESCALATION/,
+        );
+      }
+    });
+
+    it("refuses agent, expiring, unknown and narrower callers", () => {
+      for (const auth of [
+        { ...access, contactId: "agent-contact" },
+        { ...access, apiKeyExpiresAt: new Date(Date.now() + 86_400_000) },
+        { kind: "api_key" as const, scopes: access.scopes },
+        { ...access, scopes: ["contacts:write", "settings:write"] as never[] },
+        {
+          ...access,
+          scopes: ["contacts:write", "organizations:write"] as never[],
+        },
+      ]) {
+        assert.throws(
+          () =>
+            assertScopesWithinCaller({ auth, requestedScopes: ["carddav"] }),
+          /SCOPE_ESCALATION: .*carddav/,
+        );
+      }
+    });
+  });
 });

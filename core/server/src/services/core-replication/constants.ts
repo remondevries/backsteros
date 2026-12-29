@@ -26,6 +26,8 @@ export const REPLICATED_TABLES = [
   "project_plausible",
   /** Codebase Google Analytics property. REST-only; tokens stay on the workspace connection. */
   "project_google_analytics",
+  /** Codebase Search Console property. REST-only; tokens stay on the workspace connection. */
+  "project_search_console",
   "habits",
   "bank_accounts",
   "financial_categories",

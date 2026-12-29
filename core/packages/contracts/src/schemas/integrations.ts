@@ -948,11 +948,18 @@ export const updateGoogleSearchConsoleSettingsSchema = z.object({
   refreshToken: z.string().optional(),
 });
 
+export const googleSearchConsoleSiteSchema = z.object({
+  siteUrl: z.string(),
+  permissionLevel: z.string().nullable(),
+});
+
 export const googleSearchConsoleTestConnectionResultSchema = z.object({
   ok: z.boolean(),
   error: z.string().nullable(),
   accountEmail: z.string().nullable(),
   siteCount: z.number().int().nullable(),
+  /** Properties the connected account can read. Null when the test failed. */
+  sites: z.array(googleSearchConsoleSiteSchema).nullable(),
 });
 
 export const googleSearchConsoleOAuthStartResultSchema = z.object({
