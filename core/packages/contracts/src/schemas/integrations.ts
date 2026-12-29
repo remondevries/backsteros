@@ -960,6 +960,46 @@ export const googleSearchConsoleOAuthStartResultSchema = z.object({
   redirectUri: z.string(),
 });
 
+/** Google Analytics integration (OAuth, read-only). Tokens stay redacted. */
+export const googleAnalyticsSettingsSchema = z.object({
+  clientIdConfigured: z.boolean(),
+  clientSecretConfigured: z.boolean(),
+  refreshTokenConfigured: z.boolean(),
+  connected: z.boolean(),
+  accountEmail: z.string().nullable(),
+  /** Redirect URI to register on the Google Cloud OAuth client. */
+  oauthRedirectUri: z.string(),
+});
+
+export const updateGoogleAnalyticsSettingsSchema = z.object({
+  /** OAuth client id; empty string clears. Omit to leave unchanged. */
+  clientId: z.string().optional(),
+  /** OAuth client secret; empty string clears. Omit to leave unchanged. */
+  clientSecret: z.string().optional(),
+  /** Refresh token (power-user paste); empty string clears. Omit to leave unchanged. */
+  refreshToken: z.string().optional(),
+});
+
+export const googleAnalyticsPropertySchema = z.object({
+  property: z.string(),
+  displayName: z.string().nullable(),
+  accountDisplayName: z.string().nullable(),
+});
+
+export const googleAnalyticsTestConnectionResultSchema = z.object({
+  ok: z.boolean(),
+  error: z.string().nullable(),
+  accountEmail: z.string().nullable(),
+  propertyCount: z.number().int().nullable(),
+  /** Properties the connected account can read. Null when the test failed. */
+  properties: z.array(googleAnalyticsPropertySchema).nullable(),
+});
+
+export const googleAnalyticsOAuthStartResultSchema = z.object({
+  authorizeUrl: z.string().url(),
+  redirectUri: z.string(),
+});
+
 export const externalCalendarEventSchema = z.object({
   id: z.string(),
   provider: z.string(),
@@ -1741,6 +1781,22 @@ export type GoogleSearchConsoleTestConnectionResult = z.infer<
 
 export type GoogleSearchConsoleOAuthStartResult = z.infer<
   typeof googleSearchConsoleOAuthStartResultSchema
+>;
+
+export type GoogleAnalyticsSettings = z.infer<
+  typeof googleAnalyticsSettingsSchema
+>;
+
+export type UpdateGoogleAnalyticsSettingsInput = z.infer<
+  typeof updateGoogleAnalyticsSettingsSchema
+>;
+
+export type GoogleAnalyticsTestConnectionResult = z.infer<
+  typeof googleAnalyticsTestConnectionResultSchema
+>;
+
+export type GoogleAnalyticsOAuthStartResult = z.infer<
+  typeof googleAnalyticsOAuthStartResultSchema
 >;
 
 export type ExternalCalendarEvent = z.infer<typeof externalCalendarEventSchema>;

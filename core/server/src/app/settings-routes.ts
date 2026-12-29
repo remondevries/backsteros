@@ -30,6 +30,7 @@ import {
   googleCalendarSettingsService,
   googleDriveSettingsService,
   googleSearchConsoleSettingsService,
+  googleAnalyticsSettingsService,
   isRestLeaderFirstWrite,
   listCursorModels,
   ensureMeetingForExternalCalendarEventSchema,
@@ -68,6 +69,7 @@ import {
   updateGoogleCalendarSettingsSchema,
   updateGoogleDriveSettingsSchema,
   updateGoogleSearchConsoleSettingsSchema,
+  updateGoogleAnalyticsSettingsSchema,
   updateMapboxSettingsSchema,
   updateMoneybirdSettingsSchema,
   updateTransipSettingsSchema,
@@ -910,6 +912,90 @@ export function registerSettingsRoutes(app: Hono) {
     const color = result.ok ? "#166534" : "#991b1b";
     return c.html(
       `<!doctype html><html><head><meta charset="utf-8"/><title>${title}</title></head><body style="font-family:system-ui,sans-serif;padding:2rem;max-width:36rem;line-height:1.5"><h1 style="color:${color}">${title}</h1><p>${result.message.replace(/</g, "&lt;")}</p><p>You can close this tab and return to Firm Settings → Extensions → Google Search Console.</p></body></html>`,
+      result.ok ? 200 : 400,
+    );
+  });
+  app.get("/api/v1/settings/google-analytics", async (c) => {
+    const auth = getAuth(c);
+    if (!can(auth, "settings:read")) return c.json(forbidden(), 403);
+    const origin = new URL(c.req.url).origin;
+    return c.json(
+      await googleAnalyticsSettingsService.getGoogleAnalyticsSettings(
+        auth.workspaceId,
+        origin,
+      ),
+    );
+  });
+  app.patch("/api/v1/settings/google-analytics", async (c) => {
+    const auth = getAuth(c);
+    if (!can(auth, "settings:write")) return c.json(forbidden(), 403);
+    const parsed = updateGoogleAnalyticsSettingsSchema.safeParse(
+      await c.req.json(),
+    );
+    if (!parsed.success) {
+      return c.json(
+        {
+          error: "Invalid Google Analytics settings",
+          code: "bad_request",
+        },
+        400,
+      );
+    }
+    const origin = new URL(c.req.url).origin;
+    return c.json(
+      await googleAnalyticsSettingsService.updateGoogleAnalyticsSettings(
+        auth.workspaceId,
+        parsed.data,
+        origin,
+      ),
+    );
+  });
+  app.get("/api/v1/settings/google-analytics/test", async (c) => {
+    const auth = getAuth(c);
+    if (!can(auth, "settings:read")) return c.json(forbidden(), 403);
+    return c.json(
+      await googleAnalyticsSettingsService.testGoogleAnalyticsConnection(
+        auth.workspaceId,
+      ),
+    );
+  });
+  app.post("/api/v1/settings/google-analytics/oauth/start", async (c) => {
+    const auth = getAuth(c);
+    if (!can(auth, "settings:write")) return c.json(forbidden(), 403);
+    try {
+      const origin = new URL(c.req.url).origin;
+      return c.json(
+        await googleAnalyticsSettingsService.startGoogleAnalyticsOAuth(
+          auth.workspaceId,
+          origin,
+        ),
+      );
+    } catch (error) {
+      return c.json(
+        {
+          error:
+            error instanceof Error
+              ? error.message
+              : "Could not start Google Analytics OAuth",
+          code: "bad_request",
+        },
+        400,
+      );
+    }
+  });
+  app.get("/api/v1/settings/google-analytics/oauth/callback", async (c) => {
+    const result =
+      await googleAnalyticsSettingsService.completeGoogleAnalyticsOAuth({
+        code: c.req.query("code") ?? null,
+        state: c.req.query("state") ?? null,
+        error: c.req.query("error") ?? null,
+      });
+    const title = result.ok
+      ? "Google Analytics connected"
+      : "Connection failed";
+    const color = result.ok ? "#166534" : "#991b1b";
+    return c.html(
+      `<!doctype html><html><head><meta charset="utf-8"/><title>${title}</title></head><body style="font-family:system-ui,sans-serif;padding:2rem;max-width:36rem;line-height:1.5"><h1 style="color:${color}">${title}</h1><p>${result.message.replace(/</g, "&lt;")}</p><p>You can close this tab and return to Firm Settings → Extensions → Google Analytics.</p></body></html>`,
       result.ok ? 200 : 400,
     );
   });

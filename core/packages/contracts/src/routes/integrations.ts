@@ -672,6 +672,50 @@ export const integrationsRoutes: AppRouter = c.router({
     },
     summary: "Start Google Search Console OAuth (returns authorize URL)",
   },
+  getGoogleAnalyticsSettings: {
+    method: "GET",
+    path: "/api/v1/settings/google-analytics",
+    responses: {
+      200: s.googleAnalyticsSettingsSchema,
+      401: errorSchema,
+      403: errorSchema,
+    },
+    summary: "Get Google Analytics integration settings (tokens redacted)",
+  },
+  updateGoogleAnalyticsSettings: {
+    method: "PATCH",
+    path: "/api/v1/settings/google-analytics",
+    body: s.updateGoogleAnalyticsSettingsSchema,
+    responses: {
+      200: s.googleAnalyticsSettingsSchema,
+      400: badRequestSchema,
+      401: errorSchema,
+      403: errorSchema,
+    },
+    summary: "Update Google Analytics OAuth client credentials",
+  },
+  testGoogleAnalyticsConnection: {
+    method: "GET",
+    path: "/api/v1/settings/google-analytics/test",
+    responses: {
+      200: s.googleAnalyticsTestConnectionResultSchema,
+      401: errorSchema,
+      403: errorSchema,
+    },
+    summary: "Test Google Analytics OAuth tokens by listing properties",
+  },
+  startGoogleAnalyticsOAuth: {
+    method: "POST",
+    path: "/api/v1/settings/google-analytics/oauth/start",
+    body: z.object({}).optional(),
+    responses: {
+      200: s.googleAnalyticsOAuthStartResultSchema,
+      400: badRequestSchema,
+      401: errorSchema,
+      403: errorSchema,
+    },
+    summary: "Start Google Analytics OAuth (returns authorize URL)",
+  },
   listGoogleDriveFiles: {
     method: "GET",
     path: "/api/v1/settings/google-drive/files",

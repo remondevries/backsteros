@@ -1,0 +1,227 @@
+/** Thin Google Analytics / OAuth HTTP client (no googleapis package). */
+
+import {
+  buildGoogleAuthorizeUrl,
+  exchangeGoogleAuthorizationCode,
+  GoogleCalendarApiError,
+  GOOGLE_USERINFO_URL,
+  refreshGoogleAccessToken,
+  type GoogleTokenResponse,
+} from "./google-calendar-client.js";
+
+export {
+  buildGoogleAuthorizeUrl,
+  exchangeGoogleAuthorizationCode,
+  refreshGoogleAccessToken,
+  type GoogleTokenResponse,
+};
+
+export const GoogleAnalyticsApiError = GoogleCalendarApiError;
+
+/** Read-only Analytics access for property lists and reports. */
+export const GOOGLE_ANALYTICS_READONLY_SCOPE =
+  "https://www.googleapis.com/auth/analytics.readonly";
+
+export const GOOGLE_ANALYTICS_OAUTH_SCOPES = GOOGLE_ANALYTICS_READONLY_SCOPE;
+
+export const GOOGLE_ANALYTICS_ADMIN_API_BASE =
+  "https://analyticsadmin.googleapis.com/v1beta";
+
+export const GOOGLE_ANALYTICS_DATA_API_BASE =
+  "https://analyticsdata.googleapis.com/v1beta";
+
+const ANALYTICS_CALLBACK_PATH =
+  "/api/v1/settings/google-analytics/oauth/callback";
+
+const ACCOUNT_SUMMARY_PAGE_SIZE = 200;
+const ACCOUNT_SUMMARY_PAGE_LIMIT = 20;
+
+export function resolveGoogleAnalyticsOAuthRedirectUri(
+  requestOrigin?: string | null,
+): string {
+  const fromEnv =
+    process.env.GOOGLE_ANALYTICS_OAUTH_REDIRECT_URI?.trim() ||
+    process.env.GOOGLE_SEARCH_CONSOLE_OAUTH_REDIRECT_URI?.trim() ||
+    process.env.GOOGLE_DRIVE_OAUTH_REDIRECT_URI?.trim() ||
+    process.env.GOOGLE_CALENDAR_OAUTH_REDIRECT_URI?.trim() ||
+    process.env.PUBLIC_API_URL?.trim() ||
+    process.env.BACKSTEROS_PUBLIC_API_URL?.trim() ||
+    "";
+  const base = (fromEnv || requestOrigin?.trim() || "http://127.0.0.1:8788").replace(
+    /\/$/,
+    "",
+  );
+  if (base.includes(ANALYTICS_CALLBACK_PATH)) {
+    return base;
+  }
+  const origin = base
+    .replace(/\/api\/v1\/settings\/google-calendar\/oauth\/callback$/, "")
+    .replace(/\/api\/v1\/settings\/google-drive\/oauth\/callback$/, "")
+    .replace(/\/api\/v1\/settings\/google-search-console\/oauth\/callback$/, "");
+  return `${origin}${ANALYTICS_CALLBACK_PATH}`;
+}
+
+export type GoogleAnalyticsProperty = {
+  property: string;
+  displayName: string | null;
+  accountDisplayName: string | null;
+};
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
+}
+
+async function readErrorMessage(response: Response): Promise<string> {
+  const text = await response.text().catch(() => "");
+  try {
+    const json = JSON.parse(text) as {
+      error?: string | { message?: string };
+      error_description?: string;
+    };
+    if (typeof json.error === "string") {
+      return json.error_description
+        ? `${json.error}: ${json.error_description}`
+        : json.error;
+    }
+    if (json.error && typeof json.error === "object" && json.error.message) {
+      return json.error.message;
+    }
+  } catch {
+    // fall through
+  }
+  return text.trim() || `Google Analytics API HTTP ${response.status}`;
+}
+
+export function buildGoogleAnalyticsAuthorizeUrl(input: {
+  clientId: string;
+  redirectUri: string;
+  state: string;
+}): string {
+  return buildGoogleAuthorizeUrl({
+    ...input,
+    scope: GOOGLE_ANALYTICS_OAUTH_SCOPES,
+  });
+}
+
+/** Properties the connected Google account can read. */
+export function parseGoogleAnalyticsAccountSummaries(
+  body: unknown,
+): GoogleAnalyticsProperty[] {
+  const record = asRecord(body);
+  const accounts = record?.accountSummaries;
+  if (!Array.isArray(accounts)) return [];
+  const properties: GoogleAnalyticsProperty[] = [];
+  for (const account of accounts) {
+    const row = asRecord(account);
+    const accountDisplayName =
+      typeof row?.displayName === "string" && row.displayName.trim()
+        ? row.displayName.trim()
+        : null;
+    const summaries = row?.propertySummaries;
+    if (!Array.isArray(summaries)) continue;
+    for (const summary of summaries) {
+      const propertyRow = asRecord(summary);
+      const property =
+        typeof propertyRow?.property === "string"
+          ? propertyRow.property.trim()
+          : "";
+      if (!property) continue;
+      const displayName =
+        typeof propertyRow?.displayName === "string" &&
+        propertyRow.displayName.trim()
+          ? propertyRow.displayName.trim()
+          : null;
+      properties.push({
+        property,
+        displayName,
+        accountDisplayName,
+      });
+    }
+  }
+  return properties;
+}
+
+export function googleAnalyticsReportPropertyPath(property: string): string {
+  const trimmed = property.trim();
+  if (trimmed.startsWith("properties/")) return trimmed;
+  return `properties/${trimmed}`;
+}
+
+export class GoogleAnalyticsClient {
+  constructor(private readonly accessToken: string) {}
+
+  private async requestJson<T>(
+    url: string,
+    init?: { method?: string; body?: unknown },
+  ): Promise<T> {
+    const response = await fetch(url, {
+      method: init?.method ?? "GET",
+      headers: {
+        authorization: `Bearer ${this.accessToken}`,
+        accept: "application/json",
+        ...(init?.body ? { "content-type": "application/json" } : {}),
+      },
+      body: init?.body ? JSON.stringify(init.body) : undefined,
+    });
+    if (!response.ok) {
+      throw new GoogleAnalyticsApiError(
+        await readErrorMessage(response),
+        response.status,
+        "",
+      );
+    }
+    return (await response.json()) as T;
+  }
+
+  async getAccountEmail(): Promise<string | null> {
+    try {
+      const response = await fetch(GOOGLE_USERINFO_URL, {
+        headers: { authorization: `Bearer ${this.accessToken}` },
+      });
+      if (!response.ok) return null;
+      const body = asRecord(await response.json());
+      const email = body?.email;
+      return typeof email === "string" && email.trim() ? email.trim() : null;
+    } catch {
+      return null;
+    }
+  }
+
+  async listProperties(): Promise<GoogleAnalyticsProperty[]> {
+    const properties: GoogleAnalyticsProperty[] = [];
+    let pageToken = "";
+    for (let page = 0; page < ACCOUNT_SUMMARY_PAGE_LIMIT; page += 1) {
+      const params = new URLSearchParams({
+        pageSize: String(ACCOUNT_SUMMARY_PAGE_SIZE),
+      });
+      if (pageToken) params.set("pageToken", pageToken);
+      const body = await this.requestJson<Record<string, unknown>>(
+        `${GOOGLE_ANALYTICS_ADMIN_API_BASE}/accountSummaries?${params}`,
+      );
+      properties.push(...parseGoogleAnalyticsAccountSummaries(body));
+      const next =
+        typeof body.nextPageToken === "string" ? body.nextPageToken.trim() : "";
+      if (!next) break;
+      pageToken = next;
+    }
+    return properties;
+  }
+
+  /** Confirms the Data API can read a property. */
+  async checkReportAccess(property: string): Promise<void> {
+    const path = googleAnalyticsReportPropertyPath(property);
+    await this.requestJson(
+      `${GOOGLE_ANALYTICS_DATA_API_BASE}/${path}:runReport`,
+      {
+        method: "POST",
+        body: {
+          dateRanges: [{ startDate: "yesterday", endDate: "yesterday" }],
+          metrics: [{ name: "activeUsers" }],
+          limit: 1,
+        },
+      },
+    );
+  }
+}

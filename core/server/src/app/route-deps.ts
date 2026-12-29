@@ -102,6 +102,7 @@ export {
   updateGoogleCalendarSettingsSchema,
   updateGoogleDriveSettingsSchema,
   updateGoogleSearchConsoleSettingsSchema,
+  updateGoogleAnalyticsSettingsSchema,
   updateHabitSchema,
   updateMapboxSettingsSchema,
   updateMeetingSchema,
@@ -206,6 +207,9 @@ export {
 export {
   GoogleSearchConsoleApiError,
 } from "../lib/google-search-console-client.js";
+export {
+  GoogleAnalyticsApiError,
+} from "../lib/google-analytics-client.js";
 export {
   readIdempotencyKey,
   withIdempotency,
@@ -385,6 +389,7 @@ export * as githubService from "../services/github.js";
 export * as googleCalendarSettingsService from "../services/google-calendar-settings.js";
 export * as googleDriveSettingsService from "../services/google-drive-settings.js";
 export * as googleSearchConsoleSettingsService from "../services/google-search-console-settings.js";
+export * as googleAnalyticsSettingsService from "../services/google-analytics-settings.js";
 export {
   emitHabitTaskSyncChanges,
 } from "../services/habit-task-sync.js";

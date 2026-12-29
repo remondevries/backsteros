@@ -1758,6 +1758,13 @@
       "when": 1796864000000,
       "tag": "0249_google_search_console",
       "breakpoints": true
+    },
+    {
+      "idx": 251,
+      "version": "7",
+      "when": 1796864500000,
+      "tag": "0250_google_analytics",
+      "breakpoints": true
     }
   ]
 }

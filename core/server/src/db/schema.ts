@@ -264,6 +264,16 @@ export const workspaceIntegrationSecrets = pgTable(
       { withTimezone: true },
     ),
     googleSearchConsoleAccountEmail: text("google_search_console_account_email"),
+    /** Google Analytics OAuth — never returned in full. */
+    googleAnalyticsClientId: text("google_analytics_client_id"),
+    googleAnalyticsClientSecret: text("google_analytics_client_secret"),
+    googleAnalyticsRefreshToken: text("google_analytics_refresh_token"),
+    googleAnalyticsAccessToken: text("google_analytics_access_token"),
+    googleAnalyticsAccessTokenExpiresAt: timestamp(
+      "google_analytics_access_token_expires_at",
+      { withTimezone: true },
+    ),
+    googleAnalyticsAccountEmail: text("google_analytics_account_email"),
     updatedAt: timestamp("updated_at", { withTimezone: true })
       .notNull()
       .defaultNow()
