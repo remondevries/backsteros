@@ -38,6 +38,14 @@ import {
   toggleChatThreadMessageReactionInputSchema,
   proactiveChatMessageInputSchema,
   chatMessageSearchResultSchema,
+  createUnlockRequestInputSchema,
+  createUnlockRequestResultSchema,
+  unlockRequestsListSchema,
+  unlockRequestResponseSchema,
+  unlockRequestStatusSchema,
+  unlockRequestResultInputSchema,
+  resolveUnlockRequestsInputSchema,
+  resolveUnlockRequestsResultSchema,
 } from "../schemas.js";
 
 const c = initContract();
@@ -496,6 +504,76 @@ export const agentsChatRoutes: AppRouter = c.router({
     },
     summary:
       "Grok Bot routine wake-up: post a proactive agent message with the agent API key",
+  },
+  createUnlockRequest: {
+    method: "POST",
+    path: "/api/v1/unlock-requests",
+    body: createUnlockRequestInputSchema,
+    responses: {
+      200: createUnlockRequestResultSchema,
+      201: createUnlockRequestResultSchema,
+      400: badRequestSchema,
+      401: errorSchema,
+      403: errorSchema,
+    },
+    summary:
+      "Request a 1Password unlock; deduped while the machine has an active request",
+  },
+  listUnlockRequests: {
+    method: "GET",
+    path: "/api/v1/unlock-requests",
+    query: z.object({
+      status: z.union([unlockRequestStatusSchema, z.literal("active")]).optional(),
+      machine: z.string().optional(),
+    }),
+    responses: {
+      200: unlockRequestsListSchema,
+      400: badRequestSchema,
+      401: errorSchema,
+      403: errorSchema,
+    },
+    summary: "List unlock requests (default: active = open or approved)",
+  },
+  approveUnlockRequest: {
+    method: "POST",
+    path: "/api/v1/unlock-requests/:id/approve",
+    pathParams: z.object({ id: z.string() }),
+    body: z.object({}).optional(),
+    responses: {
+      200: unlockRequestResponseSchema,
+      401: errorSchema,
+      403: errorSchema,
+      404: errorSchema,
+      409: errorSchema,
+    },
+    summary: "Owner approves an open unlock request once",
+  },
+  reportUnlockRequestResult: {
+    method: "POST",
+    path: "/api/v1/unlock-requests/:id/result",
+    pathParams: z.object({ id: z.string() }),
+    body: unlockRequestResultInputSchema,
+    responses: {
+      200: unlockRequestResponseSchema,
+      400: badRequestSchema,
+      401: errorSchema,
+      403: errorSchema,
+      404: errorSchema,
+      409: errorSchema,
+    },
+    summary: "Mac helper reports the outcome of an approved unlock",
+  },
+  resolveAllUnlockRequests: {
+    method: "POST",
+    path: "/api/v1/unlock-requests/resolve-all",
+    body: resolveUnlockRequestsInputSchema.optional(),
+    responses: {
+      200: resolveUnlockRequestsResultSchema,
+      400: badRequestSchema,
+      401: errorSchema,
+      403: errorSchema,
+    },
+    summary: "Mac helper marks active unlock requests unlocked",
   },
   searchChatMessages: {
     method: "GET",

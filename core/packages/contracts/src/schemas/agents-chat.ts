@@ -837,6 +837,73 @@ export const chatThreadMessageReplyPreviewSchema = z.object({
   body: z.string(),
 });
 
+/** OS-223: lifecycle of a 1Password unlock request. */
+export const unlockRequestStatusSchema = z.enum([
+  "open",
+  "approved",
+  "unlocked",
+  "failed",
+  "expired",
+]);
+
+const unlockRequestMachineSchema = z.string().trim().min(1).max(120);
+
+export const unlockRequestSchema = z.object({
+  kind: z.literal("unlock_request"),
+  id: z.string(),
+  /** Name the caller gave for itself. */
+  requester: z.string(),
+  /** Verified caller label (agent or API key name). */
+  requestedBy: z.string().nullable(),
+  reason: z.string(),
+  machine: z.string(),
+  status: unlockRequestStatusSchema,
+  threadId: z.string().nullable(),
+  messageId: z.string().nullable(),
+  error: z.string().nullable(),
+  createdAt: z.string().datetime(),
+  /** Approve is refused after this time (2 minutes after creation). */
+  expiresAt: z.string().datetime(),
+  approvedAt: z.string().datetime().nullable(),
+  resolvedAt: z.string().datetime().nullable(),
+  updatedAt: z.string().datetime(),
+});
+
+export const createUnlockRequestInputSchema = z.object({
+  requester: z.string().trim().min(1).max(120),
+  reason: z.string().trim().min(1).max(500),
+  machine: unlockRequestMachineSchema,
+});
+
+export const unlockRequestResultInputSchema = z.object({
+  ok: z.boolean(),
+  error: z.string().trim().max(500).optional(),
+});
+
+export const resolveUnlockRequestsInputSchema = z.object({
+  /** Limit to one machine; omit to resolve every active request. */
+  machine: unlockRequestMachineSchema.optional(),
+});
+
+export const unlockRequestResponseSchema = z.object({
+  unlockRequest: unlockRequestSchema,
+});
+
+export const createUnlockRequestResultSchema = z.object({
+  unlockRequest: unlockRequestSchema,
+  /** True when an active request for this machine already existed. */
+  deduped: z.boolean(),
+});
+
+export const unlockRequestsListSchema = z.object({
+  unlockRequests: z.array(unlockRequestSchema),
+});
+
+export const resolveUnlockRequestsResultSchema = z.object({
+  resolved: z.number().int().nonnegative(),
+  unlockRequests: z.array(unlockRequestSchema),
+});
+
 export const chatThreadMessageSchema = z.object({
   id: z.string(),
   threadId: z.string(),
@@ -885,6 +952,8 @@ export const chatThreadMessageSchema = z.object({
   replyToMessageId: z.string().nullable().optional(),
   /** Resolved preview of the replied-to message; null when it no longer exists. */
   replyTo: chatThreadMessageReplyPreviewSchema.nullable().optional(),
+  /** OS-223: Core-owned 1Password unlock request card. */
+  unlockRequest: unlockRequestSchema.optional(),
 });
 
 export const chatThreadSchema = z.object({
@@ -1314,6 +1383,25 @@ export type MarkChatThreadMessagesReadInput = z.infer<
 >;
 export type CreateFirmChatMessageInput = z.infer<
   typeof createFirmChatMessageInputSchema
+>;
+export type UnlockRequestStatus = z.infer<typeof unlockRequestStatusSchema>;
+export type UnlockRequest = z.infer<typeof unlockRequestSchema>;
+export type CreateUnlockRequestInput = z.infer<
+  typeof createUnlockRequestInputSchema
+>;
+export type UnlockRequestResultInput = z.infer<
+  typeof unlockRequestResultInputSchema
+>;
+export type ResolveUnlockRequestsInput = z.infer<
+  typeof resolveUnlockRequestsInputSchema
+>;
+export type UnlockRequestResponse = z.infer<typeof unlockRequestResponseSchema>;
+export type CreateUnlockRequestResult = z.infer<
+  typeof createUnlockRequestResultSchema
+>;
+export type UnlockRequestsList = z.infer<typeof unlockRequestsListSchema>;
+export type ResolveUnlockRequestsResult = z.infer<
+  typeof resolveUnlockRequestsResultSchema
 >;
 export type ProactiveChatMessageInput = z.infer<
   typeof proactiveChatMessageInputSchema
