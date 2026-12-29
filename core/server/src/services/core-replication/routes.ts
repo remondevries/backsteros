@@ -61,6 +61,7 @@ import {
 } from "./pending-unpushed-state.js";
 import { AgentMailApiError } from "../../lib/agentmail-client.js";
 import * as agentmailSettingsService from "../agentmail-settings.js";
+import { CLOUD_API_KEY_LAST_USED_PATH } from "../../lib/api-key-admin-forward-auth.js";
 import { readEmailAgentCallback } from "../email-agent-callbacks.js";
 import {
   AGENT_CHAT_WEBHOOK_EVENT,
@@ -1250,6 +1251,13 @@ export function registerCoreReplicationRoutes(app: Hono) {
       c,
       "/internal/core-replication/api-keys",
       ({ actor, body }) => handleCloudApiKeyCreate({ actor, json: body }),
+    );
+  });
+
+  app.post(CLOUD_API_KEY_LAST_USED_PATH, async (c) => {
+    const { handleCloudApiKeyLastUsed } = await import("../api-key-admin-cloud.js");
+    return handleKeyAdminForward(c, CLOUD_API_KEY_LAST_USED_PATH, ({ actor }) =>
+      handleCloudApiKeyLastUsed({ actor }),
     );
   });
 

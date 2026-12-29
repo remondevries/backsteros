@@ -56,6 +56,7 @@ export async function forwardApiKeyAdminToCloud(input: {
   apiKeyId?: string | null;
   scopes?: readonly string[] | null;
   body: unknown;
+  timeoutMs?: number;
   fetchImpl?: typeof fetch;
   env?: NodeJS.ProcessEnv;
 }): Promise<ApiKeyAdminForwardResult> {
@@ -98,7 +99,7 @@ export async function forwardApiKeyAdminToCloud(input: {
   });
 
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), FORWARD_TIMEOUT_MS);
+  const timer = setTimeout(() => controller.abort(), input.timeoutMs ?? FORWARD_TIMEOUT_MS);
   const fetchImpl = input.fetchImpl ?? fetch;
   let response: Response;
   try {

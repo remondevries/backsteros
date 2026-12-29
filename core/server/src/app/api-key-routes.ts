@@ -21,6 +21,7 @@ import {
   shouldForwardApiKeyAdminToCloud,
 } from "../lib/api-key-admin-cloud-forward.js";
 import {
+  CLOUD_API_KEY_LAST_USED_PATH,
   cloudApiKeyAdminPath,
   type KeyAdminActorKind,
 } from "../lib/api-key-admin-forward-auth.js";
@@ -28,6 +29,7 @@ import {
   assertMaySetApiKeyContactBinding,
   assertOwnerOrSelfKeyTarget,
 } from "../lib/api-key-cross-key-policy.js";
+import { mergeLastUsed, parseCloudLastUsed } from "../lib/api-key-last-used-merge.js";
 import { evaluateApiKeySecretAccess } from "../lib/api-key-secret-access.js";
 import {
   assertScopePatchAllowed,
@@ -56,6 +58,9 @@ import {
 function badRequest(message: string) {
   return { error: message, code: "bad_request" as const };
 }
+
+/** The list must stay quick when cloud is unreachable. */
+const CLOUD_LAST_USED_TIMEOUT_MS = 2_000;
 
 const MAC_ONLY_MIGRATE_FIRST = {
   error:
@@ -329,6 +334,32 @@ export function registerApiKeyRoutes(app: Hono) {
     };
   }
 
+  /** Cloud's last-used times on local-core; empty when cloud can't answer. */
+  async function cloudLastUsed(auth: AuthContext) {
+    if (
+      !shouldForwardApiKeyAdminToCloud() ||
+      rejectNonOwnerShellForCloudForward(auth)
+    ) {
+      return parseCloudLastUsed(null);
+    }
+    try {
+      const result = await forwardApiKeyAdminToCloud({
+        method: "POST",
+        path: CLOUD_API_KEY_LAST_USED_PATH,
+        userId: auth.userId!,
+        workspaceId: auth.workspaceId,
+        actorKind: forwardActorKind(auth),
+        apiKeyId: auth.apiKeyId,
+        scopes: auth.scopes,
+        body: {},
+        timeoutMs: CLOUD_LAST_USED_TIMEOUT_MS,
+      });
+      return parseCloudLastUsed(result.status === 200 ? result.body : null);
+    } catch {
+      return parseCloudLastUsed(null);
+    }
+  }
+
   app.get("/api/v1/api-keys", async (c) => {
     const auth = getAuth(c);
     if (!(await authCanManageApiKeys(auth))) {
@@ -339,7 +370,8 @@ export function registerApiKeyRoutes(app: Hono) {
     }
 
     const rows = await apiKeyService.listApiKeys(auth.workspaceId);
-    return c.json({ apiKeys: rows.map(toApiKey) });
+    const keys = rows.map(toApiKey);
+    return c.json({ apiKeys: mergeLastUsed(keys, await cloudLastUsed(auth)) });
   });
 
   app.get(

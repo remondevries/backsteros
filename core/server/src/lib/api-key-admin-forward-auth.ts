@@ -261,6 +261,10 @@ export function keyAdminAuthHeaderRecord(input: {
   };
 }
 
+/** Read-only: when each key was last used on cloud. */
+export const CLOUD_API_KEY_LAST_USED_PATH =
+  "/internal/core-replication/api-keys/last-used";
+
 /** Build a cloud key-admin path with encoded key id. */
 export function cloudApiKeyAdminPath(
   keyId: string,

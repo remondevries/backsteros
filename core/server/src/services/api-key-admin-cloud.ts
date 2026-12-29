@@ -32,6 +32,8 @@ import {
 } from "../lib/api-key-scope-subset.js";
 import { assertScopeNarrowPreservesKeyType } from "../lib/api-key-scope-type.js";
 import { toApiKey } from "../lib/mappers.js";
+import { canManageApiKeys } from "../lib/powersync-auth.js";
+import type { AuthContext } from "../middleware/auth.js";
 import { assertWorkspaceOwner } from "./ops.js";
 import * as apiKeyService from "./api-keys.js";
 import { getCoreReplicationConfig } from "./core-replication/config.js";
@@ -249,6 +251,48 @@ function policyError(error: unknown): ApiKeyAdminCloudHandlerResult | null {
     return forbidden(error.message);
   }
   return null;
+}
+
+/**
+ * When each active key was last used on cloud. Usage is recorded per core, so
+ * local-core reads this to show a key's latest use on either one.
+ */
+export async function handleCloudApiKeyLastUsed(input: {
+  actor: KeyAdminForwardActor;
+}): Promise<ApiKeyAdminCloudHandlerResult> {
+  const denied = await requireForwardCaller(input.actor);
+  if (denied) return denied;
+  const actor = await withCallerContact(input.actor);
+  if (actor.kind === "api_key") {
+    // Same bar as listing keys. An unknown contact means no live key here.
+    const allowed =
+      actor.contactId !== undefined &&
+      canManageApiKeys(policyAuth(actor) as AuthContext, {
+        contactIsWorkspaceOwner: actor.contactId
+          ? await apiKeyService.apiKeyContactIsWorkspaceOwner(
+              policyAuth(actor) as AuthContext,
+            )
+          : false,
+      });
+    if (!allowed) return forbidden("This key may not list API keys");
+  }
+  const rows = await apiKeyService.listApiKeys(actor.workspaceId);
+  return {
+    status: 200,
+    body: {
+      lastUsed: rows.flatMap((row) =>
+        row.lastUsedAt
+          ? [
+              {
+                id: row.id,
+                lastUsedAt: row.lastUsedAt.toISOString(),
+                lastUsedAddress: row.lastUsedAddress,
+              },
+            ]
+          : [],
+      ),
+    },
+  };
 }
 
 export async function handleCloudApiKeyCreate(input: {
