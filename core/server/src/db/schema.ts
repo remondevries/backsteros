@@ -1118,6 +1118,31 @@ export const projectStorage = pgTable(
   (table) => [index("project_storage_workspace_id_idx").on(table.workspaceId)],
 );
 
+/**
+ * Codebase projects: Plausible Stats API connection for visitor analytics.
+ * REST-only (not synced to PowerSync). The API key is never returned.
+ */
+export const projectPlausible = pgTable(
+  "project_plausible",
+  {
+    projectId: text("project_id")
+      .primaryKey()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    /** Plausible origin, e.g. `https://analytics.lemo-design.com`. Null = default. */
+    apiUrl: text("api_url"),
+    /** Plausible site id. Null = the project's health-check domain. */
+    siteId: text("site_id"),
+    /** Stats API key. Never returned to clients. */
+    apiKey: text("api_key"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [index("project_plausible_workspace_id_idx").on(table.workspaceId)],
+);
+
 export const tasks = pgTable(
   "tasks",
   {

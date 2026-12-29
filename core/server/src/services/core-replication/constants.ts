@@ -22,6 +22,8 @@ export const REPLICATED_TABLES = [
   "projects",
   /** Changelog / incident / maintenance posts shown on the client portal status page. */
   "project_updates",
+  /** Codebase Plausible Stats credentials. REST-only; the key is never PowerSynced. */
+  "project_plausible",
   "habits",
   "bank_accounts",
   "financial_categories",

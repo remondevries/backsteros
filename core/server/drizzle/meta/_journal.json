@@ -1737,6 +1737,13 @@
       "when": 1796862500000,
       "tag": "0246_chat_environment",
       "breakpoints": true
+    },
+    {
+      "idx": 248,
+      "version": "7",
+      "when": 1796863000000,
+      "tag": "0247_project_plausible",
+      "breakpoints": true
     }
   ]
 }
