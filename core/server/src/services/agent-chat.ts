@@ -107,6 +107,10 @@ import {
   publishAgentShellChatStatus,
 } from "../lib/agent-shell-chat-events.js";
 import { publishChatThreadMessageWorkspaceUpdated } from "../lib/workspace-events.js";
+import {
+  fireFirmChatMessagePush,
+  firmChatPushPayload,
+} from "./firm-chat-push.js";
 
 const CONTEXT_MESSAGE_LIMIT = 10;
 /** Hard cap for DM thread list (OS-162 / audit #13). */
@@ -1474,6 +1478,9 @@ export async function postChatThreadMessage(
           emailDraftDeps,
         )
       : undefined;
+    // Replies on a shared Firm thread (e.g. after an emoji reaction) arrive
+    // outside any open turn, so store them like other unprompted bot messages.
+    const firmThread = thread.scope === "global" || thread.scope === "project";
     const messageId = newId();
     const [messageRow] = await db
       .insert(chatThreadMessages)
@@ -1482,8 +1489,11 @@ export async function postChatThreadMessage(
         workspaceId,
         threadId,
         role: "assistant",
-        speakerKind: options.speakerKind ?? "agent",
-        source: options.source ?? "firm_chat",
+        speakerKind: firmThread ? "agent" : (options.speakerKind ?? "agent"),
+        source: firmThread
+          ? "proactive_routine"
+          : (options.source ?? "firm_chat"),
+        ...(firmThread ? { recipientKind: "user", readAt: null } : {}),
         cards: options.cards ?? null,
         authorContactId: agent.contactId,
         authorName: auth.authorName ?? agent.name,
@@ -1565,8 +1575,27 @@ export async function postChatThreadMessage(
       workspaceId,
       threadId,
       agentId: agent.id,
+      projectId: thread.projectId,
       message,
     });
+    if (firmThread) {
+      fireFirmChatMessagePush(
+        workspaceId,
+        firmChatPushPayload({
+          messageId: message.id,
+          threadId,
+          projectId: thread.projectId ?? null,
+          authorName: message.authorName ?? null,
+          body:
+            message.body ||
+            (attachments.length === 1
+              ? `Attached ${attachments[0]!.filename}`
+              : attachments.length > 1
+                ? `Attached ${attachments.length} files`
+                : ""),
+        }),
+      );
+    }
     // Posting a reply implicitly marks the agent idle (clears step label).
     publishStatusEvent({
       workspaceId,
