@@ -160,7 +160,7 @@ test("idempotent replay returns the original result", async () => {
   assert.equal(a.status, 200);
   assert.equal(a.body.ack, true);
   assert.equal(a.body.inserted, 1);
-  assert.deepEqual(b.body, a.body);
+  assert.equal(JSON.stringify(b.body), JSON.stringify(a.body));
   const c = await batch([sample(HK.heartRate, 71, "2025-01-10T10:00:00Z")], k);
   assert.equal(c.status, 409);
   const missing = await req(device, "POST", "/api/v1/health/batches", { records: recs });

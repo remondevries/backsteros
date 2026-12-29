@@ -201,7 +201,18 @@ export async function ingestHealthBatch(input: {
     if (row.payload_hash !== payloadHash) {
       throw new HealthIngestError(409, "idempotency_conflict", "Idempotency-Key was used with a different body");
     }
-    return row.response as HealthBatchResult;
+    const r = row.response as HealthBatchResult;
+    // jsonb reorders keys; return them in the original order.
+    return {
+      ack: r.ack,
+      idempotencyKey: r.idempotencyKey,
+      records: r.records,
+      inserted: r.inserted,
+      duplicates: r.duplicates,
+      deleted: r.deleted,
+      dailyStats: r.dailyStats,
+      affectedDays: r.affectedDays,
+    };
   };
   const early = await replay(sql);
   if (early) return { result: early, replayed: true };
