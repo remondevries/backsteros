@@ -8,10 +8,10 @@ import {
   unauthorized,
 } from "../route-deps.js";
 import type { Hono } from "../route-deps.js";
+import { parseStatsWindow } from "../../lib/stats-window.js";
 import {
   getProjectSearchConsolePerformance,
   ProjectSearchConsoleError,
-  type SearchConsoleRangeDays,
 } from "../../services/project-search-console-performance.js";
 import {
   getProjectSearchConsoleSettings,
@@ -19,8 +19,6 @@ import {
   updateProjectSearchConsoleSettings,
   type ProjectSearchConsolePatch,
 } from "../../services/project-search-console.js";
-
-const RANGE_DAYS = new Set([7, 28, 90]);
 
 async function loadProject(workspaceId: string, rawId: string | undefined) {
   const projectId = await routeProjectId(workspaceId, rawId ?? "");
@@ -96,15 +94,13 @@ export function registerProjectSearchConsoleRoutes(app: Hono) {
     }
     const project = await loadProject(auth.workspaceId, c.req.param("id"));
     if (!project) return c.json(notFound("Project"), 404);
-    const rangeRaw = Number(c.req.query("range") ?? "28");
-    const rangeDays = RANGE_DAYS.has(rangeRaw)
-      ? (rangeRaw as SearchConsoleRangeDays)
-      : null;
-    if (!rangeDays) {
-      return c.json(
-        { error: "range must be 7, 28, or 90", code: "bad_request" },
-        400,
-      );
+    const parsed = parseStatsWindow({
+      range: c.req.query("range"),
+      from: c.req.query("from"),
+      to: c.req.query("to"),
+    });
+    if (!parsed.ok) {
+      return c.json({ error: parsed.error, code: "bad_request" }, 400);
     }
     try {
       c.header("Cache-Control", "no-store");
@@ -112,7 +108,7 @@ export function registerProjectSearchConsoleRoutes(app: Hono) {
         await getProjectSearchConsolePerformance(
           auth.workspaceId,
           project,
-          rangeDays,
+          parsed.window,
         ),
       );
     } catch (error) {

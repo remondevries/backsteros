@@ -9,10 +9,20 @@ import { projectGoogleAnalytics } from "../db/schema.js";
 import {
   GoogleAnalyticsApiError,
   GoogleAnalyticsClient,
+  bucketGoogleAnalyticsDevices,
+  buildGoogleAnalyticsBreakdownDays,
+  isDirectAnalyticsSource,
+  isGoogleAnalyticsSource,
+  parseGoogleAnalyticsDatedDimensionVisitors,
+  parseGoogleAnalyticsDimensionVisitors,
   parseGoogleAnalyticsVisitorDays,
   parseGoogleAnalyticsVisitorTotal,
   type GoogleAnalyticsProperty,
 } from "../lib/google-analytics-client.js";
+import {
+  previousStatsWindow,
+  type StatsWindow,
+} from "../lib/stats-window.js";
 import {
   getGoogleAnalyticsAccessToken,
   getGoogleAnalyticsSettings,
@@ -231,41 +241,34 @@ export async function updateProjectGoogleAnalyticsSettings(
 export type ProjectGoogleAnalyticsStats = {
   property: string;
   displayName: string | null;
-  rangeDays: 7 | 28 | 90;
+  from: string;
+  to: string;
+  rangeDays: number;
   visitors: number;
   previousVisitors: number;
-  days: Array<{ date: string; visitors: number }>;
+  days: Array<{
+    date: string;
+    visitors: number;
+    direct: number;
+    google: number;
+    desktop: number;
+    mobile: number;
+    tablet: number;
+    otherDevice: number;
+  }>;
   previousDays: Array<{ date: string; visitors: number }>;
+  directVisitors: number;
+  googleVisitors: number;
+  devices: Array<{
+    device: "desktop" | "mobile" | "tablet" | "other";
+    visitors: number;
+  }>;
 };
-
-function isoDate(date: Date): string {
-  return date.toISOString().slice(0, 10);
-}
-
-function addUtcDays(date: Date, days: number): Date {
-  const next = new Date(date);
-  next.setUTCDate(next.getUTCDate() + days);
-  return next;
-}
-
-/** Match Plausible overview ranges: they end yesterday UTC. */
-function analyticsRangeWindows(rangeDays: 7 | 28 | 90, today = new Date()) {
-  const end = new Date(
-    Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate() - 1),
-  );
-  const start = addUtcDays(end, -(rangeDays - 1));
-  const previousEnd = addUtcDays(start, -1);
-  const previousStart = addUtcDays(previousEnd, -(rangeDays - 1));
-  return {
-    current: [isoDate(start), isoDate(end)] as [string, string],
-    previous: [isoDate(previousStart), isoDate(previousEnd)] as [string, string],
-  };
-}
 
 export async function getProjectGoogleAnalyticsStats(
   workspaceId: string,
   project: ProjectRef,
-  rangeDays: 7 | 28 | 90,
+  window: StatsWindow,
 ): Promise<ProjectGoogleAnalyticsStats> {
   assertCodebase(project);
   const row = await readRow(workspaceId, project.id);
@@ -290,7 +293,8 @@ export async function getProjectGoogleAnalyticsStats(
   }
 
   const client = new GoogleAnalyticsClient(accessToken);
-  const windows = analyticsRangeWindows(rangeDays);
+  const current: [string, string] = [window.from, window.to];
+  const previous = previousStatsWindow(window.from, window.to);
   const normalized = normalizeGoogleAnalyticsProperty(property);
   const total = (range: [string, string]) =>
     client.runReport(normalized, {
@@ -303,24 +307,70 @@ export async function getProjectGoogleAnalyticsStats(
       dimensions: [{ name: "date" }],
       metrics: [{ name: "activeUsers" }],
       orderBys: [{ dimension: { dimensionName: "date" } }],
-      limit: rangeDays,
+      limit: window.rangeDays,
+    });
+  const byDimension = (dimension: string, limit: number) =>
+    client.runReport(normalized, {
+      dateRanges: [{ startDate: current[0], endDate: current[1] }],
+      dimensions: [{ name: dimension }],
+      metrics: [{ name: "activeUsers" }],
+      limit,
+    });
+  const byDateAndDimension = (dimension: string, limit: number) =>
+    client.runReport(normalized, {
+      dateRanges: [{ startDate: current[0], endDate: current[1] }],
+      dimensions: [{ name: "date" }, { name: dimension }],
+      metrics: [{ name: "activeUsers" }],
+      orderBys: [{ dimension: { dimensionName: "date" } }],
+      limit,
     });
 
   try {
-    const [current, previous, currentDays, previousDays] = await Promise.all([
-      total(windows.current),
-      total(windows.previous),
-      daily(windows.current),
-      daily(windows.previous),
+    const [
+      currentTotal,
+      previousTotal,
+      currentDays,
+      previousDays,
+      sourceReport,
+      deviceReport,
+      dailySourceReport,
+      dailyDeviceReport,
+    ] = await Promise.all([
+      total(current),
+      total(previous),
+      daily(current),
+      daily(previous),
+      byDimension("sessionSource", 1000),
+      byDimension("deviceCategory", 20),
+      byDateAndDimension("sessionSource", 20000),
+      byDateAndDimension("deviceCategory", 5000),
     ]);
+    const sources = parseGoogleAnalyticsDimensionVisitors(sourceReport);
+    let directVisitors = 0;
+    let googleVisitors = 0;
+    for (const row of sources) {
+      if (isDirectAnalyticsSource(row.name)) directVisitors += row.visitors;
+      else if (isGoogleAnalyticsSource(row.name)) googleVisitors += row.visitors;
+    }
     return {
       property: normalized,
       displayName: trimOrNull(row?.displayName),
-      rangeDays,
-      visitors: parseGoogleAnalyticsVisitorTotal(current),
-      previousVisitors: parseGoogleAnalyticsVisitorTotal(previous),
-      days: parseGoogleAnalyticsVisitorDays(currentDays),
+      from: window.from,
+      to: window.to,
+      rangeDays: window.rangeDays,
+      visitors: parseGoogleAnalyticsVisitorTotal(currentTotal),
+      previousVisitors: parseGoogleAnalyticsVisitorTotal(previousTotal),
+      days: buildGoogleAnalyticsBreakdownDays(
+        parseGoogleAnalyticsVisitorDays(currentDays),
+        parseGoogleAnalyticsDatedDimensionVisitors(dailySourceReport),
+        parseGoogleAnalyticsDatedDimensionVisitors(dailyDeviceReport),
+      ),
       previousDays: parseGoogleAnalyticsVisitorDays(previousDays),
+      directVisitors,
+      googleVisitors,
+      devices: bucketGoogleAnalyticsDevices(
+        parseGoogleAnalyticsDimensionVisitors(deviceReport),
+      ),
     };
   } catch (error) {
     throw new ProjectGoogleAnalyticsError(

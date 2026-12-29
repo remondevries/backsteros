@@ -5,6 +5,10 @@ import {
   type GoogleSearchAnalyticsRow,
 } from "../lib/google-search-console-client.js";
 import { searchConsoleProjectDomain } from "../lib/search-console-match.js";
+import {
+  previousStatsWindow,
+  type StatsWindow,
+} from "../lib/stats-window.js";
 import { getGoogleSearchConsoleAccessToken } from "./google-search-console-settings.js";
 import { resolveProjectSearchConsoleSiteUrl } from "./project-search-console.js";
 
@@ -20,7 +24,7 @@ export type SearchConsoleDay = {
 
 export type ProjectSearchConsolePerformance = {
   siteUrl: string;
-  rangeDays: SearchConsoleRangeDays;
+  rangeDays: number;
   startDate: string;
   endDate: string;
   clicks: number;
@@ -126,7 +130,7 @@ export function fillSearchConsoleDays(
 export async function getProjectSearchConsolePerformance(
   workspaceId: string,
   project: ProjectRef,
-  rangeDays: SearchConsoleRangeDays,
+  window: StatsWindow,
 ): Promise<ProjectSearchConsolePerformance> {
   if (project.type !== "codebase") {
     throw new ProjectSearchConsoleError(
@@ -181,44 +185,45 @@ export async function getProjectSearchConsolePerformance(
   }
   const matched = { siteUrl };
 
-  const range = searchConsoleRange(rangeDays);
+  const previous = previousStatsWindow(window.from, window.to);
   try {
-    const [current, previous, currentDays, previousDays] = await Promise.all([
-      client.querySearchAnalytics(matched.siteUrl, {
-        startDate: range.current[0],
-        endDate: range.current[1],
-      }),
-      client.querySearchAnalytics(matched.siteUrl, {
-        startDate: range.previous[0],
-        endDate: range.previous[1],
-      }),
-      client.querySearchAnalytics(matched.siteUrl, {
-        startDate: range.current[0],
-        endDate: range.current[1],
-        dimensions: ["date"],
-      }),
-      client.querySearchAnalytics(matched.siteUrl, {
-        startDate: range.previous[0],
-        endDate: range.previous[1],
-        dimensions: ["date"],
-      }),
-    ]);
+    const [current, previousTotalsRows, currentDays, previousDays] =
+      await Promise.all([
+        client.querySearchAnalytics(matched.siteUrl, {
+          startDate: window.from,
+          endDate: window.to,
+        }),
+        client.querySearchAnalytics(matched.siteUrl, {
+          startDate: previous[0],
+          endDate: previous[1],
+        }),
+        client.querySearchAnalytics(matched.siteUrl, {
+          startDate: window.from,
+          endDate: window.to,
+          dimensions: ["date"],
+        }),
+        client.querySearchAnalytics(matched.siteUrl, {
+          startDate: previous[0],
+          endDate: previous[1],
+          dimensions: ["date"],
+        }),
+      ]);
     const currentTotals = totals(current);
-    const previousTotals = totals(previous);
+    const previousTotals = totals(previousTotalsRows);
     return {
       siteUrl: matched.siteUrl,
-      rangeDays,
-      startDate: range.current[0],
-      endDate: range.current[1],
+      rangeDays: window.rangeDays,
+      startDate: window.from,
+      endDate: window.to,
       ...currentTotals,
       previousClicks: previousTotals.clicks,
       previousImpressions: previousTotals.impressions,
       previousCtr: previousTotals.ctr,
       previousPosition: previousTotals.position,
-      days: fillSearchConsoleDays(range.current[0], range.current[1], currentDays),
+      days: fillSearchConsoleDays(window.from, window.to, currentDays),
       previousDays: fillSearchConsoleDays(
-        range.previous[0],
-        range.previous[1],
+        previous[0],
+        previous[1],
         previousDays,
       ),
     };

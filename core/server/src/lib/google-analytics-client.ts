@@ -261,6 +261,127 @@ export function formatGoogleAnalyticsDate(value: string): string | null {
   return null;
 }
 
+/** One dimension and active users. Google omits rows with no users. */
+export function parseGoogleAnalyticsDimensionVisitors(
+  body: unknown,
+): Array<{ name: string; visitors: number }> {
+  return reportRows(body).flatMap((row) => {
+    const dimensions = row.dimensionValues;
+    const metrics = row.metricValues;
+    if (!Array.isArray(dimensions) || !Array.isArray(metrics)) return [];
+    const raw = asRecord(dimensions[0])?.value;
+    const name = typeof raw === "string" ? raw.trim() : "";
+    if (!name) return [];
+    return [{ name, visitors: metricCount(asRecord(metrics[0])?.value) }];
+  });
+}
+
+export function isDirectAnalyticsSource(source: string): boolean {
+  return source.trim().toLowerCase() === "(direct)";
+}
+
+/** sessionSource is "google", or a Google host such as google.com or google.nl. */
+export function isGoogleAnalyticsSource(source: string): boolean {
+  const value = source.trim().toLowerCase().replace(/^www\./, "");
+  if (value === "google") return true;
+  return /^(?:[a-z0-9-]+\.)*google\.[a-z]{2,}(?:\.[a-z]{2,})?$/.test(value);
+}
+
+const DEVICE_ORDER = ["desktop", "mobile", "tablet"] as const;
+
+export function bucketGoogleAnalyticsDevices(
+  rows: Array<{ name: string; visitors: number }>,
+): Array<{ device: "desktop" | "mobile" | "tablet" | "other"; visitors: number }> {
+  const totals = { desktop: 0, mobile: 0, tablet: 0, other: 0 };
+  for (const row of rows) {
+    const key = row.name.trim().toLowerCase();
+    if (key === "desktop" || key === "mobile" || key === "tablet") {
+      totals[key] += row.visitors;
+    } else if (row.visitors > 0) {
+      totals.other += row.visitors;
+    }
+  }
+  const devices: Array<{
+    device: "desktop" | "mobile" | "tablet" | "other";
+    visitors: number;
+  }> = DEVICE_ORDER.map((device) => ({ device, visitors: totals[device] }));
+  if (totals.other > 0) devices.push({ device: "other", visitors: totals.other });
+  return devices;
+}
+
+/** Date plus one dimension and active users. Google omits rows with no users. */
+export function parseGoogleAnalyticsDatedDimensionVisitors(
+  body: unknown,
+): Array<{ date: string; name: string; visitors: number }> {
+  return reportRows(body).flatMap((row) => {
+    const dimensions = row.dimensionValues;
+    const metrics = row.metricValues;
+    if (!Array.isArray(dimensions) || !Array.isArray(metrics)) return [];
+    const rawDate = asRecord(dimensions[0])?.value;
+    const rawName = asRecord(dimensions[1])?.value;
+    const date =
+      typeof rawDate === "string" ? formatGoogleAnalyticsDate(rawDate) : null;
+    const name = typeof rawName === "string" ? rawName.trim() : "";
+    if (!date || !name) return [];
+    return [{ date, name, visitors: metricCount(asRecord(metrics[0])?.value) }];
+  });
+}
+
+export type GoogleAnalyticsBreakdownDay = {
+  date: string;
+  visitors: number;
+  direct: number;
+  google: number;
+  desktop: number;
+  mobile: number;
+  tablet: number;
+  otherDevice: number;
+};
+
+function deviceBucket(
+  name: string,
+): "desktop" | "mobile" | "tablet" | "otherDevice" {
+  const key = name.trim().toLowerCase();
+  if (key === "desktop" || key === "mobile" || key === "tablet") return key;
+  return "otherDevice";
+}
+
+/** Attach daily Direct, Google, and device visitors to the daily visitor rows. */
+export function buildGoogleAnalyticsBreakdownDays(
+  days: Array<{ date: string; visitors: number }>,
+  sources: Array<{ date: string; name: string; visitors: number }>,
+  devices: Array<{ date: string; name: string; visitors: number }>,
+): GoogleAnalyticsBreakdownDay[] {
+  const byDate = new Map<string, GoogleAnalyticsBreakdownDay>();
+  const ensure = (date: string, visitors = 0) => {
+    const existing = byDate.get(date);
+    if (existing) return existing;
+    const created: GoogleAnalyticsBreakdownDay = {
+      date,
+      visitors,
+      direct: 0,
+      google: 0,
+      desktop: 0,
+      mobile: 0,
+      tablet: 0,
+      otherDevice: 0,
+    };
+    byDate.set(date, created);
+    return created;
+  };
+  for (const day of days) ensure(day.date, day.visitors).visitors = day.visitors;
+  for (const row of sources) {
+    const day = ensure(row.date);
+    if (isDirectAnalyticsSource(row.name)) day.direct += row.visitors;
+    else if (isGoogleAnalyticsSource(row.name)) day.google += row.visitors;
+  }
+  for (const row of devices) {
+    const day = ensure(row.date);
+    day[deviceBucket(row.name)] += row.visitors;
+  }
+  return [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date));
+}
+
 /** Daily active users. Google omits days with no users. */
 export function parseGoogleAnalyticsVisitorDays(
   body: unknown,

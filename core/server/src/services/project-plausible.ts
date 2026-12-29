@@ -10,6 +10,10 @@ import { and, eq } from "drizzle-orm";
 import { db } from "../db/index.js";
 import { projectPlausible } from "../db/schema.js";
 import { previewSecret } from "../lib/secret-preview.js";
+import {
+  previousStatsWindow,
+  type StatsWindow,
+} from "../lib/stats-window.js";
 
 export const DEFAULT_PLAUSIBLE_API_URL = "https://analytics.lemo-design.com";
 
@@ -28,13 +32,29 @@ export type ProjectPlausiblePatch = {
   siteId?: string | null;
 };
 
+export type ProjectPlausibleVisitorDay = {
+  date: string;
+  visitors: number;
+};
+
+export type ProjectPlausibleBreakdownDay = ProjectPlausibleVisitorDay & {
+  direct: number;
+  google: number;
+  desktop: number;
+  mobile: number;
+  tablet: number;
+  otherDevice: number;
+};
+
 export type ProjectPlausibleStats = {
   siteId: string;
+  from: string;
+  to: string;
   rangeDays: number;
   visitors: number;
   previousVisitors: number;
-  days: Array<{ date: string; visitors: number }>;
-  previousDays: Array<{ date: string; visitors: number }>;
+  days: Array<ProjectPlausibleVisitorDay | ProjectPlausibleBreakdownDay>;
+  previousDays: Array<ProjectPlausibleVisitorDay>;
 };
 
 export class ProjectPlausibleError extends Error {
@@ -352,6 +372,105 @@ function dayRows(
   });
 }
 
+const PLAUSIBLE_PAGE = 10_000;
+const PLAUSIBLE_MAX_PAGES = 20;
+
+/** Plausible labels direct visits "Direct / None". Older responses use "(direct)". */
+export function isDirectPlausibleSource(source: string): boolean {
+  const value = source.trim().toLowerCase();
+  return (
+    value === "" ||
+    value === "(direct)" ||
+    value === "direct" ||
+    value === "direct / none"
+  );
+}
+
+/** Plausible source is "Google", or a Google host such as google.com. */
+export function isGooglePlausibleSource(source: string): boolean {
+  const value = source.trim().toLowerCase().replace(/^www\./, "");
+  if (value === "google") return true;
+  return /^(?:[a-z0-9-]+\.)*google\.[a-z]{2,}(?:\.[a-z]{2,})?$/.test(value);
+}
+
+function plausibleDeviceBucket(
+  name: string,
+): "desktop" | "mobile" | "tablet" | "otherDevice" {
+  const key = name.trim().toLowerCase();
+  if (key === "desktop" || key === "laptop") return "desktop";
+  if (key === "mobile" || key === "tablet") return key;
+  return "otherDevice";
+}
+
+function datedDimensionRows(
+  response: QueryResponse,
+): Array<{ date: string; name: string; visitors: number }> {
+  return (response.results ?? []).flatMap((row) => {
+    const rawDate = row.dimensions?.[0];
+    const date = typeof rawDate === "string" ? rawDate.slice(0, 10) : "";
+    if (!date) return [];
+    const rawName = row.dimensions?.[1];
+    const name = typeof rawName === "string" ? rawName.trim() : "";
+    return [{ date, name, visitors: Math.round(row.metrics?.[0] ?? 0) }];
+  });
+}
+
+/** Attach daily Direct, Google, and device visitors to the daily visitor rows. */
+export function buildPlausibleBreakdownDays(
+  days: Array<{ date: string; visitors: number }>,
+  sources: Array<{ date: string; name: string; visitors: number }>,
+  devices: Array<{ date: string; name: string; visitors: number }>,
+): ProjectPlausibleBreakdownDay[] {
+  const byDate = new Map<string, ProjectPlausibleBreakdownDay>();
+  const ensure = (date: string, visitors = 0) => {
+    const existing = byDate.get(date);
+    if (existing) return existing;
+    const created: ProjectPlausibleBreakdownDay = {
+      date,
+      visitors,
+      direct: 0,
+      google: 0,
+      desktop: 0,
+      mobile: 0,
+      tablet: 0,
+      otherDevice: 0,
+    };
+    byDate.set(date, created);
+    return created;
+  };
+  for (const day of days) {
+    ensure(day.date.slice(0, 10), day.visitors).visitors = day.visitors;
+  }
+  for (const row of sources) {
+    const day = ensure(row.date.slice(0, 10));
+    if (isDirectPlausibleSource(row.name)) day.direct += row.visitors;
+    else if (isGooglePlausibleSource(row.name)) day.google += row.visitors;
+  }
+  for (const row of devices) {
+    const day = ensure(row.date.slice(0, 10));
+    day[plausibleDeviceBucket(row.name)] += row.visitors;
+  }
+  return [...byDate.values()].sort((a, b) => a.date.localeCompare(b.date));
+}
+
+async function plausibleQueryAll(
+  apiUrl: string,
+  apiKey: string,
+  body: Record<string, unknown>,
+): Promise<QueryResponse> {
+  const results: NonNullable<QueryResponse["results"]> = [];
+  for (let page = 0; page < PLAUSIBLE_MAX_PAGES; page += 1) {
+    const response = await plausibleQuery(apiUrl, apiKey, {
+      ...body,
+      pagination: { limit: PLAUSIBLE_PAGE, offset: page * PLAUSIBLE_PAGE },
+    });
+    const rows = response.results ?? [];
+    results.push(...rows);
+    if (rows.length < PLAUSIBLE_PAGE) break;
+  }
+  return { results };
+}
+
 async function loadConnection(workspaceId: string, project: ProjectRef) {
   assertCodebase(project);
   const row = await readRow(workspaceId, project.id);
@@ -392,11 +511,14 @@ export async function testProjectPlausibleConnection(
 export async function getProjectPlausibleStats(
   workspaceId: string,
   project: ProjectRef,
-  rangeDays: 7 | 28 | 90,
+  window: StatsWindow,
   options?: { organicSearch?: boolean },
 ): Promise<ProjectPlausibleStats> {
   const connection = await loadConnection(workspaceId, project);
-  const range = rangeEndingYesterday(rangeDays);
+  const range = {
+    current: [window.from, window.to] as [string, string],
+    previous: previousStatsWindow(window.from, window.to),
+  };
   const filters = options?.organicSearch
     ? [["is", "visit:channel", ["Organic Search"]]]
     : undefined;
@@ -408,19 +530,41 @@ export async function getProjectPlausibleStats(
       ...(dimensions ? { dimensions } : {}),
       ...(filters ? { filters } : {}),
     });
-  const [current, previous, currentDays, previousDays] = await Promise.all([
-    query(range.current),
-    query(range.previous),
-    query(range.current, ["time:day"]),
-    query(range.previous, ["time:day"]),
-  ]);
+  const breakdownQuery = (dimension: string) =>
+    plausibleQueryAll(connection.apiUrl, connection.apiKey, {
+      site_id: connection.siteId,
+      metrics: ["visitors"],
+      date_range: range.current,
+      dimensions: ["time:day", dimension],
+      ...(filters ? { filters } : {}),
+    });
 
+  const [current, previous, currentDays, previousDays, sourceDays, deviceDays] =
+    await Promise.all([
+      query(range.current),
+      query(range.previous),
+      query(range.current, ["time:day"]),
+      query(range.previous, ["time:day"]),
+      options?.organicSearch ? Promise.resolve(null) : breakdownQuery("visit:source"),
+      options?.organicSearch ? Promise.resolve(null) : breakdownQuery("visit:device"),
+    ]);
+
+  const days = dayRows(currentDays);
   return {
     siteId: connection.siteId,
-    rangeDays,
+    from: window.from,
+    to: window.to,
+    rangeDays: window.rangeDays,
     visitors: Math.round(current.results?.[0]?.metrics?.[0] ?? 0),
     previousVisitors: Math.round(previous.results?.[0]?.metrics?.[0] ?? 0),
-    days: dayRows(currentDays),
+    days:
+      sourceDays && deviceDays
+        ? buildPlausibleBreakdownDays(
+            days,
+            datedDimensionRows(sourceDays),
+            datedDimensionRows(deviceDays),
+          )
+        : days,
     previousDays: dayRows(previousDays),
   };
 }

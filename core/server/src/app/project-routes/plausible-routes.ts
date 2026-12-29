@@ -16,8 +16,7 @@ import {
   updateProjectPlausibleSettings,
   type ProjectPlausiblePatch,
 } from "../../services/project-plausible.js";
-
-const RANGE_DAYS = new Set([7, 28, 90]);
+import { parseStatsWindow } from "../../lib/stats-window.js";
 
 async function loadProject(workspaceId: string, rawId: string | undefined) {
   const projectId = await routeProjectId(workspaceId, rawId ?? "");
@@ -102,10 +101,13 @@ export function registerProjectPlausibleRoutes(app: Hono) {
     }
     const project = await loadProject(auth.workspaceId, c.req.param("id"));
     if (!project) return c.json(notFound("Project"), 404);
-    const rangeRaw = Number(c.req.query("range") ?? "28");
-    const rangeDays = RANGE_DAYS.has(rangeRaw) ? (rangeRaw as 7 | 28 | 90) : null;
-    if (!rangeDays) {
-      return c.json({ error: "range must be 7, 28, or 90", code: "bad_request" }, 400);
+    const parsed = parseStatsWindow({
+      range: c.req.query("range"),
+      from: c.req.query("from"),
+      to: c.req.query("to"),
+    });
+    if (!parsed.ok) {
+      return c.json({ error: parsed.error, code: "bad_request" }, 400);
     }
     const channel = c.req.query("channel");
     if (channel && channel !== "search") {
@@ -114,7 +116,7 @@ export function registerProjectPlausibleRoutes(app: Hono) {
     try {
       c.header("Cache-Control", "no-store");
       return c.json(
-        await getProjectPlausibleStats(auth.workspaceId, project, rangeDays, {
+        await getProjectPlausibleStats(auth.workspaceId, project, parsed.window, {
           organicSearch: channel === "search",
         }),
       );
