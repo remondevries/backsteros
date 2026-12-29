@@ -11,6 +11,23 @@ export const HK = {
   weight: "HKQuantityTypeIdentifierBodyMass",
   dietaryEnergy: "HKQuantityTypeIdentifierDietaryEnergyConsumed",
   protein: "HKQuantityTypeIdentifierDietaryProtein",
+  flights: "HKQuantityTypeIdentifierFlightsClimbed",
+  standTime: "HKQuantityTypeIdentifierAppleStandTime",
+  daylight: "HKQuantityTypeIdentifierTimeInDaylight",
+  walkingSpeed: "HKQuantityTypeIdentifierWalkingSpeed",
+  walkingHr: "HKQuantityTypeIdentifierWalkingHeartRateAverage",
+  respiratoryRate: "HKQuantityTypeIdentifierRespiratoryRate",
+  oxygenSaturation: "HKQuantityTypeIdentifierOxygenSaturation",
+  vo2Max: "HKQuantityTypeIdentifierVO2Max",
+  bodyFat: "HKQuantityTypeIdentifierBodyFatPercentage",
+  leanMass: "HKQuantityTypeIdentifierLeanBodyMass",
+  carbs: "HKQuantityTypeIdentifierDietaryCarbohydrates",
+  fat: "HKQuantityTypeIdentifierDietaryFatTotal",
+  fiber: "HKQuantityTypeIdentifierDietaryFiber",
+  sugar: "HKQuantityTypeIdentifierDietarySugar",
+  sodium: "HKQuantityTypeIdentifierDietarySodium",
+  water: "HKQuantityTypeIdentifierDietaryWater",
+  caffeine: "HKQuantityTypeIdentifierDietaryCaffeine",
   sleep: "HKCategoryTypeIdentifierSleepAnalysis",
   workout: "HKWorkoutTypeIdentifier",
 } as const;
@@ -70,6 +87,18 @@ export function toMinutes(value: number, unit: string | null): number {
   const u = (unit ?? "").toLowerCase();
   if (u === "s") return value / 60;
   if (u === "hr" || u === "h") return value * 60;
+  return value;
+}
+
+/** HealthKit stores percentages as a fraction (0.97 = 97%). */
+export function toPercent(value: number): number {
+  return value <= 1 ? value * 100 : value;
+}
+
+export function toMl(value: number, unit: string | null): number {
+  const u = (unit ?? "").toLowerCase();
+  if (u === "l") return value * 1000;
+  if (u.startsWith("fl_oz")) return value * 29.5735295625;
   return value;
 }
 

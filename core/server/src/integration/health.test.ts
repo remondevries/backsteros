@@ -251,6 +251,33 @@ test("daily extras: Apple totals and whole-day heart readings", async () => {
   assert.equal(b.dayRestingHr, null);
 });
 
+test("daily extras: food, activity and averaged readings", async () => {
+  await ok([
+    stat(HK.steps, "2025-02-20", 100),
+    stat(HK.steps, "2025-02-21", 100),
+    stat(HK.flights, "2025-02-20", 9),
+    stat(HK.carbs, "2025-02-20", 210, "g"),
+    stat(HK.caffeine, "2025-02-20", 0.18, "g"),
+    stat(HK.water, "2025-02-20", 1.5, "L"),
+    sample(HK.oxygenSaturation, 0.96, "2025-02-20T02:00:00Z", { unit: "%" }),
+    sample(HK.oxygenSaturation, 0.98, "2025-02-20T03:00:00Z", { unit: "%" }),
+    // Fewer readings from another source are ignored.
+    sample(HK.oxygenSaturation, 0.5, "2025-02-20T04:00:00Z", { unit: "%", source_bundle_id: "com.other" }),
+    // 23:30Z is already the next Amsterdam day.
+    sample(HK.walkingSpeed, 1.4, "2025-02-20T23:30:00Z", { unit: "m/s" }),
+  ]);
+  const [a, b] = await daily("2025-02-20", "2025-02-21");
+  assert.equal(a.flightsClimbed, 9);
+  assert.equal(a.carbsG, 210);
+  assert.equal(Math.round(a.caffeineMg), 180);
+  assert.equal(a.waterMl, 1500);
+  assert.equal(Math.round(a.oxygenSaturationPct * 10) / 10, 97);
+  assert.equal(a.walkingSpeedMps, null);
+  assert.equal(b.walkingSpeedMps, 1.4);
+  assert.equal(b.flightsClimbed, null);
+  assert.equal(b.vo2Max, null);
+});
+
 test("Amsterdam day boundaries across DST", async () => {
   const w = (at: string, kg: number) => sample(HK.weight, kg, at, { unit: "kg" });
   // CET (+1): 23:30Z is the next day. CEST (+2): 22:30Z is the next day.
@@ -281,7 +308,7 @@ test("sleep counts toward the morning it ended", async () => {
 test("workouts include heart rate", async () => {
   const id = randomUUID();
   await ok([
-    { kind: "workout", hk_uuid: id, activity_type: "traditionalStrengthTraining", start_at: "2025-05-01T10:00:00Z", end_at: "2025-05-01T11:00:00Z", ...src },
+    { kind: "workout", hk_uuid: id, activity_type: "traditionalStrengthTraining", start_at: "2025-05-01T10:00:00Z", end_at: "2025-05-01T11:00:00Z", total_energy_kcal: 310, ...src },
     sample(HK.heartRate, 100, "2025-05-01T10:10:00Z"),
     sample(HK.heartRate, 140, "2025-05-01T10:20:00Z"),
   ]);
@@ -293,6 +320,8 @@ test("workouts include heart rate", async () => {
   const [d] = await daily("2025-05-01");
   assert.equal(d.workoutCount, 1);
   assert.equal(d.workoutMinutes, 60);
+  assert.equal(d.workoutEnergyKcal, 310);
+  assert.deepEqual(d.workoutTypes, [{ activityType: "traditionalStrengthTraining", activityTypeRaw: null, minutes: 60 }]);
 });
 
 test("recovery score: warm-up, overnight only, source reset, version", async () => {
@@ -379,6 +408,21 @@ test("device keys can belong to a project and be revoked as API keys", async () 
   assert.equal((await req(secret, "GET", "/api/v1/health/sync-state")).status, 401);
   const after = await req(owner, "GET", "/api/v1/api-keys");
   assert.ok(!after.body.apiKeys.some((k: { id: string }) => k.id === apiKey.id));
+});
+
+test("targets are readable with health:read and only the owner sets them", async () => {
+  const path = "/api/v1/health/targets";
+  assert.deepEqual((await req(owner, "GET", path)).body, { targets: {} });
+  const targets = { sleepAsleepS: 8 * 3600, bedtimeMin: 1380, wakeMin: null, weightKg: 70, proteinPct: 30, fatPct: 30, carbsPct: 40 };
+  assert.equal((await req(dennis, "PUT", path, targets)).status, 403);
+  assert.equal((await req(device, "PUT", path, targets)).status, 403);
+  assert.equal((await req(owner, "PUT", path, { sleepAsleepS: -1 })).status, 400);
+  assert.equal((await req(owner, "PUT", path, { nonsense: 1 })).status, 400);
+  assert.deepEqual((await req(owner, "PUT", path, targets)).body, { targets });
+  assert.deepEqual((await req(dennis, "GET", path)).body, { targets });
+  // A save replaces the whole set.
+  await req(owner, "PUT", path, { recoveryScore: 70 });
+  assert.deepEqual((await req(owner, "GET", path)).body, { targets: { recoveryScore: 70 } });
 });
 
 test("limits and errors do not echo values", async () => {

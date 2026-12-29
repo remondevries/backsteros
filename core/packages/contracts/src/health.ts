@@ -179,6 +179,35 @@ export const healthDailySummarySchema = z.object({
   basalEnergyKcal: n,
   walkingRunningDistanceM: n,
   exerciseMinutes: n,
+  /** Energy of the day's workouts; part of activeEnergyKcal, not on top of it. */
+  workoutEnergyKcal: n,
+  /** The day's workouts added up per activity type. */
+  workoutTypes: z.array(
+    z.object({
+      activityType: z.string(),
+      /** HealthKit's own type number, when the phone sent it. */
+      activityTypeRaw: n,
+      minutes: z.number(),
+    }),
+  ),
+  flightsClimbed: n,
+  standMinutes: n,
+  daylightMinutes: n,
+  carbsG: n,
+  fatG: n,
+  fiberG: n,
+  sugarG: n,
+  sodiumMg: n,
+  waterMl: n,
+  caffeineMg: n,
+  /** Averages of the day's readings from its dominant source. */
+  walkingSpeedMps: n,
+  walkingHr: n,
+  respiratoryRate: n,
+  oxygenSaturationPct: n,
+  vo2Max: n,
+  bodyFatPct: n,
+  leanMassKg: n,
   /** Whole-day average of the dominant source; restingHr stays overnight only. */
   dayRestingHr: n,
   /** Whole-day SDNN average of the dominant source; hrvMs stays overnight only. */
@@ -228,6 +257,37 @@ export const healthSampleSchema = z.object({
   workoutHkUuid: z.string().nullable(),
 });
 
+const target = (max: number) => z.number().min(0).max(max).nullable().optional();
+
+/**
+ * The owner's own sleep, recovery, weight and macro targets. A missing field was never set
+ * (clients may suggest a default); null means no target on purpose.
+ */
+export const healthTargetsSchema = z
+  .object({
+    recoveryScore: target(100),
+    sleepAsleepS: target(86_400),
+    sleepInBedS: target(86_400),
+    /** Percent. */
+    sleepEfficiency: target(100),
+    /** At most, unlike the others. */
+    sleepAwakeS: target(86_400),
+    sleepDeepS: target(86_400),
+    sleepRemS: target(86_400),
+    /** Minutes after midnight, Amsterdam time. */
+    bedtimeMin: target(1439),
+    wakeMin: target(1439),
+    /** Goal weight. */
+    weightKg: target(500),
+    /** Share of calories per macro; clients keep the three at 100 together. */
+    proteinPct: target(100),
+    fatPct: target(100),
+    carbsPct: target(100),
+  })
+  .strict();
+
+export type HealthTargets = z.infer<typeof healthTargetsSchema>;
+
 export const healthRangeQuerySchema = z.object({
   from: day.optional(),
   to: day.optional(),
@@ -271,6 +331,19 @@ export const healthContract = c.router({
     query: healthRangeQuerySchema,
     responses: { 200: z.object({ days: z.array(healthDailySummarySchema) }), ...errs },
     summary: "Alias of /api/v1/health/daily",
+  },
+  getHealthTargets: {
+    method: "GET",
+    path: "/api/v1/health/targets",
+    responses: { 200: z.object({ targets: healthTargetsSchema }), ...errs },
+    summary: "Sleep, recovery, weight and macro targets (health:read)",
+  },
+  putHealthTargets: {
+    method: "PUT",
+    path: "/api/v1/health/targets",
+    body: healthTargetsSchema,
+    responses: { 200: z.object({ targets: healthTargetsSchema }), ...errs },
+    summary: "Replace the sleep, recovery, weight and macro targets (owner only)",
   },
   listHealthWorkouts: {
     method: "GET",

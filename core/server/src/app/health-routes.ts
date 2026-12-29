@@ -5,6 +5,7 @@ import {
   healthBatchHeaderSchema,
   healthRangeQuerySchema,
   healthSamplesQuerySchema,
+  healthTargetsSchema,
 } from "@backsteros/contracts";
 
 import { logger } from "../lib/logger.js";
@@ -36,6 +37,7 @@ import {
   listHealthSamples,
   listHealthWorkouts,
 } from "../services/health/read.js";
+import { getHealthTargets, setHealthTargets } from "../services/health/targets.js";
 import { addDays, daysBetween, isValidDay, localDate } from "../services/health/time.js";
 import { forbidden, getAuth, notFound } from "./route-helpers.js";
 
@@ -159,6 +161,27 @@ export function registerHealthRoutes(app: Hono) {
   });
   app.get(BASE + "/daily", daily);
   app.get(BASE + "/daily-summary", daily);
+
+  app.get(
+    BASE + "/targets",
+    reader(async (c, auth) => {
+      const targets = await getHealthTargets();
+      await auditHealthRead(auth, { route: "targets", rowCount: Object.keys(targets).length });
+      return c.json({ targets });
+    }),
+  );
+
+  app.put(
+    BASE + "/targets",
+    guarded(async (c, auth) => {
+      if (!(await isHealthOwner(auth)) || !(await healthWorkspaceMatches(auth.workspaceId))) {
+        return c.json(forbidden(), 403);
+      }
+      const parsed = healthTargetsSchema.safeParse(await c.req.json().catch(() => null));
+      if (!parsed.success) return bad(c, "Invalid health targets", "bad_request");
+      return c.json({ targets: await setHealthTargets(parsed.data) });
+    }),
+  );
 
   app.get(
     BASE + "/workouts",

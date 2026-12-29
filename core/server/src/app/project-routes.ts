@@ -12,6 +12,7 @@ import { registerProjectStorageRoutes } from "./project-routes/storage-routes.js
 import { registerProjectPlausibleRoutes } from "./project-routes/plausible-routes.js";
 import { registerProjectGoogleAnalyticsRoutes } from "./project-routes/google-analytics-routes.js";
 import { registerProjectSearchConsoleRoutes } from "./project-routes/search-console-routes.js";
+import { registerProjectPagespeedRoutes } from "./project-routes/pagespeed-routes.js";
 
 export function registerProjectRoutes(app: Hono) {
   registerProjectCoreRoutes(app);
@@ -23,4 +24,5 @@ export function registerProjectRoutes(app: Hono) {
   registerProjectPlausibleRoutes(app);
   registerProjectGoogleAnalyticsRoutes(app);
   registerProjectSearchConsoleRoutes(app);
+  registerProjectPagespeedRoutes(app);
 }

@@ -1,7 +1,19 @@
 import type { AuthContext } from "../../middleware/auth.js";
 import { healthDb } from "./db.js";
-import { addDays, dayStart, localDate } from "./time.js";
-import { HK, sourceKey, toBpm, toKcal, toMeters, toMinutes, toMs } from "./types.js";
+import { addDays, dayStart, HEALTH_TIME_ZONE, localDate } from "./time.js";
+import {
+  HK,
+  sourceKey,
+  toBpm,
+  toGrams,
+  toKcal,
+  toKg,
+  toMeters,
+  toMinutes,
+  toMl,
+  toMs,
+  toPercent,
+} from "./types.js";
 
 const iso = (v: unknown) => (v == null ? null : (v as Date).toISOString());
 const num = (v: unknown) => (v == null ? null : Number(v));
@@ -75,18 +87,50 @@ export function dayAverage(samples: DaySample[], conv: (v: number, unit: string 
   return best.reduce((a, s) => a + conv(s.value, s.unit), 0) / best.length;
 }
 
-const EXTRA_STATS = [HK.basalEnergy, HK.walkingRunningDistance, HK.exerciseTime];
+type Convert = (value: number, unit: string | null) => number;
+const same: Convert = (value) => value;
+const toMg: Convert = (value, unit) => toGrams(value, unit) * 1000;
+
+/** Apple's own daily totals, by response field. */
+const EXTRA_STATS = {
+  basalEnergyKcal: [HK.basalEnergy, toKcal],
+  walkingRunningDistanceM: [HK.walkingRunningDistance, toMeters],
+  exerciseMinutes: [HK.exerciseTime, toMinutes],
+  flightsClimbed: [HK.flights, same],
+  standMinutes: [HK.standTime, toMinutes],
+  daylightMinutes: [HK.daylight, toMinutes],
+  carbsG: [HK.carbs, toGrams],
+  fatG: [HK.fat, toGrams],
+  fiberG: [HK.fiber, toGrams],
+  sugarG: [HK.sugar, toGrams],
+  sodiumMg: [HK.sodium, toMg],
+  waterMl: [HK.water, toMl],
+  caffeineMg: [HK.caffeine, toMg],
+} satisfies Record<string, [string, Convert]>;
+
+/** Averages of the day's readings from the source with the most of them. */
+const EXTRA_AVERAGES = {
+  walkingSpeedMps: [HK.walkingSpeed, same],
+  walkingHr: [HK.walkingHr, toBpm],
+  respiratoryRate: [HK.respiratoryRate, toBpm],
+  oxygenSaturationPct: [HK.oxygenSaturation, toPercent],
+  vo2Max: [HK.vo2Max, same],
+  bodyFatPct: [HK.bodyFat, toPercent],
+  leanMassKg: [HK.leanMass, toKg],
+} satisfies Record<string, [string, Convert]>;
+
+type ExtraValues = Record<keyof typeof EXTRA_STATS | keyof typeof EXTRA_AVERAGES, number | null>;
 
 /**
  * Extras read alongside daily_summary, so no backfill is needed: Apple's own
- * daily totals for basal energy, distance and exercise time, and whole-day
- * resting HR and HRV. The stored restingHr and hrvMs stay overnight only.
+ * daily totals, per-day averages of other readings, and whole-day resting HR
+ * and HRV. The stored restingHr and hrvMs stay overnight only.
  */
 async function dailyExtras(from: string, to: string) {
   const sql = await healthDb();
   const stats = await sql`
     select type, local_date::text as d, value, unit from daily_statistics
-    where type = any(${EXTRA_STATS}::text[]) and stat = 'sum'
+    where type = any(${Object.values(EXTRA_STATS).map(([type]) => type)}::text[]) and stat = 'sum'
       and local_date >= ${from}::date and local_date <= ${to}::date`;
   const samples = await sql`
     select type, value, unit, start_at, source_name, source_bundle_id from samples
@@ -94,8 +138,50 @@ async function dailyExtras(from: string, to: string) {
       and start_at >= ${dayStart(from)} and start_at < ${dayStart(addDays(to, 1))}
       and deleted_at is null and value is not null`;
 
+  // Grouped in SQL: walking speed alone has thousands of readings a year.
+  const averages = await sql`
+    select distinct on (type, d) type, d::text as d, value, unit from (
+      select type, (start_at at time zone ${HEALTH_TIME_ZONE})::date as d,
+        coalesce(nullif(source_bundle_id, ''), source_name, 'unknown') as source,
+        avg(value) as value, min(unit) as unit, count(*) as n
+      from samples
+      where type = any(${Object.values(EXTRA_AVERAGES).map(([type]) => type)}::text[])
+        and start_at >= ${dayStart(from)} and start_at < ${dayStart(addDays(to, 1))}
+        and deleted_at is null and value > 0
+      group by 1, 2, 3
+    ) per_source
+    order by type, d, n desc, source`;
+
+  const workouts = await sql`
+    select (start_at at time zone ${HEALTH_TIME_ZONE})::date::text as d, activity_type,
+      metadata->>'activity_type_raw' as raw, sum(duration_s) / 60 as minutes, sum(total_energy_kcal) as kcal
+    from workouts
+    where start_at >= ${dayStart(from)} and start_at < ${dayStart(addDays(to, 1))} and deleted_at is null
+    group by 1, 2, 3
+    order by minutes desc, activity_type`;
+  const workoutsBy = new Map<string, Row[]>();
+  for (const r of workouts) {
+    const list = workoutsBy.get(String(r.d));
+    if (list) list.push(r);
+    else workoutsBy.set(String(r.d), [r]);
+  }
+  const workoutFields = (d: string) => {
+    const list = workoutsBy.get(d) ?? [];
+    const kcal = list.reduce((sum, r) => sum + Number(r.kcal ?? 0), 0);
+    return {
+      workoutEnergyKcal: kcal > 0 ? kcal : null,
+      workoutTypes: list.map((r) => ({
+        activityType: String(r.activity_type),
+        activityTypeRaw: /^\d+$/.test(String(r.raw)) ? Number(r.raw) : null,
+        minutes: Number(r.minutes),
+      })),
+    };
+  };
+
   const statBy = new Map<string, { value: number; unit: string | null }>();
   for (const r of stats) statBy.set(String(r.d) + "|" + String(r.type), { value: Number(r.value), unit: str(r.unit) });
+  const averageBy = new Map<string, { value: number; unit: string | null }>();
+  for (const r of averages) averageBy.set(String(r.d) + "|" + String(r.type), { value: Number(r.value), unit: str(r.unit) });
   const sampleBy = new Map<string, DaySample[]>();
   for (const r of samples) {
     const k = localDate(r.start_at as Date) + "|" + String(r.type);
@@ -109,14 +195,19 @@ async function dailyExtras(from: string, to: string) {
     if (list) list.push(s);
     else sampleBy.set(k, [s]);
   }
-  const stat = (d: string, type: string, conv: (v: number, unit: string | null) => number) => {
-    const r = statBy.get(d + "|" + type);
-    return r ? conv(r.value, r.unit) : null;
+  const values = (d: string) => {
+    const out: Record<string, number | null> = {};
+    for (const [fields, rows] of [[EXTRA_STATS, statBy], [EXTRA_AVERAGES, averageBy]] as const) {
+      for (const [field, [type, conv]] of Object.entries(fields)) {
+        const r = rows.get(d + "|" + type);
+        out[field] = r ? conv(r.value, r.unit) : null;
+      }
+    }
+    return out as ExtraValues;
   };
   return (d: string) => ({
-    basalEnergyKcal: stat(d, HK.basalEnergy, toKcal),
-    walkingRunningDistanceM: stat(d, HK.walkingRunningDistance, toMeters),
-    exerciseMinutes: stat(d, HK.exerciseTime, toMinutes),
+    ...values(d),
+    ...workoutFields(d),
     dayRestingHr: dayAverage(sampleBy.get(d + "|" + HK.restingHr) ?? [], toBpm),
     dayHrvMs: dayAverage(sampleBy.get(d + "|" + HK.hrv) ?? [], toMs),
   });

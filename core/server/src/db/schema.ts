@@ -1212,6 +1212,37 @@ export const projectSearchConsole = pgTable(
   ],
 );
 
+/**
+ * Codebase projects: Google PageSpeed scores (0–100), one row per device per
+ * day. Core-local: a derived result, not synced and not twinned between cores.
+ */
+export const projectPagespeedChecks = pgTable(
+  "project_pagespeed_checks",
+  {
+    projectId: text("project_id")
+      .notNull()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    /** `mobile` or `desktop`. */
+    device: text("device").notNull(),
+    /** UTC day of the check. */
+    day: date("day").notNull(),
+    /** Page that was checked, e.g. `https://example.com/`. */
+    url: text("url").notNull(),
+    performance: integer("performance"),
+    accessibility: integer("accessibility"),
+    bestPractices: integer("best_practices"),
+    seo: integer("seo"),
+    checkedAt: timestamp("checked_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.projectId, table.device, table.day] }),
+    index("project_pagespeed_checks_workspace_id_idx").on(table.workspaceId),
+  ],
+);
+
 export const tasks = pgTable(
   "tasks",
   {
