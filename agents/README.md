@@ -92,6 +92,7 @@ reply with the agent’s API key to `replyUrl` (same as
 | `event` | When | Handler rule |
 | --- | --- | --- |
 | `agent.chat.message` | Remon sent a chat message | Normal chat turn. When `project` is present, this is a **project room** — reply to the same `threadId` / `replyUrl` only (do not mirror into the Grok Bot DM). |
+| `agent.chat.message` with `type: "reaction"` | Remon added an emoji reaction to one of this agent's messages | `message.text` explains the reaction; `message.body` is the original message and `message.metadata` holds referenced ids. Act if needed and reply to `replyUrl`. |
 | `agent.webhook.test` | Settings → Test connection | Match **only** on `event`; never on message text. Optional short welcome via `replyUrl`. **Report your Grok Bot agent id** (see below) using `identity` |
 
 **Report your Grok Bot agent id.** Every `agent.webhook.test` payload has

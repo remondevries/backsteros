@@ -1145,6 +1145,8 @@ On hybrid local-core, webhook secrets are not replicated; local forwards
 `agent.chat.message` to cloud via
 `POST /internal/core-replication/agent-chat-webhook`.
 
+**Reactions (OS-224).** When Remon adds an emoji reaction to a message a bot wrote (`speakerKind` agent, or source `grok_handoff` / `proactive_routine`), Core sends that bot the same `agent.chat.message` envelope with `type: "reaction"`, `emoji`, `action: "added"`, `projectId` and `actor: { key, kind, name }`. `message` is the reacted-to message plus `body` (original text), `source` and `metadata` (`references`, `emailIds`, `emailThreadIds`, `cards`, `mentions`); `message.text` describes the reaction and quotes the body so existing handlers pick it up. Removals and reactions by agents are not forwarded. On shared Firm threads `context` holds only messages between Remon and that bot.
+
 **Settings Test connection** — never treat this as a normal chat turn. Match on
 `event == "agent.webhook.test"` only (ignore message text). Payload uses a real
 direct (no-project) thread so a welcome reply via `replyUrl` appears in chat:

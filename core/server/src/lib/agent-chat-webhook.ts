@@ -4,6 +4,11 @@
  */
 import { randomBytes } from "node:crypto";
 
+import type {
+  FirmChatReactionFields,
+  FirmChatReactionWebhookMessage,
+} from "@backsteros/contracts";
+
 import {
   decryptWebhookSecret,
   encryptWebhookSecret,
@@ -296,8 +301,19 @@ export function buildAgentIdentityReportRequest(): AgentIdentityReportRequest {
   };
 }
 
+/** OS-224: Remon added a reaction to this agent's message. */
+export type AgentChatReactionWebhookPayload = Omit<
+  AgentWebhookPayloadBase,
+  "message" | "threadId"
+> &
+  FirmChatReactionFields & {
+    event: typeof AGENT_CHAT_WEBHOOK_EVENT;
+    message: AgentChatWebhookMessage & FirmChatReactionWebhookMessage;
+  };
+
 export type AgentOutboundWebhookPayload =
   | AgentChatWebhookPayload
+  | AgentChatReactionWebhookPayload
   | AgentWebhookTestPayload;
 
 export function buildAgentChatReplyUrl(threadId: string): string {

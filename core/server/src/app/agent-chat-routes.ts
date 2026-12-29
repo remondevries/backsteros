@@ -21,6 +21,7 @@ import {
 
 import * as agentChat from "../services/agent-chat.js";
 import * as firmChat from "../services/firm-chat.js";
+import { fireFirmChatReactionWebhook } from "../services/firm-chat-reaction-webhook.js";
 import * as chatAttachments from "../services/chat-attachments.js";
 import {
   AGENT_SHELL_CHAT_SSE_EVENT,
@@ -866,17 +867,27 @@ export function registerAgentChatRoutes(app: Hono) {
         );
       }
       try {
+        const actor = {
+          actorKey: isAgent ? `agent:${auth.apiKeyId ?? "bot"}` : "user",
+          actorKind: isAgent ? ("agent" as const) : ("user" as const),
+          actorName: isAgent ? null : "Remon",
+        };
         const message = await firmChat.toggleFirmChatMessageReaction(
           auth.workspaceId,
           c.req.param("threadId"),
           c.req.param("messageId"),
           {
             emoji: parsed.data.emoji,
-            actorKey: isAgent ? `agent:${auth.apiKeyId ?? "bot"}` : "user",
-            actorKind: isAgent ? "agent" : "user",
-            actorName: isAgent ? null : "Remon",
+            ...actor,
             apiKeyId: isAgent ? (auth.apiKeyId ?? null) : null,
           },
+        );
+        // OS-224: tell the authoring bot about a user-added reaction.
+        fireFirmChatReactionWebhook(
+          auth.workspaceId,
+          message,
+          parsed.data.emoji,
+          actor,
         );
         return c.json(message);
       } catch (error) {
