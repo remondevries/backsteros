@@ -3,6 +3,7 @@ import test from "node:test";
 
 import { computeRecovery, mapZToScore, type RecoveryInput } from "./recovery.js";
 import { addDays, amsterdamOffsetMinutes, dayStart, localDate } from "./time.js";
+import { toMeters, toMinutes } from "./types.js";
 
 test("Amsterdam days follow DST", () => {
   assert.equal(amsterdamOffsetMinutes(new Date("2026-01-15T12:00:00Z")), 60);
@@ -12,6 +13,14 @@ test("Amsterdam days follow DST", () => {
   assert.equal(dayStart("2026-03-29").toISOString(), "2026-03-28T23:00:00.000Z");
   assert.equal(dayStart("2026-03-30").toISOString(), "2026-03-29T22:00:00.000Z");
   assert.equal(dayStart("2026-10-26").toISOString(), "2026-10-25T23:00:00.000Z");
+});
+
+test("distance and duration units", () => {
+  assert.equal(toMeters(2, "km"), 2000);
+  assert.equal(toMeters(500, "m"), 500);
+  assert.equal(toMinutes(120, "s"), 2);
+  assert.equal(toMinutes(1, "hr"), 60);
+  assert.equal(toMinutes(30, "min"), 30);
 });
 
 test("recovery mapping", () => {

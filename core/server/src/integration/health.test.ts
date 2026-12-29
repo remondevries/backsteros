@@ -224,6 +224,33 @@ test("daily_stat wins over raw sums", async () => {
   assert.equal(days[1].proteinG, 150);
 });
 
+test("daily extras: Apple totals and whole-day heart readings", async () => {
+  await ok([
+    stat(HK.basalEnergy, "2025-02-10", 1700, "kcal"),
+    stat(HK.walkingRunningDistance, "2025-02-10", 6.5, "km"),
+    stat(HK.exerciseTime, "2025-02-10", 42, "min"),
+    sample(HK.hrv, 40, "2025-02-10T09:00:00Z", { unit: "ms" }),
+    sample(HK.hrv, 60, "2025-02-10T15:00:00Z", { unit: "ms" }),
+    sample(HK.hrv, 200, "2025-02-10T16:00:00Z", { unit: "ms", source_bundle_id: "com.other" }),
+    sample(HK.restingHr, 58, "2025-02-10T08:00:00Z"),
+    stat(HK.steps, "2025-02-11", 100),
+  ]);
+  const [a, b] = await daily("2025-02-10", "2025-02-11");
+  assert.equal(a.basalEnergyKcal, 1700);
+  assert.equal(a.walkingRunningDistanceM, 6500);
+  assert.equal(a.exerciseMinutes, 42);
+  assert.equal(a.dayHrvMs, 50);
+  assert.equal(a.dayRestingHr, 58);
+  // The overnight fields used for recovery are unchanged.
+  assert.equal(a.hrvMs, null);
+  assert.equal(a.restingHr, null);
+  assert.equal(b.basalEnergyKcal, null);
+  assert.equal(b.walkingRunningDistanceM, null);
+  assert.equal(b.exerciseMinutes, null);
+  assert.equal(b.dayHrvMs, null);
+  assert.equal(b.dayRestingHr, null);
+});
+
 test("Amsterdam day boundaries across DST", async () => {
   const w = (at: string, kg: number) => sample(HK.weight, kg, at, { unit: "kg" });
   // CET (+1): 23:30Z is the next day. CEST (+2): 22:30Z is the next day.

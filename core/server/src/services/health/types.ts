@@ -5,6 +5,9 @@ export const HK = {
   hrvRmssd: "HKQuantityTypeIdentifierHeartRateVariabilityRMSSD",
   steps: "HKQuantityTypeIdentifierStepCount",
   activeEnergy: "HKQuantityTypeIdentifierActiveEnergyBurned",
+  basalEnergy: "HKQuantityTypeIdentifierBasalEnergyBurned",
+  walkingRunningDistance: "HKQuantityTypeIdentifierDistanceWalkingRunning",
+  exerciseTime: "HKQuantityTypeIdentifierAppleExerciseTime",
   weight: "HKQuantityTypeIdentifierBodyMass",
   dietaryEnergy: "HKQuantityTypeIdentifierDietaryEnergyConsumed",
   protein: "HKQuantityTypeIdentifierDietaryProtein",
@@ -51,6 +54,23 @@ export function toGrams(value: number, unit: string | null): number {
 
 export function toMs(value: number, unit: string | null): number {
   return (unit ?? "").toLowerCase() === "s" ? value * 1000 : value;
+}
+
+export function toMeters(value: number, unit: string | null): number {
+  const u = (unit ?? "").toLowerCase();
+  if (u === "km") return value * 1000;
+  if (u === "mi") return value * 1609.344;
+  if (u === "cm") return value / 100;
+  if (u === "ft") return value * 0.3048;
+  if (u === "yd") return value * 0.9144;
+  return value;
+}
+
+export function toMinutes(value: number, unit: string | null): number {
+  const u = (unit ?? "").toLowerCase();
+  if (u === "s") return value / 60;
+  if (u === "hr" || u === "h") return value * 60;
+  return value;
 }
 
 export function toBpm(value: number, unit: string | null): number {

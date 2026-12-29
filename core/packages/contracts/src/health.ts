@@ -176,6 +176,13 @@ export const healthDailySummarySchema = z.object({
   recoveryBaselineDays: n,
   hrvBaseline30d: n,
   restingHrBaseline30d: n,
+  basalEnergyKcal: n,
+  walkingRunningDistanceM: n,
+  exerciseMinutes: n,
+  /** Whole-day average of the dominant source; restingHr stays overnight only. */
+  dayRestingHr: n,
+  /** Whole-day SDNN average of the dominant source; hrvMs stays overnight only. */
+  dayHrvMs: n,
   updatedAt: z.string(),
 });
 

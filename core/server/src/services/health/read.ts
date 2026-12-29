@@ -1,7 +1,7 @@
 import type { AuthContext } from "../../middleware/auth.js";
 import { healthDb } from "./db.js";
-import { addDays, dayStart } from "./time.js";
-import { HK, toBpm } from "./types.js";
+import { addDays, dayStart, localDate } from "./time.js";
+import { HK, sourceKey, toBpm, toKcal, toMeters, toMinutes, toMs } from "./types.js";
 
 const iso = (v: unknown) => (v == null ? null : (v as Date).toISOString());
 const num = (v: unknown) => (v == null ? null : Number(v));
@@ -55,11 +55,80 @@ export async function getHealthSyncState() {
   };
 }
 
+type DaySample = { value: number; unit: string | null; source_name: string | null; source_bundle_id: string | null };
+
+/** Average of one source's readings, the source with the most readings that day. */
+export function dayAverage(samples: DaySample[], conv: (v: number, unit: string | null) => number): number | null {
+  const groups = new Map<string, DaySample[]>();
+  for (const s of samples) {
+    if (!(s.value > 0)) continue;
+    const k = sourceKey(s);
+    const list = groups.get(k);
+    if (list) list.push(s);
+    else groups.set(k, [s]);
+  }
+  let best: DaySample[] = [];
+  for (const [, g] of [...groups].sort(([a], [b]) => a.localeCompare(b))) {
+    if (g.length > best.length) best = g;
+  }
+  if (!best.length) return null;
+  return best.reduce((a, s) => a + conv(s.value, s.unit), 0) / best.length;
+}
+
+const EXTRA_STATS = [HK.basalEnergy, HK.walkingRunningDistance, HK.exerciseTime];
+
+/**
+ * Extras read alongside daily_summary, so no backfill is needed: Apple's own
+ * daily totals for basal energy, distance and exercise time, and whole-day
+ * resting HR and HRV. The stored restingHr and hrvMs stay overnight only.
+ */
+async function dailyExtras(from: string, to: string) {
+  const sql = await healthDb();
+  const stats = await sql`
+    select type, local_date::text as d, value, unit from daily_statistics
+    where type = any(${EXTRA_STATS}::text[]) and stat = 'sum'
+      and local_date >= ${from}::date and local_date <= ${to}::date`;
+  const samples = await sql`
+    select type, value, unit, start_at, source_name, source_bundle_id from samples
+    where type = any(${[HK.restingHr, HK.hrv]}::text[])
+      and start_at >= ${dayStart(from)} and start_at < ${dayStart(addDays(to, 1))}
+      and deleted_at is null and value is not null`;
+
+  const statBy = new Map<string, { value: number; unit: string | null }>();
+  for (const r of stats) statBy.set(String(r.d) + "|" + String(r.type), { value: Number(r.value), unit: str(r.unit) });
+  const sampleBy = new Map<string, DaySample[]>();
+  for (const r of samples) {
+    const k = localDate(r.start_at as Date) + "|" + String(r.type);
+    const s: DaySample = {
+      value: Number(r.value),
+      unit: str(r.unit),
+      source_name: str(r.source_name),
+      source_bundle_id: str(r.source_bundle_id),
+    };
+    const list = sampleBy.get(k);
+    if (list) list.push(s);
+    else sampleBy.set(k, [s]);
+  }
+  const stat = (d: string, type: string, conv: (v: number, unit: string | null) => number) => {
+    const r = statBy.get(d + "|" + type);
+    return r ? conv(r.value, r.unit) : null;
+  };
+  return (d: string) => ({
+    basalEnergyKcal: stat(d, HK.basalEnergy, toKcal),
+    walkingRunningDistanceM: stat(d, HK.walkingRunningDistance, toMeters),
+    exerciseMinutes: stat(d, HK.exerciseTime, toMinutes),
+    dayRestingHr: dayAverage(sampleBy.get(d + "|" + HK.restingHr) ?? [], toBpm),
+    dayHrvMs: dayAverage(sampleBy.get(d + "|" + HK.hrv) ?? [], toMs),
+  });
+}
+
 export async function listDailySummaries(from: string, to: string) {
   const sql = await healthDb();
   const rows = await sql`
     select *, local_date::text as d from daily_summary
     where local_date >= ${from}::date and local_date <= ${to}::date order by local_date`;
+  if (!rows.length) return [];
+  const extras = await dailyExtras(from, to);
   return rows.map((r) => ({
     date: String(r.d),
     sleep: {
@@ -90,6 +159,7 @@ export async function listDailySummaries(from: string, to: string) {
     recoveryBaselineDays: num(r.recovery_baseline_days),
     hrvBaseline30d: num(r.hrv_baseline_30d),
     restingHrBaseline30d: num(r.resting_hr_baseline_30d),
+    ...extras(String(r.d)),
     updatedAt: iso(r.updated_at)!,
   }));
 }
