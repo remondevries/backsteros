@@ -24,6 +24,8 @@ export const REPLICATED_TABLES = [
   "project_updates",
   /** Codebase Plausible Stats credentials. REST-only; the key is never PowerSynced. */
   "project_plausible",
+  /** Codebase Google Analytics property. REST-only; tokens stay on the workspace connection. */
+  "project_google_analytics",
   "habits",
   "bank_accounts",
   "financial_categories",

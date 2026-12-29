@@ -1163,6 +1163,31 @@ export const projectPlausible = pgTable(
   (table) => [index("project_plausible_workspace_id_idx").on(table.workspaceId)],
 );
 
+/**
+ * Codebase projects: Google Analytics property for visitor analytics.
+ * REST-only (not synced to PowerSync). Tokens stay on the workspace connection.
+ */
+export const projectGoogleAnalytics = pgTable(
+  "project_google_analytics",
+  {
+    projectId: text("project_id")
+      .primaryKey()
+      .references(() => projects.id, { onDelete: "cascade" }),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    /** GA4 property resource name, e.g. `properties/123456`. */
+    property: text("property").notNull(),
+    displayName: text("display_name"),
+    accountDisplayName: text("account_display_name"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("project_google_analytics_workspace_id_idx").on(table.workspaceId),
+  ],
+);
+
 export const tasks = pgTable(
   "tasks",
   {
