@@ -3911,8 +3911,6 @@ export const chatThreadMessages = pgTable(
     reactions: jsonb("reactions").$type<unknown[] | null>(),
     /** Message this one replies to (quoted reply). Null when not a reply. */
     replyToMessageId: text("reply_to_message_id"),
-    /** OS-223: Core-owned snapshot of an unlock_requests row; null otherwise. */
-    unlockRequest: jsonb("unlock_request").$type<Record<string, unknown> | null>(),
     /** firm_chat | grok_handoff | proactive_routine */
     source: text("source").notNull().default("firm_chat"),
     /**
@@ -3953,59 +3951,6 @@ export const chatThreadMessages = pgTable(
 );
 
 export type DbChatThreadMessage = typeof chatThreadMessages.$inferSelect;
-
-/**
- * OS-223: 1Password unlock requests. An agent asks, the owner approves in
- * Firm, and the Mac helper runs the unlock and reports back. Tier C.
- */
-export const unlockRequests = pgTable(
-  "unlock_requests",
-  {
-    id: text("id").primaryKey(),
-    workspaceId: text("workspace_id")
-      .notNull()
-      .references(() => workspaces.id, { onDelete: "cascade" }),
-    requester: text("requester").notNull(),
-    /** Verified caller label (agent or API key name). */
-    requestedBy: text("requested_by"),
-    requestedByApiKeyId: text("requested_by_api_key_id").references(
-      () => apiKeys.id,
-      { onDelete: "set null" },
-    ),
-    reason: text("reason").notNull(),
-    machine: text("machine").notNull(),
-    /** open | approved | unlocked | failed | expired */
-    status: text("status").notNull().default("open"),
-    threadId: text("thread_id").references(() => chatThreads.id, {
-      onDelete: "set null",
-    }),
-    messageId: text("message_id").references(() => chatThreadMessages.id, {
-      onDelete: "set null",
-    }),
-    error: text("error"),
-    createdAt: timestamp("created_at", { withTimezone: true })
-      .notNull()
-      .defaultNow(),
-    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
-    approvedAt: timestamp("approved_at", { withTimezone: true }),
-    resolvedAt: timestamp("resolved_at", { withTimezone: true }),
-    updatedAt: timestamp("updated_at", { withTimezone: true })
-      .notNull()
-      .defaultNow(),
-  },
-  (table) => [
-    uniqueIndex("unlock_requests_workspace_machine_active_uidx")
-      .on(table.workspaceId, table.machine)
-      .where(sql`${table.status} in ('open', 'approved')`),
-    index("unlock_requests_workspace_status_idx").on(
-      table.workspaceId,
-      table.status,
-      table.createdAt,
-    ),
-  ],
-);
-
-export type DbUnlockRequest = typeof unlockRequests.$inferSelect;
 
 /** Shell chat file attachments (Spaces/R2; REST only — not PowerSync). */
 export const chatThreadAttachments = pgTable(

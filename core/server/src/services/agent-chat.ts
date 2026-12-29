@@ -18,7 +18,6 @@ import {
   formatChatThreadEmailDraftResultBody,
   formatChatThreadFormAnswerBody,
   isChatThreadProgressTerminal,
-  unlockRequestSchema,
   validateChatThreadFormAnswer,
   type AgentWebhookTestResult,
   type AnswerChatThreadMessageChoicesResult,
@@ -611,7 +610,6 @@ type MessageRow = {
   cards?: unknown;
   reactions?: unknown;
   replyToMessageId?: string | null;
-  unlockRequest?: unknown;
   source?: string | null;
   recipientKind?: string | null;
   recipientId?: string | null;
@@ -707,7 +705,6 @@ export function toMessage(
   const progress = parseProgressColumn(row.progress);
   const linkPreviews = parseLinkPreviewsColumn(row.linkPreviews);
   const reactions = parseReactionsColumn(row.reactions);
-  const unlockRequest = parseUnlockRequestColumn(row.unlockRequest);
   return {
     id: row.id,
     threadId: row.threadId,
@@ -750,23 +747,7 @@ export function toMessage(
     readAt: row.readAt ? row.readAt.toISOString() : null,
     ...(reactions ? { reactions } : {}),
     ...(row.replyToMessageId ? { replyToMessageId: row.replyToMessageId } : {}),
-    ...(unlockRequest ? { unlockRequest } : {}),
   };
-}
-
-/** Parsed unlock card; an unapproved request past its deadline reads as expired. */
-function parseUnlockRequestColumn(value: unknown) {
-  if (value == null) return null;
-  const parsed = unlockRequestSchema.safeParse(value);
-  if (!parsed.success) return null;
-  const request = parsed.data;
-  if (
-    request.status === "open" &&
-    Date.parse(request.expiresAt) <= Date.now()
-  ) {
-    return { ...request, status: "expired" as const };
-  }
-  return request;
 }
 
 async function hydrateMessages(

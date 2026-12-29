@@ -112,7 +112,6 @@ docker compose -f deploy/cloud/docker-compose.yml exec backsteros sh
 | `POWERSYNC_JWT_SECRET` | Signs `GET /api/v1/powersync/token`. Same value is rendered into the PowerSync JWKS. Already required. |
 | `POWERSYNC_URL` | Sync URL returned to non-loopback clients. Default `http://100.83.125.67:8080` (tailnet only). |
 | `POWERSYNC_DB_PASSWORD` | `powersync_role` password. Not the API secret. Min 16 characters. Lives only in the VPS `.env`. |
-| `UNLOCK_HELPER_API_KEY_IDS` | Comma-separated API key ids of the Mac 1Password unlock helper (OS-223). When set, only those keys may post unlock results or resolve-all.
 
 ## bunq secrets encryption + payment env
 

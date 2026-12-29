@@ -9,8 +9,7 @@ import { SYNC_ENTITIES, type SyncEntity } from "./sync-constants.js";
 export type WorkspaceUpdatedKind =
   | SyncEntity
   | "project_update"
-  | "chat_thread_message"
-  | "unlock_request";
+  | "chat_thread_message";
 
 export type WorkspaceUpdatedOperation = "upsert" | "delete";
 
@@ -34,7 +33,6 @@ const WORKSPACE_UPDATED_KIND_SET = new Set<string>([
   ...SYNC_ENTITIES,
   "project_update",
   "chat_thread_message",
-  "unlock_request",
 ]);
 
 export function isWorkspaceUpdatedKind(

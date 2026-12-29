@@ -12,7 +12,6 @@ import type {
   ChatThreadMessageSource,
   ChatThreadMessageSpeakerKind,
   CreateChatThreadMessageResult,
-  UnlockRequest,
 } from "@backsteros/contracts";
 
 import { db } from "../db/index.js";
@@ -499,8 +498,6 @@ export async function postFirmChatMessage(
     recipient?: FirmChatMessageRecipient | null;
     replyToMessageId?: string | null;
     attachmentIds?: string[];
-    /** Core-only: set by the unlock-requests service, never by a chat route. */
-    unlockRequest?: (messageId: string) => UnlockRequest;
   },
 ): Promise<CreateChatThreadMessageResult> {
   const thread = await loadFirmThread(workspaceId, threadId);
@@ -526,14 +523,10 @@ export async function postFirmChatMessage(
       : input.speakerKind === "claude"
         ? "assistant"
         : "assistant";
-  const messageId = newId();
   const [messageRow] = await db
     .insert(chatThreadMessages)
     .values({
-      id: messageId,
-      ...(input.unlockRequest
-        ? { unlockRequest: input.unlockRequest(messageId) }
-        : {}),
+      id: newId(),
       workspaceId,
       threadId,
       role,

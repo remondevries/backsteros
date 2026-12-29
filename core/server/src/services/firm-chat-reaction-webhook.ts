@@ -54,7 +54,7 @@ type ReactionAgent = {
 
 /** True when the message was written by a bot (including Firm Grok handoffs). */
 export function isAgentAuthoredMessage(message: ChatThreadMessage): boolean {
-  if (message.role !== "assistant" || message.unlockRequest) return false;
+  if (message.role !== "assistant") return false;
   return (
     message.speakerKind === "agent" ||
     message.source === "grok_handoff" ||

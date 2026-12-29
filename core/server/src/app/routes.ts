@@ -20,7 +20,6 @@ import { registerApiKeyRoutes } from "./api-key-routes.js";
 import { registerAgentMessageWebhookRoutes } from "./agent-message-webhook-routes.js";
 import { registerAgentRoutes } from "./agent-routes.js";
 import { registerAgentChatRoutes } from "./agent-chat-routes.js";
-import { registerUnlockRequestRoutes } from "./unlock-request-routes.js";
 import { registerDevicePushRoutes } from "./device-push-routes.js";
 import { forbidden, getAuth, isAgentPersonaAuth } from "./route-helpers.js";
 
@@ -55,7 +54,6 @@ export function registerApiRoutes(app: Hono) {
   registerAgentMessageWebhookRoutes(app);
   registerAgentRoutes(app);
   registerAgentChatRoutes(app);
-  registerUnlockRequestRoutes(app);
   registerDevicePushRoutes(app);
   registerSocialRoutes(app);
   registerFinanceRoutes(app);
