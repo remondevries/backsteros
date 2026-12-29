@@ -22,6 +22,7 @@ export type CloudMintedApiKeyRow = {
   prefix?: string;
   scopes: string[];
   contactId?: string | null;
+  projectId?: string | null;
   expiresAt?: string | null;
   createdAt?: string;
   updatedAt?: string;
@@ -50,6 +51,7 @@ export async function mirrorCloudMintedApiKeyLocally(input: {
     secretCiphertext,
     scopes: input.apiKey.scopes,
     contactId: input.apiKey.contactId ?? null,
+    projectId: input.apiKey.projectId ?? null,
     expiresAt: input.apiKey.expiresAt ? new Date(input.apiKey.expiresAt) : null,
     createdAt: input.apiKey.createdAt
       ? new Date(input.apiKey.createdAt)
@@ -80,6 +82,7 @@ export async function mirrorCloudMintedApiKeyLocally(input: {
         secretCiphertext: values.secretCiphertext,
         scopes: values.scopes,
         contactId: values.contactId,
+        projectId: values.projectId,
         expiresAt: values.expiresAt,
         revokedAt: values.revokedAt,
         updatedAt: values.updatedAt,

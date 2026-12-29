@@ -569,6 +569,8 @@ export const apiKeySchema = z.object({
   prefix: z.string(),
   scopes: z.array(apiKeyScopeSchema),
   contactId: z.string().nullable(),
+  /** Project an Applications key belongs to. A label: it does not limit access. */
+  projectId: z.string().nullable(),
   expiresAt: z.string().datetime().nullable(),
   lastUsedAt: z.string().datetime().nullable(),
   lastUsedAddress: z.string().nullable(),
@@ -592,6 +594,8 @@ export const createApiKeySchema = z
     kind: apiKeyCreateKindSchema,
     scopes: z.array(apiKeyScopeSchema).min(1),
     contactId: z.string().nullable().optional(),
+    /** Project the key belongs to (`applications` keys only). */
+    projectId: z.string().min(1).nullable().optional(),
     /** Optional expiry; omit or null for no expiry. */
     expiresAt: z.string().datetime().nullable().optional(),
   })
@@ -606,12 +610,21 @@ export const createApiKeySchema = z
         });
       }
     }
+    if (value.projectId && value.kind !== "applications") {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Only Applications keys can belong to a project",
+        path: ["projectId"],
+      });
+    }
   });
 
 export const updateApiKeySchema = z
   .object({
     name: z.string().min(1).max(128).optional(),
     contactId: z.string().nullable().optional(),
+    /** Applications keys only; null detaches the project. */
+    projectId: z.string().min(1).nullable().optional(),
     expiresAt: z.string().datetime().nullable().optional(),
     /**
      * Optional scope narrow (OS-214). Must be a subset of the key's current
@@ -623,6 +636,7 @@ export const updateApiKeySchema = z
     (value) =>
       value.name !== undefined ||
       value.contactId !== undefined ||
+      value.projectId !== undefined ||
       value.expiresAt !== undefined ||
       value.scopes !== undefined,
     {

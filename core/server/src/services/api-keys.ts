@@ -2,6 +2,7 @@ import { and, desc, eq, isNull, sql } from "drizzle-orm";
 
 import {
   apiKeyCreateKindFromIdentity,
+  isApplicationsApiKey,
   resolveCreateApiKeyFields,
   type ApiKeyAuditLogAction,
   type ApiKeyScope,
@@ -16,6 +17,7 @@ import {
   agents,
   apiKeys,
   contacts,
+  projects,
   users,
   workspaceSettings,
   workspaces,
@@ -229,6 +231,28 @@ async function resolveKeyContactId(
   return row.id;
 }
 
+async function resolveKeyProjectId(
+  workspaceId: string,
+  projectId: string | null | undefined,
+) {
+  if (projectId == null) return null;
+  const [row] = await db
+    .select({ id: projects.id })
+    .from(projects)
+    .where(
+      and(
+        eq(projects.id, projectId),
+        eq(projects.workspaceId, workspaceId),
+        isNull(projects.deletedAt),
+      ),
+    )
+    .limit(1);
+  if (!row) {
+    throw new Error("PROJECT_NOT_FOUND");
+  }
+  return row.id;
+}
+
 function parseExpiresAt(
   value: string | null | undefined,
 ): Date | null | undefined {
@@ -354,6 +378,10 @@ export async function createApiKey(
     contactId: resolvedContactId,
     scopes: input.scopes,
   });
+  const projectId = await resolveKeyProjectId(
+    workspaceId,
+    input.kind === "applications" ? input.projectId : null,
+  );
   const secret = generateApiKeySecret(input.kind);
   const expiresAt = parseExpiresAt(input.expiresAt);
   assertExpiresAtNotPast(expiresAt);
@@ -376,6 +404,7 @@ export async function createApiKey(
         secretCiphertext: encryptApiKeySecret(secret),
         scopes,
         contactId,
+        projectId,
         expiresAt: expiresAt === undefined ? null : expiresAt,
         updatedAt: now,
       })
@@ -523,6 +552,7 @@ export async function updateApiKey(
   input: {
     name?: string;
     contactId?: string | null;
+    projectId?: string | null;
     expiresAt?: string | null;
     scopes?: ApiKeyScope[];
   },
@@ -531,6 +561,7 @@ export async function updateApiKey(
   const patch: {
     name?: string;
     contactId?: string | null;
+    projectId?: string | null;
     expiresAt?: Date | null;
     scopes?: ApiKeyScope[];
   } = {};
@@ -542,6 +573,9 @@ export async function updateApiKey(
       throw new Error("CONTACT_CLEAR_FORBIDDEN");
     }
     patch.contactId = await resolveKeyContactId(workspaceId, input.contactId);
+  }
+  if (input.projectId !== undefined) {
+    patch.projectId = await resolveKeyProjectId(workspaceId, input.projectId);
   }
   if (input.expiresAt !== undefined) {
     const expiresAt = parseExpiresAt(input.expiresAt);
@@ -555,6 +589,7 @@ export async function updateApiKey(
   if (
     patch.name === undefined &&
     patch.contactId === undefined &&
+    patch.projectId === undefined &&
     patch.expiresAt === undefined &&
     patch.scopes === undefined
   ) {
@@ -580,6 +615,15 @@ export async function updateApiKey(
       )
       .limit(1);
     if (!before) return null;
+    if (
+      patch.projectId &&
+      !isApplicationsApiKey({
+        contactId: patch.contactId ?? before.contactId,
+        scopes: before.scopes,
+      })
+    ) {
+      throw new Error("PROJECT_KEY_ONLY");
+    }
 
     // OS-182 / OS-214: scope patches are validated by the route (subset of
     // caller + no widen beyond existing). Identity stays kind-at-create.

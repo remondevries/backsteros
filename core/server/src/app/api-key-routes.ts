@@ -71,6 +71,7 @@ type CloudMintedShape = {
   prefix?: string;
   scopes: string[];
   contactId?: string | null;
+  projectId?: string | null;
   expiresAt?: string | null;
   createdAt?: string;
   updatedAt?: string;
@@ -274,6 +275,7 @@ export function registerApiKeyRoutes(app: Hono) {
           prefix: payload.apiKey.prefix,
           scopes: payload.apiKey.scopes,
           contactId: payload.apiKey.contactId,
+          projectId: payload.apiKey.projectId,
           expiresAt: payload.apiKey.expiresAt,
           createdAt: payload.apiKey.createdAt,
           updatedAt: payload.apiKey.updatedAt,
@@ -496,6 +498,9 @@ export function registerApiKeyRoutes(app: Hono) {
         if (error instanceof Error && error.message === "CONTACT_NOT_FOUND") {
           return c.json(notFound("Contact"), 404);
         }
+        if (error instanceof Error && error.message === "PROJECT_NOT_FOUND") {
+          return c.json(notFound("Project"), 404);
+        }
         if (error instanceof Error && error.message === "AGENT_CONTACT_REQUIRED") {
           return c.json(badRequest("Agent keys require a contact"), 400);
         }
@@ -669,6 +674,15 @@ export function registerApiKeyRoutes(app: Hono) {
         if (scopeGate) return c.json(scopeGate, 403);
         if (error instanceof Error && error.message === "CONTACT_NOT_FOUND") {
           return c.json(notFound("Contact"), 404);
+        }
+        if (error instanceof Error && error.message === "PROJECT_NOT_FOUND") {
+          return c.json(notFound("Project"), 404);
+        }
+        if (error instanceof Error && error.message === "PROJECT_KEY_ONLY") {
+          return c.json(
+            badRequest("Only Applications keys can belong to a project"),
+            400,
+          );
         }
         if (error instanceof Error && error.message === "CONTACT_CLEAR_FORBIDDEN") {
           return c.json(

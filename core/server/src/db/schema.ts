@@ -648,6 +648,10 @@ export const apiKeys = pgTable(
     contactId: text("contact_id").references(() => contacts.id, {
       onDelete: "set null",
     }),
+    /** Project an Applications key belongs to. A label: auth never reads it. */
+    projectId: text("project_id").references(() => projects.id, {
+      onDelete: "set null",
+    }),
     /** When set, auth rejects the key at/after this instant. */
     expiresAt: timestamp("expires_at", { withTimezone: true }),
     /**
@@ -670,6 +674,7 @@ export const apiKeys = pgTable(
     index("api_keys_workspace_id_idx").on(table.workspaceId),
     index("api_keys_user_id_idx").on(table.userId),
     index("api_keys_contact_id_idx").on(table.contactId),
+    index("api_keys_project_id_idx").on(table.projectId),
     index("api_keys_updated_at_id_idx").on(table.updatedAt, table.id),
   ],
 );

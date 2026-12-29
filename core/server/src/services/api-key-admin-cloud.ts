@@ -444,6 +444,12 @@ function mapApiKeyServiceError(error: unknown): ApiKeyAdminCloudHandlerResult {
   if (error.message === "CONTACT_NOT_FOUND") {
     return { status: 404, body: { error: "Contact not found", code: "not_found" } };
   }
+  if (error.message === "PROJECT_NOT_FOUND") {
+    return { status: 404, body: { error: "Project not found", code: "not_found" } };
+  }
+  if (error.message === "PROJECT_KEY_ONLY") {
+    return badRequest("Only Applications keys can belong to a project");
+  }
   if (error.message === "AGENT_CONTACT_REQUIRED") {
     return badRequest("Agent keys require a contact");
   }

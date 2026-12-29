@@ -7,6 +7,7 @@ import {
   entityCounters,
   users,
   contacts,
+  projects,
   workspaceMembers,
   workspaceSettings,
   workspaces,
@@ -86,7 +87,7 @@ import type {
 } from "./types.js";
 
 async function foreignKeyExists(
-  table: typeof users | typeof contacts,
+  table: typeof users | typeof contacts | typeof projects,
   id: string | null | undefined,
 ): Promise<boolean> {
   if (!id) return false;
@@ -99,6 +100,7 @@ export async function sanitizeApiKeyRow(
 ): Promise<ReplicationRow> {
   const userId = typeof row.user_id === "string" ? row.user_id : null;
   const contactId = typeof row.contact_id === "string" ? row.contact_id : null;
+  const projectId = typeof row.project_id === "string" ? row.project_id : null;
   return {
     ...row,
     user_id: userId && (await foreignKeyExists(users, userId)) ? userId : null,
@@ -106,6 +108,15 @@ export async function sanitizeApiKeyRow(
       contactId && (await foreignKeyExists(contacts, contactId))
         ? contactId
         : null,
+    // Absent (not null) from a peer without the column: applyApiKeyRow keeps ours.
+    ...("project_id" in row
+      ? {
+          project_id:
+            projectId && (await foreignKeyExists(projects, projectId))
+              ? projectId
+              : null,
+        }
+      : {}),
   };
 }
 
@@ -1039,6 +1050,7 @@ async function applyApiKeyRow(
       revokedAt: apiKeys.revokedAt,
       userId: apiKeys.userId,
       contactId: apiKeys.contactId,
+      projectId: apiKeys.projectId,
       workspaceId: apiKeys.workspaceId,
     })
     .from(apiKeys)
@@ -1082,6 +1094,12 @@ async function applyApiKeyRow(
   let nextRevokedAt = inboundRevokedAt;
   let nextUserId = sanitized.user_id ? String(sanitized.user_id) : null;
   let nextContactId = sanitized.contact_id ? String(sanitized.contact_id) : null;
+  let nextProjectId =
+    sanitized.project_id === undefined
+      ? (existing?.projectId ?? null)
+      : sanitized.project_id
+        ? String(sanitized.project_id)
+        : null;
   let nextWorkspaceId = String(sanitized.workspace_id);
   let nextPrefix = String(sanitized.prefix);
   let secretCiphertext: string | null;
@@ -1096,6 +1114,7 @@ async function applyApiKeyRow(
         revokedAt: existing.revokedAt,
         userId: existing.userId,
         contactId: existing.contactId,
+        projectId: existing.projectId,
         workspaceId: existing.workspaceId,
       },
       {
@@ -1105,6 +1124,7 @@ async function applyApiKeyRow(
         revokedAt: inboundRevokedAt,
         userId: nextUserId,
         contactId: nextContactId,
+        projectId: nextProjectId,
         workspaceId: nextWorkspaceId,
       },
     );
@@ -1121,6 +1141,7 @@ async function applyApiKeyRow(
     nextRevokedAt = guarded.revokedAt;
     nextUserId = guarded.userId;
     nextContactId = guarded.contactId;
+    nextProjectId = guarded.projectId;
     nextWorkspaceId = guarded.workspaceId;
 
     const material = resolveCloudApiKeyMaterialFromLocal(
@@ -1178,6 +1199,7 @@ async function applyApiKeyRow(
       secretCiphertext,
       scopes: nextScopes,
       contactId: nextContactId,
+      projectId: nextProjectId,
       expiresAt: nextExpiresAt,
       // last_used_* stay core-local — do not twin usage from the peer.
       createdAt: new Date(String(sanitized.created_at)),
@@ -1195,6 +1217,7 @@ async function applyApiKeyRow(
         secretCiphertext,
         scopes: nextScopes,
         contactId: nextContactId,
+        projectId: nextProjectId,
         expiresAt: nextExpiresAt,
         revokedAt: nextRevokedAt,
         updatedAt: remoteUpdatedAt,

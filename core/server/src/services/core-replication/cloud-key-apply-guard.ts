@@ -15,6 +15,7 @@ export type ApiKeyGuardExisting = {
   revokedAt: Date | null;
   userId: string | null;
   contactId: string | null;
+  projectId: string | null;
   workspaceId: string;
 };
 
@@ -25,6 +26,7 @@ export type ApiKeyGuardIncoming = {
   revokedAt: Date | null;
   userId: string | null;
   contactId: string | null;
+  projectId: string | null;
   workspaceId: string;
 };
 
@@ -35,6 +37,7 @@ export type ApiKeyGuardResult = {
   revokedAt: Date | null;
   userId: string | null;
   contactId: string | null;
+  projectId: string | null;
   workspaceId: string;
   ignoredFields: string[];
 };
@@ -56,7 +59,7 @@ function scopesEqual(a: unknown, b: unknown): boolean {
  * Merge an inbound Mac api_key update into an existing cloud row.
  * - name: always take inbound
  * - revoked_at: only null → value (new revocation); never clear or change
- * - scopes, expires_at, user_id, contact_id, workspace_id: keep existing
+ * - scopes, expires_at, user_id, contact_id, project_id, workspace_id: keep existing
  */
 export function guardCloudApiKeyApplyFromLocal(
   existing: ApiKeyGuardExisting,
@@ -76,6 +79,9 @@ export function guardCloudApiKeyApplyFromLocal(
   if ((incoming.contactId ?? null) !== (existing.contactId ?? null)) {
     ignoredFields.push("contact_id");
   }
+  if ((incoming.projectId ?? null) !== (existing.projectId ?? null)) {
+    ignoredFields.push("project_id");
+  }
   if (incoming.workspaceId !== existing.workspaceId) {
     ignoredFields.push("workspace_id");
   }
@@ -94,6 +100,7 @@ export function guardCloudApiKeyApplyFromLocal(
     revokedAt,
     userId: existing.userId,
     contactId: existing.contactId,
+    projectId: existing.projectId,
     workspaceId: existing.workspaceId,
     ignoredFields,
   };

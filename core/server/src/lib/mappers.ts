@@ -330,6 +330,7 @@ export function toApiKey(row: DbApiKey): ApiKey {
     prefix: row.prefix,
     scopes: row.scopes as ApiKey["scopes"],
     contactId: row.contactId ?? null,
+    projectId: row.projectId ?? null,
     expiresAt: toIso(row.expiresAt),
     lastUsedAt: toIso(row.lastUsedAt),
     lastUsedAddress: row.lastUsedAddress ?? null,
