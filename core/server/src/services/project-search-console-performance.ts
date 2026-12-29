@@ -162,7 +162,7 @@ function pageChange(clicks: number, previousClicks: number): number {
   return clicks > 0 ? 100 : 0;
 }
 
-/** Pages whose clicks rose or fell against the previous period. */
+/** Pages that gained or lost the most clicks against the previous period. */
 export function rankSearchConsolePages(
   current: GoogleSearchAnalyticsRow[],
   previous: GoogleSearchAnalyticsRow[],
@@ -182,20 +182,25 @@ export function rankSearchConsolePages(
     const path = pagePath(raw);
     currentByPath.set(path, (currentByPath.get(path) ?? 0) + row.clicks);
   }
-  const rows = [...currentByPath.entries()].map(([path, clicks]) => ({
-    path,
-    clicks,
-    change: pageChange(clicks, previousByPath.get(path) ?? 0),
-  }));
+  // Google leaves out pages without impressions, so a page can be missing now.
+  const paths = new Set([...currentByPath.keys(), ...previousByPath.keys()]);
+  const rows = [...paths].map((path) => {
+    const clicks = currentByPath.get(path) ?? 0;
+    const before = previousByPath.get(path) ?? 0;
+    return { path, clicks, change: pageChange(clicks, before), gained: clicks - before };
+  });
+  const row = ({ path, clicks, change }: (typeof rows)[number]) => ({ path, clicks, change });
   return {
     gainingPages: rows
-      .filter((row) => row.change > 0)
-      .sort((a, b) => b.change - a.change || b.clicks - a.clicks)
-      .slice(0, limit),
+      .filter((entry) => entry.gained > 0)
+      .sort((a, b) => b.gained - a.gained || b.clicks - a.clicks)
+      .slice(0, limit)
+      .map(row),
     losingPages: rows
-      .filter((row) => row.change < 0)
-      .sort((a, b) => a.change - b.change || b.clicks - a.clicks)
-      .slice(0, limit),
+      .filter((entry) => entry.gained < 0)
+      .sort((a, b) => a.gained - b.gained || b.clicks - a.clicks)
+      .slice(0, limit)
+      .map(row),
   };
 }
 

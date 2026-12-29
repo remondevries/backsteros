@@ -75,4 +75,20 @@ describe("Search Console performance range", () => {
     assert.deepEqual(pages.gainingPages, [{ path: "/up", clicks: 12, change: 100 }]);
     assert.deepEqual(pages.losingPages, [{ path: "/down", clicks: 4, change: -50 }]);
   });
+
+  it("lists pages that dropped out of Google first when they lost the most clicks", () => {
+    const row = (path: string, clicks: number) => ({
+      keys: [`https://no-besitas.com${path}`], clicks, impressions: 50, ctr: 0.1, position: 3,
+    });
+    const pages = rankSearchConsolePages(
+      [row("/down", 60)],
+      [row("/down", 100), row("/gone", 45), row("/tiny", 1), row("/never", 0)],
+    );
+    assert.deepEqual(pages.gainingPages, []);
+    assert.deepEqual(pages.losingPages, [
+      { path: "/gone", clicks: 0, change: -100 },
+      { path: "/down", clicks: 60, change: -40 },
+      { path: "/tiny", clicks: 0, change: -100 },
+    ]);
+  });
 });
