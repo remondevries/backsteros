@@ -3,7 +3,7 @@ import { and, eq, isNull } from "drizzle-orm";
 import { HEALTH_READ_SCOPE, HEALTH_WRITE_SCOPE, isHealthDeviceKeyScopes } from "@backsteros/contracts";
 
 import { db } from "../../db/index.js";
-import { apiKeyAuditLogs, apiKeys } from "../../db/schema.js";
+import { apiKeyAuditLogs, apiKeys, projects } from "../../db/schema.js";
 import { encryptWebhookSecret } from "../../lib/auto-review-webhook.js";
 import { apiKeyLookupPrefix, generateApiKeySecret, hashApiKey, newId } from "../../lib/crypto.js";
 import { isWorkspaceOwnerUserId } from "../../lib/workspace-owner.js";
@@ -57,7 +57,7 @@ export async function canReadHealth(auth: AuthContext | undefined): Promise<bool
  * through the generic key admin route, so it works on local Core before the
  * cloud knows health scopes. A key minted on local Core stays local.
  */
-export async function createHealthDeviceKey(auth: AuthContext, name: string) {
+export async function createHealthDeviceKey(auth: AuthContext, name: string, projectId: string | null = null) {
   const secret = generateApiKeySecret("legacy");
   const id = newId();
   const row = await db.transaction(async (tx) => {
@@ -73,6 +73,7 @@ export async function createHealthDeviceKey(auth: AuthContext, name: string) {
         secretCiphertext: encryptWebhookSecret(secret),
         scopes: [HEALTH_WRITE_SCOPE],
         contactId: null,
+        projectId,
         updatedAt: new Date(),
       })
       .returning();
@@ -89,6 +90,16 @@ export async function createHealthDeviceKey(auth: AuthContext, name: string) {
     return created!;
   });
   return { row, secret };
+}
+
+/** The project a device key is filed under. A label only, like Project keys. */
+export async function findHealthDeviceKeyProject(workspaceId: string, projectId: string): Promise<string | null> {
+  const [row] = await db
+    .select({ id: projects.id })
+    .from(projects)
+    .where(and(eq(projects.id, projectId), eq(projects.workspaceId, workspaceId), isNull(projects.deletedAt)))
+    .limit(1);
+  return row?.id ?? null;
 }
 
 export async function revokeHealthDeviceKey(auth: AuthContext, id: string): Promise<boolean> {

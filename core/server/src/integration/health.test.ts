@@ -8,7 +8,7 @@ import { AGENT_API_KEY_SCOPES, AGENT_KEY_SCOPES, resolveCreateApiKeyFields } fro
 
 import { sqlClient, db } from "../db/index.js";
 import { POWERSYNC_PUBLICATION_TABLES } from "../db/powersync-tables.js";
-import { apiKeys, contacts } from "../db/schema.js";
+import { apiKeys, contacts, projects } from "../db/schema.js";
 import { apiKeyLookupPrefix, hashApiKey } from "../lib/crypto.js";
 import { REPLICATED_TABLES } from "../services/core-replication/constants.js";
 import { DENNIS_HEALTH_API_KEY_ID, setHealthOwnerApiKeyIdsForTests } from "../services/health/access.js";
@@ -323,6 +323,35 @@ test("scope enforcement and audit", async () => {
     resolveCreateApiKeyFields({ kind: "access", contactId: null, scopes: ["tasks:read", "health:read", "health:write"] }).scopes,
     ["tasks:read"],
   );
+});
+
+test("device keys can belong to a project and be revoked as API keys", async () => {
+  const projectId = testId("project");
+  await db.insert(projects).values({ id: projectId, workspaceId: ws.workspaceId, key: "BSH", name: "Firm (iPhone)" });
+  assert.equal((await req(owner, "POST", "/api/v1/health/device-keys", { projectId: testId("missing") })).status, 404);
+  assert.equal((await req(owner, "POST", "/api/v1/health/device-keys", { projectId: 7 })).status, 400);
+  assert.equal((await req(dennis, "POST", "/api/v1/health/device-keys", { projectId })).status, 403);
+
+  const minted = await req(owner, "POST", "/api/v1/health/device-keys", { name: "iPhone Health", projectId });
+  assert.equal(minted.status, 201);
+  const { apiKey, secret } = minted.body;
+  assert.equal(apiKey.projectId, projectId);
+  assert.deepEqual(apiKey.scopes, ["health:write"]);
+  assert.equal(apiKey.contactId, null);
+  assert.equal((await req(secret, "GET", "/api/v1/health/sync-state")).status, 200);
+  assert.equal((await req(secret, "GET", "/api/v1/api-keys")).status, 403);
+
+  const listed = await req(owner, "GET", "/api/v1/api-keys");
+  assert.equal(listed.body.apiKeys.find((k: { id: string }) => k.id === apiKey.id)?.projectId, projectId);
+
+  const revoked = await ws.app.request("/api/v1/api-keys/" + apiKey.id, {
+    method: "DELETE",
+    headers: { authorization: "Bearer " + owner },
+  });
+  assert.equal(revoked.status, 204);
+  assert.equal((await req(secret, "GET", "/api/v1/health/sync-state")).status, 401);
+  const after = await req(owner, "GET", "/api/v1/api-keys");
+  assert.ok(!after.body.apiKeys.some((k: { id: string }) => k.id === apiKey.id));
 });
 
 test("limits and errors do not echo values", async () => {

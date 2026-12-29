@@ -14,6 +14,7 @@ import {
   canReadHealth,
   canWriteHealth,
   createHealthDeviceKey,
+  findHealthDeviceKeyProject,
   isHealthOwner,
   revokeHealthDeviceKey,
 } from "../services/health/access.js";
@@ -213,12 +214,29 @@ export function registerHealthRoutes(app: Hono) {
     BASE + "/device-keys",
     guarded(async (c, auth) => {
       if (!(await isHealthOwner(auth))) return c.json(forbidden(), 403);
-      const body = (await c.req.json().catch(() => ({}))) as { name?: unknown };
+      const body = (await c.req.json().catch(() => ({}))) as { name?: unknown; projectId?: unknown };
       const name = typeof body?.name === "string" && body.name.trim() ? body.name.trim().slice(0, 128) : "iPhone Health";
+      let projectId: string | null = null;
+      if (body?.projectId != null) {
+        if (typeof body.projectId !== "string" || !body.projectId.trim()) {
+          return bad(c, "projectId must be a project id", "bad_request");
+        }
+        projectId = await findHealthDeviceKeyProject(auth.workspaceId, body.projectId.trim());
+        if (!projectId) return c.json(notFound("Project"), 404);
+      }
       const sql = await healthDb();
       const ok = await sql.begin((tx) => bindHealthWorkspace(tx, auth.workspaceId));
       if (!ok) return c.json(forbidden(), 403);
-      const { row, secret } = await createHealthDeviceKey(auth, name);
+      const { row, secret } = await createHealthDeviceKey(auth, name, projectId);
+      const { notifyPeerOfEntityWrite } = await import("../services/core-replication/nudge.js");
+      notifyPeerOfEntityWrite({
+        workspaceId: auth.workspaceId,
+        reason: "api_key",
+        entity: "api_key",
+        entityId: row.id,
+        operation: "upsert",
+      });
+      c.header("Cache-Control", "no-store");
       return c.json({ apiKey: toApiKey(row), secret }, 201);
     }),
   );
