@@ -424,6 +424,31 @@ async function applyGenericRowUnchecked(
   options?: { enforceUpdatedAtGate?: boolean; executor?: SqlExecutor },
 ): Promise<"applied" | "skipped"> {
   const executor: SqlExecutor = options?.executor ?? sqlClient;
+  if (spec.name === "financial_transactions") {
+    const fingerprint = typeof row.fingerprint === "string" ? row.fingerprint : "";
+    const bankAccountId = typeof row.bank_account_id === "string" ? row.bank_account_id : "";
+    const rowId = typeof row.id === "string" ? row.id : "";
+    if (/^[0-9a-f]{64}$/i.test(fingerprint) && bankAccountId && rowId) {
+      const existing = (await executor.unsafe(
+        `SELECT 1 FROM financial_transactions WHERE id = $1 LIMIT 1`,
+        [rowId] as never[],
+      )) as unknown[];
+      if (existing.length === 0) {
+        const tombstones = (await executor.unsafe(
+          `SELECT 1 FROM financial_transaction_tombstones WHERE bank_account_id = $1 AND fingerprint = $2 LIMIT 1`,
+          [bankAccountId, fingerprint] as never[],
+        )) as unknown[];
+        if (tombstones.length > 0) {
+          appendOpsLog(
+            "info",
+            "core replication skipped tombstoned financial transaction",
+            `account=${bankAccountId} fingerprint=${fingerprint}`,
+          );
+          return "skipped";
+        }
+      }
+    }
+  }
   // Drop columns the local schema does not have yet so a newer peer (or a
   // newer local pushing to an older peer after deploy lag) does not 500 the
   // whole apply — e.g. mapbox_access_token before migration 0081 on cloud.
