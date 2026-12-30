@@ -191,6 +191,23 @@ async function persistHeldReply(row: DbFirmChatHandoff): Promise<boolean> {
 
 export type HandoffReplyResult = "accepted" | "missing";
 
+/**
+ * Compatibility callback for Grok Bot routines whose reply allowlist is still
+ * the old Firm address. The one-time token identifies the handoff.
+ */
+export async function acceptFirmChatHandoffReplyByToken(
+  token: string,
+  body: Record<string, unknown>,
+): Promise<HandoffReplyResult> {
+  const [row] = await db
+    .select({ id: firmChatHandoffs.id })
+    .from(firmChatHandoffs)
+    .where(eq(firmChatHandoffs.tokenHash, hashToken(token)))
+    .limit(1);
+  if (!row) return "missing";
+  return acceptFirmChatHandoffReply(row.id, token, body);
+}
+
 export async function acceptFirmChatHandoffReply(
   id: string,
   token: string,

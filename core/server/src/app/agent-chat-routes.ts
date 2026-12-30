@@ -777,6 +777,34 @@ export function registerAgentChatRoutes(app: Hono) {
     }
   });
 
+  /**
+   * Compatibility callback used by Firm's old reply address.
+   * No API key: the one-time replyToken authorizes it and selects the handoff.
+   */
+  app.post("/api/v1/chat/firm/handoffs/reply", async (c) => {
+    const body = (await c.req.json().catch(() => null)) as unknown;
+    if (!body || typeof body !== "object" || Array.isArray(body)) {
+      return c.json({ error: "Invalid JSON body", code: "bad_request" }, 400);
+    }
+    const record = body as Record<string, unknown>;
+    const token = typeof record.replyToken === "string" ? record.replyToken.trim() : "";
+    if (!token || !handoffs.readHandoffReplyText(record)) {
+      return c.json(
+        { error: "replyToken and reply are required.", code: "bad_request" },
+        400,
+      );
+    }
+    const result = await handoffs.acceptFirmChatHandoffReplyByToken(token, record);
+    if (result === "missing") {
+      return c.json(
+        { error: "That handoff is no longer waiting.", code: "not_found" },
+        404,
+      );
+    }
+    c.header("Cache-Control", "no-store");
+    return c.json({ ok: true });
+  });
+
   /** Bot callback. No API key: the one-time replyToken authorizes it. */
   app.post("/api/v1/chat/firm/handoffs/:handoffId/reply", async (c) => {
     const body = (await c.req.json().catch(() => null)) as unknown;
