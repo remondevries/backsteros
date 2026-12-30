@@ -190,6 +190,8 @@ export {
   projectFsCreateEntryResponseSchema,
   projectFsDeleteEntryResponseSchema,
   updateProjectSchema,
+  timeSyncOptionsSchema,
+  projectTimeSyncStatusSchema,
   taskLinkSchema,
   linkedCommitShaSchema,
   taskInlineCommentSchema,
@@ -335,6 +337,8 @@ export type {
   RecurringTask,
   CreateRecurringTaskInput,
   UpdateRecurringTaskInput,
+  TimeSyncOptions,
+  ProjectTimeSyncStatus,
 } from "./schemas/projects-tasks.js";
 export {
   documentSchema,

@@ -7,12 +7,14 @@ import { eq } from "drizzle-orm";
 import type {
   BinarycocoaSettings,
   BinarycocoaTestConnectionResult,
+  TimeSyncOptions,
   UpdateBinarycocoaSettingsInput,
 } from "@backsteros/contracts";
 
 import { db } from "../db/index.js";
 import { workspaceIntegrationSecrets } from "../db/schema.js";
 import {
+  KimaiApiError,
   KimaiClient,
   normalizeKimaiBaseUrl,
   type KimaiCredentials,
@@ -85,6 +87,22 @@ export async function updateBinarycocoaSettings(
       });
   }
   return getBinarycocoaSettings(workspaceId);
+}
+
+/** Projects and activities a Firm project can link to. */
+export async function listBinarycocoaTimeSyncOptions(
+  workspaceId: string,
+): Promise<TimeSyncOptions> {
+  const credentials = await getBinarycocoaCredentials(workspaceId);
+  if (!credentials) {
+    throw new KimaiApiError(null, "Connect BinaryCocoa under Extensions first.");
+  }
+  const client = new KimaiClient(credentials);
+  const [projects, activities] = await Promise.all([
+    client.listProjects(),
+    client.listActivities(),
+  ]);
+  return { projects, activities };
 }
 
 export async function testBinarycocoaConnection(

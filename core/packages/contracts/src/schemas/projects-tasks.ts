@@ -54,6 +54,25 @@ export type ProjectService = z.infer<typeof projectServiceSchema>;
 export const PROJECT_TIME_SYNC_PROVIDERS = ["binarycocoa"] as const;
 export const projectTimeSyncProviderSchema = z.enum(PROJECT_TIME_SYNC_PROVIDERS);
 
+/** What a project can link to in the time tracker. */
+export const timeSyncOptionsSchema = z.object({
+  projects: z.array(
+    z.object({ id: z.string(), name: z.string(), customer: z.string().nullable() }),
+  ),
+  activities: z.array(
+    /** `projectId` is null for activities every project can use. */
+    z.object({ id: z.string(), name: z.string(), projectId: z.string().nullable() }),
+  ),
+});
+export type TimeSyncOptions = z.infer<typeof timeSyncOptionsSchema>;
+
+export const projectTimeSyncStatusSchema = z.object({
+  sent: z.number().int(),
+  waiting: z.number().int(),
+  lastError: z.string().nullable(),
+});
+export type ProjectTimeSyncStatus = z.infer<typeof projectTimeSyncStatusSchema>;
+
 export const projectKeySchema = z
   .string()
   .regex(/^[A-Za-z0-9]{2,3}$/, "Use 2–3 letters or numbers");
@@ -150,6 +169,9 @@ export const projectSchema = z.object({
   hourlyRateCents: z.number().int().nonnegative().nullable(),
   /** Time tracker this project syncs to. Null means no time sync. */
   timeSyncProvider: projectTimeSyncProviderSchema.nullable(),
+  /** Project and activity in that tracker; nothing is sent until both are set. */
+  timeSyncProjectId: z.string().max(64).nullable(),
+  timeSyncActivityId: z.string().max(64).nullable(),
   /**
    * Budget rows (`{ period, amountCents }[]`) — period is monthly / weekly /
    * quarterly. Empty when unset.
@@ -222,6 +244,8 @@ export const createProjectSchema = z.object({
   healthCheckDomain: z.string().max(253).nullable().optional(),
   hourlyRateCents: z.number().int().nonnegative().nullable().optional(),
   timeSyncProvider: projectTimeSyncProviderSchema.nullable().optional(),
+  timeSyncProjectId: z.string().regex(/^\d{1,18}$/).nullable().optional(),
+  timeSyncActivityId: z.string().regex(/^\d{1,18}$/).nullable().optional(),
   budgets: z
     .array(
       z.object({

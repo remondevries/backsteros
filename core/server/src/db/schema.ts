@@ -1062,6 +1062,10 @@ export const projects = pgTable(
     hourlyRateCents: bigint("hourly_rate_cents", { mode: "number" }),
     /** Time tracker this project syncs to (`binarycocoa`); null means none. */
     timeSyncProvider: text("time_sync_provider"),
+    timeSyncProjectId: text("time_sync_project_id"),
+    timeSyncActivityId: text("time_sync_activity_id"),
+    /** When the link was completed; older entries are never sent. */
+    timeSyncSince: timestamp("time_sync_since", { withTimezone: true }),
     /**
      * Budget rows: `{ period: monthly|weekly|quarterly, amountCents }[]`.
      */
@@ -2012,6 +2016,30 @@ export const timeEntries = pgTable(
 );
 
 export type DbTimeEntry = typeof timeEntries.$inferSelect;
+
+/** What was sent to an outside time tracker. Written by cloud-core only. */
+export const timeEntrySyncs = pgTable(
+  "time_entry_syncs",
+  {
+    timeEntryId: text("time_entry_id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    projectId: text("project_id"),
+    provider: text("provider").notNull(),
+    externalId: text("external_id"),
+    /** `time_entries.updated_at` of the version that was sent. */
+    syncedEntryAt: timestamp("synced_entry_at", { withTimezone: true }),
+    attempts: integer("attempts").notNull().default(0),
+    nextAttemptAt: timestamp("next_attempt_at", { withTimezone: true }),
+    lastError: text("last_error"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    index("time_entry_syncs_project_idx").on(table.workspaceId, table.projectId),
+  ],
+);
 
 /**
  * Durable auto-review webhook outbox (OS-92). Twin-replicated between cores;

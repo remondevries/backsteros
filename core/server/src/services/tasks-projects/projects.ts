@@ -320,6 +320,37 @@ export async function getProjectByKey(
   return row ?? null;
 }
 
+type TimeSyncLink = Pick<
+  typeof projects.$inferSelect,
+  | "timeSyncProvider"
+  | "timeSyncProjectId"
+  | "timeSyncActivityId"
+  | "timeSyncSince"
+>;
+
+/**
+ * Time sync fields after a write. Turning sync off clears the link; completing
+ * it records the moment, because only time added from then on is sent.
+ */
+function resolveTimeSyncLink(
+  existing: TimeSyncLink | null,
+  input: Partial<Omit<TimeSyncLink, "timeSyncSince">>,
+): TimeSyncLink {
+  const pick = (
+    key: "timeSyncProvider" | "timeSyncProjectId" | "timeSyncActivityId",
+  ) => (input[key] !== undefined ? input[key] : (existing?.[key] ?? null)) ?? null;
+  const provider = pick("timeSyncProvider");
+  const projectId = provider ? pick("timeSyncProjectId") : null;
+  const activityId = provider ? pick("timeSyncActivityId") : null;
+  return {
+    timeSyncProvider: provider,
+    timeSyncProjectId: projectId,
+    timeSyncActivityId: activityId,
+    timeSyncSince:
+      projectId && activityId ? (existing?.timeSyncSince ?? new Date()) : null,
+  };
+}
+
 export async function createProject(
   workspaceId: string,
   input: CreateProjectInput,
@@ -418,7 +449,7 @@ export async function createProject(
       platform: type === "codebase" ? (input.platform ?? null) : null,
       service: type === "it_service" ? (input.service ?? null) : null,
       hourlyRateCents: input.hourlyRateCents ?? null,
-      timeSyncProvider: input.timeSyncProvider ?? null,
+      ...resolveTimeSyncLink(null, input),
       budgets: input.budgets ?? [],
       labelIds,
       status: input.status ?? "backlog",
@@ -718,7 +749,7 @@ export async function updateProject(
         platform,
         service,
         hourlyRateCents: input.hourlyRateCents,
-        timeSyncProvider: input.timeSyncProvider,
+        ...resolveTimeSyncLink(existing, input),
         budgets: input.budgets,
         ...(nextLabelIds !== undefined ? { labelIds: nextLabelIds } : {}),
         status: input.status,

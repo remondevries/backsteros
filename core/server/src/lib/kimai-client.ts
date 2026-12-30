@@ -63,7 +63,46 @@ function describeKimaiStatus(status: number): string {
   return `Kimai request failed (${status}).`;
 }
 
+export type KimaiTimesheetInput = {
+  projectId: number;
+  activityId: number;
+  begin: Date;
+  end: Date;
+  description: string;
+};
+
+type KimaiRow = Record<string, unknown> & { id: number };
+
+function asRows(body: unknown): KimaiRow[] {
+  if (!Array.isArray(body)) {
+    throw new KimaiApiError(null, "Kimai returned an unexpected answer.");
+  }
+  return body as KimaiRow[];
+}
+
+/** First message in a Kimai form error, e.g. "begin: The date is invalid." */
+function describeRejection(body: unknown): string | null {
+  const find = (node: unknown, field: string): string | null => {
+    if (!node || typeof node !== "object") return null;
+    const { errors, children } = node as { errors?: unknown; children?: unknown };
+    if (Array.isArray(errors) && typeof errors[0] === "string") {
+      return field ? `${field}: ${errors[0]}` : errors[0];
+    }
+    for (const [name, child] of Object.entries(
+      children && typeof children === "object" ? children : {},
+    )) {
+      const found = find(child, name);
+      if (found) return found;
+    }
+    return null;
+  };
+  const reason = find((body as { errors?: unknown } | null)?.errors, "");
+  return reason ? `Kimai refused this time entry. ${reason}` : null;
+}
+
 export class KimaiClient {
+  private timeZone: Promise<string> | null = null;
+
   constructor(
     private readonly credentials: KimaiCredentials,
     private readonly fetchImpl: typeof fetch = fetch,
@@ -86,11 +125,121 @@ export class KimaiClient {
     return { id: body.id, username: body.username, alias: alias || null };
   }
 
-  private async get(path: string): Promise<unknown> {
+  /** Visible projects with their customer. */
+  async listProjects() {
+    const rows = asRows(await this.get("/projects?visible=1"));
+    return rows.map((row) => ({
+      id: String(row.id),
+      name: String(row.name),
+      customer: typeof row.parentTitle === "string" ? row.parentTitle : null,
+    }));
+  }
+
+  /** Visible activities; `projectId` is null when every project can use it. */
+  async listActivities() {
+    const rows = asRows(await this.get("/activities?visible=1"));
+    return rows.map((row) => ({
+      id: String(row.id),
+      name: String(row.name),
+      projectId: row.project == null ? null : String(row.project),
+    }));
+  }
+
+  async createTimesheet(input: KimaiTimesheetInput): Promise<string> {
+    const row = (await this.request(
+      "POST",
+      "/timesheets",
+      await this.timesheetBody(input),
+    )) as { id?: unknown } | null;
+    if (typeof row?.id !== "number") {
+      throw new KimaiApiError(null, "Kimai did not confirm the time entry.");
+    }
+    return String(row.id);
+  }
+
+  /** False when the entry no longer exists there. */
+  async updateTimesheet(id: string, input: KimaiTimesheetInput): Promise<boolean> {
+    const body = await this.timesheetBody(input);
+    return this.unlessMissing(() =>
+      this.request("PATCH", `/timesheets/${encodeURIComponent(id)}`, body),
+    );
+  }
+
+  /** False when the entry was already gone. */
+  async deleteTimesheet(id: string): Promise<boolean> {
+    return this.unlessMissing(() =>
+      this.request("DELETE", `/timesheets/${encodeURIComponent(id)}`),
+    );
+  }
+
+  /** Id of the user's own entry with the same start and description. */
+  async findTimesheet(input: KimaiTimesheetInput): Promise<string | null> {
+    const { begin, description } = await this.timesheetBody(input);
+    const query = new URLSearchParams({
+      begin: await this.localTime(new Date(input.begin.getTime() - 60_000)),
+      end: await this.localTime(new Date(input.end.getTime() + 24 * 60 * 60_000)),
+      project: String(input.projectId),
+      size: "100",
+    });
+    const rows = asRows(await this.get(`/timesheets?${query}`));
+    const match = rows.find(
+      (row) =>
+        String(row.begin).slice(0, 16) === begin.slice(0, 16) &&
+        (row.description ?? "") === description,
+    );
+    return match ? String(match.id) : null;
+  }
+
+  private async timesheetBody(input: KimaiTimesheetInput) {
+    return {
+      begin: await this.localTime(input.begin),
+      end: await this.localTime(input.end),
+      project: input.projectId,
+      activity: input.activityId,
+      description: input.description,
+    };
+  }
+
+  /** Kimai reads times as wall-clock time in the user's own time zone. */
+  private async localTime(date: Date): Promise<string> {
+    this.timeZone ??= this.get("/users/me").then((user) => {
+      const zone = (user as { timezone?: unknown } | null)?.timezone;
+      if (typeof zone !== "string" || !zone) {
+        throw new KimaiApiError(null, "Kimai did not return your time zone.");
+      }
+      return zone;
+    });
+    return date
+      .toLocaleString("sv-SE", { timeZone: await this.timeZone })
+      .replace(" ", "T");
+  }
+
+  private async unlessMissing(call: () => Promise<unknown>): Promise<boolean> {
+    try {
+      await call();
+      return true;
+    } catch (error) {
+      if (error instanceof KimaiApiError && error.status === 404) return false;
+      throw error;
+    }
+  }
+
+  private get(path: string): Promise<unknown> {
+    return this.request("GET", path);
+  }
+
+  private async request(
+    method: "GET" | "POST" | "PATCH" | "DELETE",
+    path: string,
+    body?: unknown,
+  ): Promise<unknown> {
     let response: Response;
     try {
       response = await this.fetchImpl(`${this.credentials.baseUrl}/api${path}`, {
+        method,
+        ...(body === undefined ? {} : { body: JSON.stringify(body) }),
         headers: {
+          ...(body === undefined ? {} : { "Content-Type": "application/json" }),
           Accept: "application/json",
           Authorization: `Bearer ${this.credentials.apiToken}`,
         },
@@ -109,9 +258,10 @@ export class KimaiClient {
     if (!response.ok) {
       throw new KimaiApiError(
         response.status,
-        describeKimaiStatus(response.status),
+        (response.status === 400 && describeRejection(await response.json().catch(() => null))) ||
+          describeKimaiStatus(response.status),
       );
     }
-    return response.json().catch(() => null);
+    return response.status === 204 ? null : response.json().catch(() => null);
   }
 }

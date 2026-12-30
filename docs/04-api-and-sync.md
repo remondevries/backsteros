@@ -490,6 +490,15 @@ Do not also post timer events for the same work. `POST
 for older clients; it starts or stops the task's one running entry. A stop with
 nothing running adds no time.
 
+### Time sync (BinaryCocoa / Kimai)
+
+A project with `timeSyncProvider`, `timeSyncProjectId` and `timeSyncActivityId`
+set sends its finished time entries of a minute or longer to that tracker.
+Choices come from `GET /api/v1/settings/binarycocoa/time-sync-options`; progress
+from `GET /api/v1/projects/{id}/time-sync`. Cloud-core sends once a minute;
+edits and deletes follow. Entries from before the project was linked and
+total corrections (`source: adjustment`) are never sent.
+
 ### Task agent factory (removed)
 
 The Brief → Build → Verify → Record factory (`task_agent_runs`,

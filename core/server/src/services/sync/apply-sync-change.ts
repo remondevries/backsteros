@@ -239,6 +239,8 @@ export async function applySyncChange(
           platform: input.platform,
           service: input.service,
           timeSyncProvider: input.timeSyncProvider,
+          timeSyncProjectId: input.timeSyncProjectId,
+          timeSyncActivityId: input.timeSyncActivityId,
           status: input.status,
           priority: input.priority,
           sortOrder: input.sortOrder,

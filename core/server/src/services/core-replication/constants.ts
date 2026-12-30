@@ -62,6 +62,7 @@ export const REPLICATED_TABLES = [
   "task_comments",
   "task_activities",
   "time_entries",
+  "time_entry_syncs",
   "recurring_tasks",
   "device_push_tokens",
   "entity_counters",

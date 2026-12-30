@@ -20,6 +20,7 @@ import type { ReplicatedTable } from "./constants.js";
 import { REPLICATED_TABLES } from "./constants.js";
 import { preserveApiKeySecret } from "./direction-policy.js";
 import { sanitizeAgentsRowForReplication } from "./agent-replication.js";
+import { mergeIntegrationSecretsRow } from "./integration-secrets-merge.js";
 import { sanitizeWorkspaceIntegrationSecretsRowForReplication } from "./integration-secrets-replication.js";
 import {
   guardCloudApiKeyApplyFromLocal,
@@ -1361,6 +1362,30 @@ function sanitizeInboundRow(
   return row;
 }
 
+/** Merge connections per column; see integration-secrets-merge.ts. */
+async function applyIntegrationSecretsRow(
+  spec: TableSpec,
+  row: ReplicationRow,
+  localRole: CoreReplicationRole,
+): Promise<"applied" | "skipped"> {
+  // A peer from before column stamps: whole-row rules, as it applies ours.
+  if (!("column_changed_at" in row)) return applyGenericRow(spec, row, localRole);
+  return sqlClient.begin(async (tx) => {
+    await tx.unsafe(`SET LOCAL backsteros.replication_apply = 'on'`);
+    const [found] = (await tx.unsafe(
+      `SELECT row_to_json(t) AS row FROM "${spec.name}" t WHERE workspace_id = $1 FOR UPDATE`,
+      [row.workspace_id] as never[],
+    )) as unknown as { row: ReplicationRow }[];
+    const next = found ? mergeIntegrationSecretsRow(found.row, row) : row;
+    if (!next) return "skipped" as const;
+    return applyGenericRowUnchecked(
+      spec,
+      { ...next, workspace_id: row.workspace_id },
+      { enforceUpdatedAtGate: false, executor: tx as unknown as SqlExecutor },
+    );
+  }) as Promise<"applied" | "skipped">;
+}
+
 export async function applyReplicationRow(
   table: KnownTable,
   inboundRow: ReplicationRow,
@@ -1384,6 +1409,8 @@ export async function applyReplicationRow(
       return applyApiKeyRow(row, localRole);
     case "api_key_audit_logs":
       return applyApiKeyAuditLogRow(row);
+    case "workspace_integration_secrets":
+      return applyIntegrationSecretsRow(spec, row, localRole);
     default: {
       const result = await applyGenericRow(spec, row, localRole);
       if (result === "applied" && spec.name === "projects") {

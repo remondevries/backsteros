@@ -1,6 +1,7 @@
 /**
  * settings-routes routes (OS-73 split from routes.ts).
  */
+import { KimaiApiError } from "../lib/kimai-client.js";
 import {
   AgentMailApiError,
   BunqApiError,
@@ -383,6 +384,28 @@ export function registerSettingsRoutes(app: Hono) {
       test: cloudflareSettingsService.testCloudflareConnection,
     }),
   ]);
+  app.get("/api/v1/settings/binarycocoa/time-sync-options", async (c) => {
+    const auth = getAuth(c);
+    if (!can(auth, "settings:read")) return c.json(forbidden(), 403);
+    try {
+      return c.json(
+        await binarycocoaSettingsService.listBinarycocoaTimeSyncOptions(
+          auth.workspaceId,
+        ),
+      );
+    } catch (error) {
+      return c.json(
+        {
+          error:
+            error instanceof KimaiApiError
+              ? error.message
+              : "Could not load BinaryCocoa projects.",
+          code: "bad_request",
+        },
+        400,
+      );
+    }
+  });
   app.get("/api/v1/settings/moneybird/administrations", async (c) => {
     const auth = getAuth(c);
     if (!can(auth, "settings:read")) return c.json(forbidden(), 403);

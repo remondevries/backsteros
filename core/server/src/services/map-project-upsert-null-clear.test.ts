@@ -108,6 +108,16 @@ describe("mapProjectUpsert null clears", () => {
       camel: "timeSyncProvider",
       mapped: "timeSyncProvider",
     },
+    {
+      snake: "time_sync_project_id",
+      camel: "timeSyncProjectId",
+      mapped: "timeSyncProjectId",
+    },
+    {
+      snake: "time_sync_activity_id",
+      camel: "timeSyncActivityId",
+      mapped: "timeSyncActivityId",
+    },
   ];
 
   for (const field of nullableStringFields) {
