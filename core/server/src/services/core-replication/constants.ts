@@ -78,6 +78,7 @@ export const REPLICATED_TABLES = [
   /** CSV import metadata; FK parent of financial_transactions.import_batch_id. Bytes via R2. */
   "financial_import_batches",
   "financial_transactions",
+  "financial_transaction_tombstones",
   /** Portal client estimates (Finance Estimates / Financials ACL). */
   "client_estimates",
   "document_property_types",

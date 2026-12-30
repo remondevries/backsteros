@@ -3170,6 +3170,10 @@ export const financialTransactions = pgTable(
       onDelete: "set null",
     }),
     notes: text("notes"),
+    /**
+     * Fields the user changed through PATCH. Sync refreshes leave these alone.
+     */
+    userEditedFields: jsonb("user_edited_fields").notNull().default(sql`'[]'::jsonb`),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
@@ -4476,3 +4480,29 @@ export const bunqPaymentProposalEvents = pgTable(
 
 export type DbBunqPaymentProposalEvent =
   typeof bunqPaymentProposalEvents.$inferSelect;
+
+export const financialTransactionTombstones = pgTable(
+  "financial_transaction_tombstones",
+  {
+    id: text("id").primaryKey(),
+    workspaceId: text("workspace_id")
+      .notNull()
+      .references(() => workspaces.id, { onDelete: "cascade" }),
+    bankAccountId: text("bank_account_id")
+      .notNull()
+      .references(() => bankAccounts.id, { onDelete: "cascade" }),
+    fingerprint: text("fingerprint").notNull(),
+    reason: text("reason").notNull(),
+    matchedTransactionId: text("matched_transaction_id"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("financial_transaction_tombstones_account_fingerprint_unique").on(
+      table.bankAccountId,
+      table.fingerprint,
+    ),
+    index("financial_transaction_tombstones_matched_idx").on(
+      table.matchedTransactionId,
+    ),
+  ],
+);

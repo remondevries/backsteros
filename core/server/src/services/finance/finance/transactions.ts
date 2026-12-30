@@ -23,8 +23,10 @@ import { db } from "../../../db/index.js";
 import {
   type DbFinancialTransaction,
   financialImportBatches,
+  financialTransactionTombstones,
   financialTransactions,
 } from "../../../db/schema.js";
+import { chooseCrossFormatMatch, fingerprintFamily } from "../cross-format-dedupe.js";
 import { assignTransferCategoriesOnImport } from "../assign-transfer-category.js";
 import { parseBankCsv } from "../detect-dialect.js";
 import { newId } from "../../../lib/crypto.js";
@@ -317,6 +319,71 @@ function asSyncNullableNumber(value: unknown): number | null | undefined {
   return typeof value === "number" && Number.isFinite(value) ? value : undefined;
 }
 
+
+async function findCrossFormatDuplicate(
+  executor: DbExecutor,
+  input: {
+    workspaceId: string;
+    bankAccountId: string;
+    bookedOn: string;
+    amountCents: number;
+    fingerprint: string;
+    counterparty: string | null;
+    payee: string;
+    memo: string | null;
+  },
+): Promise<{ id: string } | null> {
+  const candidates = await executor
+    .select({
+      id: financialTransactions.id,
+      fingerprint: financialTransactions.fingerprint,
+      counterparty: financialTransactions.counterparty,
+      payee: financialTransactions.payee,
+      memo: financialTransactions.memo,
+    })
+    .from(financialTransactions)
+    .where(
+      and(
+        eq(financialTransactions.workspaceId, input.workspaceId),
+        eq(financialTransactions.bankAccountId, input.bankAccountId),
+        eq(financialTransactions.bookedOn, input.bookedOn),
+        eq(financialTransactions.amountCents, input.amountCents),
+      ),
+    );
+  if (candidates.length === 0) return null;
+  const links = await executor
+    .select({
+      matchedTransactionId: financialTransactionTombstones.matchedTransactionId,
+    })
+    .from(financialTransactionTombstones)
+    .where(
+      and(
+        eq(financialTransactionTombstones.workspaceId, input.workspaceId),
+        eq(financialTransactionTombstones.bankAccountId, input.bankAccountId),
+        eq(financialTransactionTombstones.reason, "cross_format_skip"),
+      ),
+    );
+  const linkedCounts = new Map<string, number>();
+  for (const link of links) {
+    if (!link.matchedTransactionId) continue;
+    linkedCounts.set(
+      link.matchedTransactionId,
+      (linkedCounts.get(link.matchedTransactionId) ?? 0) + 1,
+    );
+  }
+  const match = chooseCrossFormatMatch(
+    {
+      fingerprint: input.fingerprint,
+      counterparty: input.counterparty,
+      payee: input.payee,
+      memo: input.memo,
+    },
+    candidates,
+    linkedCounts,
+  );
+  return match ? { id: match.id } : null;
+}
+
 /** Insert a ledger row from sync / leader-first (idempotent on fingerprint). */
 export async function insertTransactionFromSync(
   workspaceId: string,
@@ -349,6 +416,61 @@ export async function insertTransactionFromSync(
     payload.raw && typeof payload.raw === "object" && !Array.isArray(payload.raw)
       ? payload.raw
       : {};
+
+  const [tombstone] = fingerprintFamily(fingerprint) !== "csv"
+    ? []
+    : await executor
+    .select({ id: financialTransactionTombstones.id })
+    .from(financialTransactionTombstones)
+    .where(
+      and(
+        eq(financialTransactionTombstones.workspaceId, workspaceId),
+        eq(financialTransactionTombstones.bankAccountId, bankAccountId),
+        eq(financialTransactionTombstones.fingerprint, fingerprint),
+      ),
+    )
+    .limit(1);
+  if (tombstone) {
+    console.info(
+      `[finance-dedupe] skip tombstoned fingerprint account=${bankAccountId} fingerprint=${fingerprint}`,
+    );
+    return null;
+  }
+
+  const crossMatch = await findCrossFormatDuplicate(executor, {
+    workspaceId,
+    bankAccountId,
+    bookedOn,
+    amountCents,
+    fingerprint,
+    counterparty,
+    payee,
+    memo,
+  });
+  if (crossMatch && fingerprintFamily(fingerprint) === "csv") {
+    await executor
+      .insert(financialTransactionTombstones)
+      .values({
+        id: newId(),
+        workspaceId,
+        bankAccountId,
+        fingerprint,
+        reason: "cross_format_skip",
+        matchedTransactionId: crossMatch.id,
+      })
+      .onConflictDoNothing({
+        target: [
+          financialTransactionTombstones.bankAccountId,
+          financialTransactionTombstones.fingerprint,
+        ],
+      });
+  }
+  if (crossMatch) {
+    console.info(
+      `[finance-dedupe] skip cross-format duplicate account=${bankAccountId} bookedOn=${bookedOn} amountCents=${amountCents} fingerprint=${fingerprint} matched=${crossMatch.id}`,
+    );
+    return null;
+  }
 
   try {
     const inserted = await executor
@@ -529,10 +651,25 @@ export async function refreshTransactionLedgerFromSync(
       ? payload.raw
       : undefined;
 
+  const [current] = await executor
+    .select({ userEditedFields: financialTransactions.userEditedFields })
+    .from(financialTransactions)
+    .where(
+      and(
+        eq(financialTransactions.workspaceId, workspaceId),
+        eq(financialTransactions.id, id),
+      ),
+    )
+    .limit(1);
+  const edited = Array.isArray(current?.userEditedFields)
+    ? current.userEditedFields.filter((field): field is string => typeof field === "string")
+    : [];
+  const keepBookedOn = edited.includes("bookedOn");
+
   const [row] = await executor
     .update(financialTransactions)
     .set({
-      bookedOn,
+      ...(keepBookedOn ? {} : { bookedOn }),
       amountCents,
       currency,
       payee,
@@ -688,6 +825,30 @@ async function resolveBankAccountPatch(
   return { ok: true, bankAccountId: account.id };
 }
 
+
+function userEditedFieldNames(patch: UpdateFinancialTransactionInput): string[] {
+  const fields: string[] = [];
+  if (patch.bankAccountId !== undefined) fields.push("bankAccountId");
+  if (patch.bookedOn !== undefined) fields.push("bookedOn");
+  if (patch.organizationId !== undefined) fields.push("organizationId");
+  if (patch.projectId !== undefined) fields.push("projectId");
+  if (patch.categoryId !== undefined) fields.push("categoryId");
+  if (patch.goalId !== undefined) fields.push("goalId");
+  if (patch.recurringId !== undefined) fields.push("recurringId");
+  if (patch.notes !== undefined) fields.push("notes");
+  if (patch.displayName !== undefined) fields.push("displayName");
+  return fields;
+}
+
+function mergeUserEditedFieldsSql(fields: string[]) {
+  return sql`(
+    SELECT coalesce(jsonb_agg(DISTINCT value), '[]'::jsonb)
+    FROM jsonb_array_elements_text(
+      coalesce(${financialTransactions.userEditedFields}, '[]'::jsonb) || ${JSON.stringify(fields)}::jsonb
+    ) AS value
+  )`;
+}
+
 export async function updateTransaction(
   workspaceId: string,
   id: string,
@@ -701,6 +862,7 @@ export async function updateTransaction(
   );
   if (!accountPatch.ok) return "account_not_found";
 
+  const editedFields = userEditedFieldNames(patch);
   const [row] = await executor
     .update(financialTransactions)
     .set({
@@ -708,6 +870,9 @@ export async function updateTransaction(
         ? { bankAccountId: accountPatch.bankAccountId }
         : {}),
       ...(patch.bookedOn !== undefined ? { bookedOn: patch.bookedOn } : {}),
+      ...(editedFields.length > 0
+        ? { userEditedFields: mergeUserEditedFieldsSql(editedFields) }
+        : {}),
       ...(patch.organizationId !== undefined
         ? { organizationId: patch.organizationId }
         : {}),
@@ -756,6 +921,9 @@ export async function batchUpdateTransactions(
       ...(accountPatch.bankAccountId !== undefined
         ? { bankAccountId: accountPatch.bankAccountId }
         : {}),
+      ...(userEditedFieldNames(patch).length > 0
+        ? { userEditedFields: mergeUserEditedFieldsSql(userEditedFieldNames(patch)) }
+        : {}),
       ...(patch.organizationId !== undefined
         ? { organizationId: patch.organizationId }
         : {}),
@@ -786,12 +954,51 @@ export async function batchUpdateTransactions(
   return rows;
 }
 
+async function recordDeletedTransactionTombstones(
+  workspaceId: string,
+  ids: string[],
+  executor: DbExecutor,
+): Promise<void> {
+  const rows = await executor
+    .select({
+      bankAccountId: financialTransactions.bankAccountId,
+      fingerprint: financialTransactions.fingerprint,
+    })
+    .from(financialTransactions)
+    .where(
+      and(
+        eq(financialTransactions.workspaceId, workspaceId),
+        inArray(financialTransactions.id, ids),
+      ),
+    );
+  const csvRows = rows.filter((row) => fingerprintFamily(row.fingerprint) === "csv");
+  if (csvRows.length === 0) return;
+  await executor
+    .insert(financialTransactionTombstones)
+    .values(
+      csvRows.map((row) => ({
+        id: newId(),
+        workspaceId,
+        bankAccountId: row.bankAccountId,
+        fingerprint: row.fingerprint,
+        reason: "deleted",
+      })),
+    )
+    .onConflictDoNothing({
+      target: [
+        financialTransactionTombstones.bankAccountId,
+        financialTransactionTombstones.fingerprint,
+      ],
+    });
+}
+
 export async function batchDeleteTransactions(
   workspaceId: string,
   ids: string[],
   executor: DbExecutor = db,
 ): Promise<number> {
   if (ids.length === 0) return 0;
+  await recordDeletedTransactionTombstones(workspaceId, ids, executor);
   const rows = await executor
     .delete(financialTransactions)
     .where(

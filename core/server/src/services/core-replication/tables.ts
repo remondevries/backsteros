@@ -103,6 +103,7 @@ const TABLE_SPECS: TableSpec[] = [
   /** Insert-only; cursor on created_at. */
   spec("financial_import_batches", ["id"], "created_at"),
   spec("financial_transactions", ["id"]),
+  spec("financial_transaction_tombstones", ["id"], "created_at", { optional: true }),
   spec("client_estimates", ["id"], "updated_at", { optional: true }),
   spec("document_property_types", ["id"], "updated_at", { optional: true }),
   spec("auto_review_webhook_deliveries", ["id"], "updated_at", {
