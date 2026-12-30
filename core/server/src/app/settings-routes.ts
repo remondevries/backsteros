@@ -10,9 +10,11 @@ import {
   MapboxApiError,
   MoneybirdApiError,
   CursorAiError,
+  IntegrationSettingsInputError,
   agentmailSettingsService,
   apiKeyService,
   autoReviewWebhookService,
+  binarycocoaSettingsService,
   brandfetchSettingsService,
   pagespeedSettingsService,
   bunqSettingsService,
@@ -59,6 +61,7 @@ import {
   unauthorized,
   updateAgentMailSettingsSchema,
   updateAutoReviewWebhookSettingsSchema,
+  updateBinarycocoaSettingsSchema,
   updateBrandfetchSettingsSchema,
   updatePagespeedSettingsSchema,
   updateBunqSettingsSchema,
@@ -126,7 +129,13 @@ function registerIntegrationSecretSettingsRoutes(
     app.patch(path, async (c) => {
       const auth = getAuth(c);
       if (!can(auth, "settings:write")) return c.json(forbidden(), 403);
-      const updated = await route.update(auth.workspaceId, await c.req.json());
+      let updated: unknown;
+      try {
+        updated = await route.update(auth.workspaceId, await c.req.json());
+      } catch (error) {
+        if (!(error instanceof IntegrationSettingsInputError)) throw error;
+        return c.json({ error: error.message, code: "bad_request" }, 400);
+      }
       if (updated === null) {
         return c.json(
           { error: `Invalid ${route.label} settings`, code: "bad_request" },
@@ -340,6 +349,14 @@ export function registerSettingsRoutes(app: Hono) {
       get: pagespeedSettingsService.getPagespeedSettings,
       update: pagespeedSettingsService.updatePagespeedSettings,
       test: pagespeedSettingsService.testPagespeedConnection,
+    }),
+    integrationSettingsRoute({
+      slug: "binarycocoa",
+      label: "BinaryCocoa",
+      schema: updateBinarycocoaSettingsSchema,
+      get: binarycocoaSettingsService.getBinarycocoaSettings,
+      update: binarycocoaSettingsService.updateBinarycocoaSettings,
+      test: binarycocoaSettingsService.testBinarycocoaConnection,
     }),
     integrationSettingsRoute({
       slug: "github",

@@ -319,6 +319,38 @@ export const integrationsRoutes: AppRouter = c.router({
     },
     summary: "Test Google PageSpeed Insights API key with one run",
   },
+  getBinarycocoaSettings: {
+    method: "GET",
+    path: "/api/v1/settings/binarycocoa",
+    responses: {
+      200: s.binarycocoaSettingsSchema,
+      401: errorSchema,
+      403: errorSchema,
+    },
+    summary: "Get BinaryCocoa (Kimai) connection settings (token redacted)",
+  },
+  updateBinarycocoaSettings: {
+    method: "PATCH",
+    path: "/api/v1/settings/binarycocoa",
+    body: s.updateBinarycocoaSettingsSchema,
+    responses: {
+      200: s.binarycocoaSettingsSchema,
+      400: badRequestSchema,
+      401: errorSchema,
+      403: errorSchema,
+    },
+    summary: "Update BinaryCocoa (Kimai) server URL and API token",
+  },
+  testBinarycocoaConnection: {
+    method: "GET",
+    path: "/api/v1/settings/binarycocoa/test",
+    responses: {
+      200: s.binarycocoaTestConnectionResultSchema,
+      401: errorSchema,
+      403: errorSchema,
+    },
+    summary: "Test the BinaryCocoa (Kimai) token by reading its user",
+  },
   getChatwootSettings: {
     method: "GET",
     path: "/api/v1/settings/chatwoot",

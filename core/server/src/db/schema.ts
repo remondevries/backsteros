@@ -144,6 +144,9 @@ export const workspaceIntegrationSecrets = pgTable(
     brandfetchApiKey: text("brandfetch_api_key"),
     /** Google PageSpeed Insights API key — website & SEO checks. */
     pagespeedApiKey: text("pagespeed_api_key"),
+    /** BinaryCocoa time tracking (Kimai): server origin and personal API token. */
+    binarycocoaBaseUrl: text("binarycocoa_base_url"),
+    binarycocoaApiToken: text("binarycocoa_api_token"),
     /** Chatwoot (website chat) — agent inbox for Communication → Chat. */
     chatwootBaseUrl: text("chatwoot_base_url"),
     chatwootAccountId: text("chatwoot_account_id"),

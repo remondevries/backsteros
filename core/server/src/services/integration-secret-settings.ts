@@ -4,6 +4,9 @@
  * database module so it can be unit-tested with an in-memory store.
  */
 
+/** A settings value was refused; the message is safe to show in the form. */
+export class IntegrationSettingsInputError extends Error {}
+
 export type IntegrationSecretStore = {
   read(workspaceId: string): Promise<string | null>;
   write(workspaceId: string, value: string | null): Promise<void>;

@@ -79,6 +79,7 @@ export {
   updateApiKeySchema,
   updateAutoReviewWebhookSettingsSchema,
   updateBankAccountSchema,
+  updateBinarycocoaSettingsSchema,
   updateBrandfetchSettingsSchema,
   updatePagespeedSettingsSchema,
   updateCashflowPlannerEntrySchema,
@@ -344,6 +345,8 @@ export {
 export * as agentmailSettingsService from "../services/agentmail-settings.js";
 export * as apiKeyService from "../services/api-keys.js";
 export * as autoReviewWebhookService from "../services/auto-review-webhook.js";
+export { IntegrationSettingsInputError } from "../services/integration-secret-settings.js";
+export * as binarycocoaSettingsService from "../services/binarycocoa-settings.js";
 export * as brandfetchSettingsService from "../services/brandfetch-settings.js";
 export * as pagespeedSettingsService from "../services/pagespeed-settings.js";
 export * as circleService from "../services/crm-domain.js";

@@ -532,6 +532,30 @@ export const pagespeedTestConnectionResultSchema = z.object({
   error: z.string().nullable(),
 });
 
+/** BinaryCocoa time tracking (a Kimai server). */
+export const binarycocoaSettingsSchema = z.object({
+  /** Server origin, e.g. `https://time.example.com`. */
+  baseUrl: z.string().nullable(),
+  apiTokenConfigured: z.boolean(),
+  apiTokenPreview: z.string().nullable(),
+  /** True when both the server URL and a token are saved. */
+  connected: z.boolean(),
+});
+
+export const updateBinarycocoaSettingsSchema = z.object({
+  /** https address of the server; empty string clears. Omit to leave unchanged. */
+  baseUrl: z.string().optional(),
+  /** Personal API token; empty string clears. Omit to leave unchanged. */
+  apiToken: z.string().optional(),
+});
+
+export const binarycocoaTestConnectionResultSchema = z.object({
+  ok: z.boolean(),
+  error: z.string().nullable(),
+  /** Name of the user the token belongs to. */
+  login: z.string().nullable(),
+});
+
 /** Chatwoot integration (website chat → Communication Chat). */
 export const chatwootSettingsSchema = z.object({
   baseUrl: z.string().nullable(),
@@ -1624,6 +1648,16 @@ export type UpdateBrandfetchSettingsInput = z.infer<
 
 export type BrandfetchTestConnectionResult = z.infer<
   typeof brandfetchTestConnectionResultSchema
+>;
+
+export type BinarycocoaSettings = z.infer<typeof binarycocoaSettingsSchema>;
+
+export type UpdateBinarycocoaSettingsInput = z.infer<
+  typeof updateBinarycocoaSettingsSchema
+>;
+
+export type BinarycocoaTestConnectionResult = z.infer<
+  typeof binarycocoaTestConnectionResultSchema
 >;
 
 export type ChatwootSettings = z.infer<typeof chatwootSettingsSchema>;
