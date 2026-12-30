@@ -747,6 +747,9 @@ export function mapProjectUpsert(
     hourlyRateCents: asNullableNumber(
       payloadValue(payload, "hourly_rate_cents", "hourlyRateCents"),
     ),
+    timeSyncProvider: asNullableString(
+      payloadValue(payload, "time_sync_provider", "timeSyncProvider"),
+    ) as Project["timeSyncProvider"] | undefined,
     labelIds: parseStringIdArray(
       payloadValue(payload, "label_ids", "labelIds"),
     ),

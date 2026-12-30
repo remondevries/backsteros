@@ -67,6 +67,7 @@ export function projectSnapshot(row: typeof projects.$inferSelect) {
     platform: row.platform,
     service: row.service,
     hourly_rate_cents: row.hourlyRateCents,
+    time_sync_provider: row.timeSyncProvider,
     budgets: JSON.stringify(row.budgets ?? []),
     label_ids: JSON.stringify(
       Array.isArray(row.labelIds)

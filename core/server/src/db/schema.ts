@@ -1060,6 +1060,8 @@ export const projects = pgTable(
     healthCheckDomain: text("health_check_domain"),
     /** Billable hourly rate in euro cents. */
     hourlyRateCents: bigint("hourly_rate_cents", { mode: "number" }),
+    /** Time tracker this project syncs to (`binarycocoa`); null means none. */
+    timeSyncProvider: text("time_sync_provider"),
     /**
      * Budget rows: `{ period: monthly|weekly|quarterly, amountCents }[]`.
      */

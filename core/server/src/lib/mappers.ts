@@ -127,6 +127,8 @@ export function toProject(row: DbProject): Project {
       row.hourlyRateCents == null || !Number.isFinite(row.hourlyRateCents)
         ? null
         : Math.max(0, Math.round(row.hourlyRateCents)),
+    timeSyncProvider:
+      (row.timeSyncProvider as Project["timeSyncProvider"]) ?? null,
     budgets,
     labelIds: normalizeTaskLabelIds(row.labelIds),
     status: row.status as Project["status"],

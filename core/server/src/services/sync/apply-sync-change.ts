@@ -238,6 +238,7 @@ export async function applySyncChange(
           healthCheckDomain: input.healthCheckDomain,
           platform: input.platform,
           service: input.service,
+          timeSyncProvider: input.timeSyncProvider,
           status: input.status,
           priority: input.priority,
           sortOrder: input.sortOrder,

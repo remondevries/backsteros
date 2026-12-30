@@ -48,6 +48,7 @@ const projects = new Table(
     platform: column.text,
     service: column.text,
     hourly_rate_cents: column.integer,
+    time_sync_provider: column.text,
     budgets: column.text,
     label_ids: column.text,
     status: column.text,

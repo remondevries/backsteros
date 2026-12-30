@@ -50,6 +50,10 @@ export const PROJECT_SERVICES = ["file_storage"] as const;
 export const projectServiceSchema = z.enum(PROJECT_SERVICES);
 export type ProjectService = z.infer<typeof projectServiceSchema>;
 
+/** Outside time trackers a project's tracked time can sync to. */
+export const PROJECT_TIME_SYNC_PROVIDERS = ["binarycocoa"] as const;
+export const projectTimeSyncProviderSchema = z.enum(PROJECT_TIME_SYNC_PROVIDERS);
+
 export const projectKeySchema = z
   .string()
   .regex(/^[A-Za-z0-9]{2,3}$/, "Use 2–3 letters or numbers");
@@ -144,6 +148,8 @@ export const projectSchema = z.object({
   healthCheckDomain: z.string().max(253).nullable(),
   /** Billable hourly rate in euro cents. Null means unset. */
   hourlyRateCents: z.number().int().nonnegative().nullable(),
+  /** Time tracker this project syncs to. Null means no time sync. */
+  timeSyncProvider: projectTimeSyncProviderSchema.nullable(),
   /**
    * Budget rows (`{ period, amountCents }[]`) — period is monthly / weekly /
    * quarterly. Empty when unset.
@@ -215,6 +221,7 @@ export const createProjectSchema = z.object({
   service: projectServiceSchema.nullable().optional(),
   healthCheckDomain: z.string().max(253).nullable().optional(),
   hourlyRateCents: z.number().int().nonnegative().nullable().optional(),
+  timeSyncProvider: projectTimeSyncProviderSchema.nullable().optional(),
   budgets: z
     .array(
       z.object({
