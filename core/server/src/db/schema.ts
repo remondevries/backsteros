@@ -4053,11 +4053,21 @@ export const firmChatHandoffs = pgTable(
       onDelete: "set null",
     }),
     tokenHash: text("token_hash").notNull(),
-    /** pending | replied | delivered | persisted | closed */
+    /** pending | replied | delivered | persisted | closed | timed_out | not_delivered */
     status: text("status").notNull().default("pending"),
     replyText: text("reply_text"),
     replyCards: jsonb("reply_cards").$type<Record<string, unknown>[] | null>(),
     messageId: text("message_id"),
+    /** User message this handoff answers, when known. */
+    requestMessageId: text("request_message_id"),
+    /** Text delivered to the bot, reused when the turn is retried. */
+    requestText: text("request_text"),
+    /** Firm webhook endpoint that received the handoff. */
+    webhookId: text("webhook_id"),
+    /** Stored timeout or delivery-failure notice. */
+    noticeMessageId: text("notice_message_id"),
+    /** Previous handoff this one retries. */
+    retryOfId: text("retry_of_id"),
     /** While in the future, a Firm instance is waiting to collect the reply. */
     leaseUntil: timestamp("lease_until", { withTimezone: true }),
     expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),

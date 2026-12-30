@@ -1027,6 +1027,9 @@ export const createFirmChatHandoffInputSchema = z.object({
   threadId: z.string().trim().min(1).nullable().optional(),
   agentName: z.string().trim().min(1).max(200),
   environment: chatEnvironmentSchema.optional(),
+  requestMessageId: z.string().trim().min(1).nullable().optional(),
+  requestText: z.string().trim().min(1).max(32000).nullable().optional(),
+  webhookId: z.string().trim().min(1).max(200).nullable().optional(),
 });
 
 export const firmChatHandoffSchema = z.object({

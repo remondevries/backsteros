@@ -723,6 +723,9 @@ export function registerAgentChatRoutes(app: Hono) {
         agentName: parsed.data.agentName,
         environment: parsed.data.environment ?? chatEnvironment(c),
         authorContactId: auth.contactId ?? null,
+        requestMessageId: parsed.data.requestMessageId,
+        requestText: parsed.data.requestText,
+        webhookId: parsed.data.webhookId,
       });
       c.header("Cache-Control", "no-store");
       return c.json(handoff, 201);
@@ -754,6 +757,41 @@ export function registerAgentChatRoutes(app: Hono) {
     } catch (error) {
       const status = errorStatus(error);
       const message = error instanceof Error ? error.message : "Could not read handoff";
+      return c.json({ error: message, code: errorCode(status) }, status);
+    }
+  });
+
+  app.post("/api/v1/chat/firm/handoffs/:handoffId/undelivered", async (c) => {
+    const auth = getAuth(c);
+    if (!canWriteUserMessage(auth)) return c.json(forbidden(), 403);
+    try {
+      await handoffs.markFirmChatHandoffUndelivered(
+        auth.workspaceId,
+        c.req.param("handoffId"),
+        chatEnvironment(c),
+      );
+      return c.json({ ok: true });
+    } catch (error) {
+      const status = errorStatus(error);
+      const message = error instanceof Error ? error.message : "Could not mark handoff undelivered";
+      return c.json({ error: message, code: errorCode(status) }, status);
+    }
+  });
+
+  app.post("/api/v1/chat/firm/handoffs/:handoffId/retry", async (c) => {
+    const auth = getAuth(c);
+    if (!canWriteUserMessage(auth)) return c.json(forbidden(), 403);
+    try {
+      const retry = await handoffs.prepareFirmChatHandoffRetry(
+        auth.workspaceId,
+        c.req.param("handoffId"),
+        chatEnvironment(c),
+      );
+      c.header("Cache-Control", "no-store");
+      return c.json(retry, 201);
+    } catch (error) {
+      const status = errorStatus(error);
+      const message = error instanceof Error ? error.message : "Could not retry handoff";
       return c.json({ error: message, code: errorCode(status) }, status);
     }
   });

@@ -8,7 +8,7 @@
  */
 import { createHash, randomUUID, timingSafeEqual } from "node:crypto";
 
-import { and, eq, gt, isNull, lt, or, sql } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNull, lt, or, sql } from "drizzle-orm";
 
 import type { ChatEnvironment } from "@backsteros/contracts";
 
@@ -90,6 +90,10 @@ export async function createFirmChatHandoff(
     agentName: string;
     environment: ChatEnvironment;
     authorContactId: string | null;
+    requestMessageId?: string | null;
+    requestText?: string | null;
+    webhookId?: string | null;
+    retryOfId?: string | null;
   },
 ) {
   const threadId = input.threadId?.trim() || null;
@@ -117,6 +121,10 @@ export async function createFirmChatHandoff(
     threadId,
     agentName: input.agentName.trim(),
     authorContactId: input.authorContactId,
+    requestMessageId: input.requestMessageId?.trim() || null,
+    requestText: input.requestText?.trim() || null,
+    webhookId: input.webhookId?.trim() || null,
+    retryOfId: input.retryOfId?.trim() || null,
     tokenHash: hashToken(replyToken),
     status: "pending",
     // Covers Firm's two webhook delivery attempts before it starts waiting.
@@ -179,6 +187,7 @@ async function persistHeldReply(row: DbFirmChatHandoff): Promise<boolean> {
       .update(firmChatHandoffs)
       .set({ messageId, updatedAt: new Date() })
       .where(eq(firmChatHandoffs.id, row.id));
+    await clearHandoffNotice(row);
     return true;
   } catch (error) {
     await db
@@ -234,7 +243,7 @@ export async function acceptFirmChatHandoffReply(
     .where(
       and(
         eq(firmChatHandoffs.id, id),
-        eq(firmChatHandoffs.status, "pending"),
+        inArray(firmChatHandoffs.status, ["pending", "timed_out"]),
         gt(firmChatHandoffs.expiresAt, now),
       ),
     )
@@ -378,6 +387,15 @@ export async function releaseFirmChatHandoff(
       .update(firmChatHandoffs)
       .set({ leaseUntil: null, updatedAt: now })
       .where(eq(firmChatHandoffs.id, id));
+    const age = now.getTime() - row.createdAt.getTime();
+    if (row.status === "pending" && age >= FIRM_CHAT_HANDOFF_REPLY_DEADLINE_MS) {
+      const [fresh] = await db
+        .select()
+        .from(firmChatHandoffs)
+        .where(eq(firmChatHandoffs.id, id))
+        .limit(1);
+      if (fresh?.status === "pending") await markHandoffOutcome(fresh, "timed_out");
+    }
   }
   wake(id);
   const [after] = await db
@@ -438,12 +456,187 @@ export async function sweepFirmChatHandoffs(now = new Date()): Promise<number> {
   return stored;
 }
 
+
+/** Visible reply deadline. Matches Firm's five-minute wait. */
+export const FIRM_CHAT_HANDOFF_REPLY_DEADLINE_MS = 5 * 60_000;
+
+async function resolveRequestMessageId(row: DbFirmChatHandoff): Promise<string | null> {
+  if (row.requestMessageId) return row.requestMessageId;
+  if (!row.threadId) return null;
+  const [found] = await db
+    .select({ id: chatThreadMessages.id })
+    .from(chatThreadMessages)
+    .where(
+      and(
+        eq(chatThreadMessages.workspaceId, row.workspaceId),
+        eq(chatThreadMessages.threadId, row.threadId),
+        eq(chatThreadMessages.speakerKind, "user"),
+        isNull(chatThreadMessages.deletedAt),
+        lt(chatThreadMessages.createdAt, new Date(row.createdAt.getTime() + 15_000)),
+      ),
+    )
+    .orderBy(desc(chatThreadMessages.createdAt))
+    .limit(1);
+  return found?.id ?? null;
+}
+
+async function storeHandoffNotice(
+  row: DbFirmChatHandoff,
+  state: "timed_out" | "not_delivered",
+): Promise<void> {
+  if (!row.threadId || row.noticeMessageId) return;
+  const requestMessageId = await resolveRequestMessageId(row);
+  const body =
+    state === "not_delivered"
+      ? "Couldn't deliver to " + row.agentName
+      : row.agentName + " didn't respond";
+  const result = await postFirmChatMessage(row.workspaceId, row.threadId, {
+    body,
+    speakerKind: "claude",
+    source: "firm_chat",
+    cards: [
+      {
+        type: "handoff-status",
+        state,
+        handoffId: row.id,
+        agentName: row.agentName,
+        webhookId: row.webhookId,
+      },
+    ],
+    authorContactId: null,
+    authorName: row.agentName,
+    replyToMessageId: requestMessageId,
+  });
+  await db
+    .update(firmChatHandoffs)
+    .set({
+      noticeMessageId: result.message.id,
+      requestMessageId: requestMessageId,
+      updatedAt: new Date(),
+    })
+    .where(eq(firmChatHandoffs.id, row.id));
+}
+
+async function clearHandoffNotice(row: DbFirmChatHandoff): Promise<void> {
+  if (!row.noticeMessageId) return;
+  await db
+    .update(chatThreadMessages)
+    .set({ deletedAt: new Date(), updatedAt: new Date() })
+    .where(eq(chatThreadMessages.id, row.noticeMessageId));
+}
+
+async function markHandoffOutcome(
+  row: DbFirmChatHandoff,
+  state: "timed_out" | "not_delivered",
+): Promise<boolean> {
+  const [updated] = await db
+    .update(firmChatHandoffs)
+    .set({ status: state, leaseUntil: null, updatedAt: new Date() })
+    .where(and(eq(firmChatHandoffs.id, row.id), eq(firmChatHandoffs.status, "pending")))
+    .returning();
+  if (!updated) return false;
+  try {
+    await storeHandoffNotice(updated, state);
+  } catch (error) {
+    logger.warn(
+      { handoffId: row.id, error: error instanceof Error ? error.message : String(error) },
+      "firm chat handoff notice could not be stored",
+    );
+  }
+  return true;
+}
+
+export async function markFirmChatHandoffUndelivered(
+  workspaceId: string,
+  id: string,
+  environment: ChatEnvironment,
+): Promise<void> {
+  const [row] = await db
+    .select()
+    .from(firmChatHandoffs)
+    .where(owned(workspaceId, id, environment))
+    .limit(1);
+  if (!row) throw httpError(404, "Handoff not found");
+  if (row.status !== "pending") return;
+  await markHandoffOutcome(row, "not_delivered");
+}
+
+export async function timeoutDueFirmChatHandoffs(now = new Date()): Promise<number> {
+  const deadline = new Date(now.getTime() - FIRM_CHAT_HANDOFF_REPLY_DEADLINE_MS);
+  const due = await db
+    .select()
+    .from(firmChatHandoffs)
+    .where(
+      and(
+        eq(firmChatHandoffs.status, "pending"),
+        lt(firmChatHandoffs.createdAt, deadline),
+        or(isNull(firmChatHandoffs.leaseUntil), lt(firmChatHandoffs.leaseUntil, now)),
+      ),
+    )
+    .limit(50);
+  let marked = 0;
+  for (const row of due) {
+    if (await markHandoffOutcome(row, "timed_out")) marked += 1;
+  }
+  return marked;
+}
+
+export async function prepareFirmChatHandoffRetry(
+  workspaceId: string,
+  id: string,
+  environment: ChatEnvironment,
+) {
+  const [row] = await db
+    .select()
+    .from(firmChatHandoffs)
+    .where(owned(workspaceId, id, environment))
+    .limit(1);
+  if (!row) throw httpError(404, "Handoff not found");
+  if (row.status !== "timed_out" && row.status !== "not_delivered") {
+    throw httpError(409, "That turn is not waiting for a retry");
+  }
+  let message = row.requestText?.trim() || "";
+  if (!message && row.requestMessageId) {
+    const [original] = await db
+      .select({ body: chatThreadMessages.body })
+      .from(chatThreadMessages)
+      .where(eq(chatThreadMessages.id, row.requestMessageId))
+      .limit(1);
+    message = original?.body?.trim() || "";
+  }
+  if (!message) throw httpError(409, "The original message is no longer available");
+  const created = await createFirmChatHandoff(workspaceId, {
+    threadId: row.threadId,
+    agentName: row.agentName,
+    environment,
+    authorContactId: row.authorContactId,
+    requestMessageId: row.requestMessageId,
+    requestText: message,
+    webhookId: row.webhookId,
+    retryOfId: row.id,
+  });
+  await db
+    .update(firmChatHandoffs)
+    .set({ status: "closed", leaseUntil: null, updatedAt: new Date() })
+    .where(eq(firmChatHandoffs.id, row.id));
+  await clearHandoffNotice(row);
+  return {
+    ...created,
+    webhookId: row.webhookId,
+    agentName: row.agentName,
+    message,
+    threadId: row.threadId,
+    previousHandoffId: row.id,
+  };
+}
+
 export function startFirmChatHandoffSweeper(intervalMs = 15_000): () => void {
   let running = false;
   const timer = setInterval(() => {
     if (running) return;
     running = true;
     sweepFirmChatHandoffs()
+      .then(() => timeoutDueFirmChatHandoffs())
       .catch((error: unknown) => {
         logger.warn(
           { error: error instanceof Error ? error.message : String(error) },

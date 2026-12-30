@@ -160,7 +160,22 @@ REMOTE
 fi
 
 echo "==> Verifying cloud replication knows crm_groups…"
-SECRET="$(grep '^CORE_REPLICATION_SECRET=' core/server/.env | cut -d= -f2-)"
+ENV_FOR_SECRET="core/server/.env"
+if [[ ! -f "$ENV_FOR_SECRET" ]]; then
+  if [[ -n "${LOCAL_CORE_ENV_FILE:-}" && -f "${LOCAL_CORE_ENV_FILE}" ]]; then
+    ENV_FOR_SECRET="$LOCAL_CORE_ENV_FILE"
+  elif [[ -f "$HOME/.config/backsteros/local-core.env" ]]; then
+    ENV_FOR_SECRET="$HOME/.config/backsteros/local-core.env"
+  elif [[ -f "$HOME/BacksterOS/Projects/OS/Codebase/core/server/.env" ]]; then
+    ENV_FOR_SECRET="$HOME/BacksterOS/Projects/OS/Codebase/core/server/.env"
+  fi
+fi
+if [[ ! -f "$ENV_FOR_SECRET" ]]; then
+  echo "    WARN: no local env file for the replication check; skipping crm_groups verification"
+  SECRET=""
+else
+  SECRET="$(grep '^CORE_REPLICATION_SECRET=' "$ENV_FOR_SECRET" | cut -d= -f2- || true)"
+fi
 CHANGES="$(curl -sf --max-time 15 \
   "${CLOUD_BASE}/internal/core-replication/changes?table=crm_groups&since=1970-01-01T00:00:00.000Z&since_id=" \
   -H "Authorization: Bearer ${SECRET}" || true)"
