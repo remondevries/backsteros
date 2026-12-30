@@ -129,9 +129,15 @@ export function snippetForBinaryDocument(input: {
   return `${name} · ${ext} · ${size}`;
 }
 
+/** Max bytes for a binary project document, including vault replication. */
+export const MAX_DOCUMENT_FILE_BYTES = 500 * 1024 * 1024;
+
+/** Legacy base64 replication stays buffered, so keep its previous upper bound. */
+export const MAX_LEGACY_VAULT_FILE_BYTES = 50 * 1024 * 1024;
+
 /** Max bytes for vault twinning of a path (markdown vs binary). */
 export function vaultReplicationMaxBytes(relativePath: string): number {
   const ext = extensionFromPath(relativePath);
   if (ext === "md") return 5 * 1024 * 1024;
-  return 50 * 1024 * 1024;
+  return MAX_DOCUMENT_FILE_BYTES;
 }

@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { createReadStream } from "node:fs";
 import {
   access,
   constants,
@@ -24,9 +25,16 @@ import {
   getR2Object,
   headR2Object,
   isR2Configured,
+  getR2ObjectStream,
   putR2Object,
+  putR2ObjectFile,
   shouldRefreshLocalFromRemote,
 } from "./r2-object-store.js";
+import {
+  hashFileStream,
+  writeStreamToFile,
+  type FileInputStream,
+} from "./stream-file.js";
 import {
   contentTypeForDocumentPath,
   DEFAULT_MARKDOWN_CONTENT_TYPE,
@@ -1120,6 +1128,97 @@ export async function putObject(
     etag: documentContentEtag(bytes),
     byteSize: bytes.byteLength,
   };
+}
+
+export async function putObjectStream(
+  key: string,
+  input: FileInputStream,
+  contentType: string,
+  maxBytes: number,
+): Promise<{ etag: string; byteSize: number; checksum: string }> {
+  const absolute = await absolutePathForKey(key, undefined, "write");
+  await mkdir(path.dirname(absolute), { recursive: true });
+  const stored = await writeStreamToFile(absolute, input, {
+    maxBytes,
+    rejectEmpty: true,
+  });
+  if (isR2Configured()) {
+    await putR2ObjectFile(r2ObjectKey(key), absolute, stored.byteSize, contentType);
+    const now = new Date();
+    await utimes(absolute, now, now);
+  }
+  return {
+    etag: stored.checksum.slice(0, 32),
+    byteSize: stored.byteSize,
+    checksum: stored.checksum,
+  };
+}
+
+/** Resolve a binary object on disk without loading its contents into memory. */
+export async function getObjectFile(
+  key: string,
+): Promise<{ absolute: string; byteSize: number; contentType: string }> {
+  let absolute = await absolutePathForKey(key);
+  const preferred = await absolutePathForKey(key, undefined, "write");
+  let info = await stat(absolute).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  });
+  if (info && absolute !== preferred) {
+    await mkdir(path.dirname(preferred), { recursive: true });
+    try {
+      await rename(absolute, preferred);
+      absolute = preferred;
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== "EXDEV") throw error;
+      await writeStreamToFile(preferred, createReadStream(absolute), {
+        maxBytes: Number.MAX_SAFE_INTEGER,
+      });
+      await unlink(absolute);
+      absolute = preferred;
+    }
+  }
+  if (isR2Configured()) {
+    let remote: { lastModifiedMs: number } | null = null;
+    try {
+      remote = await headR2Object(r2ObjectKey(key));
+    } catch (error) {
+      console.warn("[storage] R2 head failed", r2ObjectKey(key), error);
+    }
+    if (remote && (!info || shouldRefreshLocalFromRemote(info.mtimeMs, remote.lastModifiedMs))) {
+      const downloaded = await getR2ObjectStream(r2ObjectKey(key));
+      if (downloaded) {
+        try {
+          await writeStreamToFile(
+            preferred,
+            downloaded.body as AsyncIterable<Uint8Array>,
+            { maxBytes: Number.MAX_SAFE_INTEGER },
+          );
+        } finally {
+          downloaded.body.destroy();
+        }
+        const stamped = new Date(remote.lastModifiedMs || Date.now());
+        await utimes(preferred, stamped, stamped);
+        absolute = preferred;
+      }
+    }
+  }
+  info = await stat(absolute).catch((error: NodeJS.ErrnoException) => {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  });
+  if (!info) throw new Error("STORAGE_OBJECT_NOT_FOUND");
+  return {
+    absolute,
+    byteSize: info.size,
+    contentType: contentTypeForDocumentPath(preferred),
+  };
+}
+
+export async function getObjectFileMetadata(key: string) {
+  const file = await getObjectFile(key);
+  const hashed = await hashFileStream(file.absolute);
+  return { ...file, byteSize: hashed.byteSize, checksum: hashed.checksum };
 }
 
 export type GetObjectOptions = {

@@ -1,4 +1,5 @@
 import type { Context, Hono } from "hono";
+import { StreamFileError } from "../../lib/stream-file.js";
 import { getConnInfo } from "@hono/node-server/conninfo";
 import { and, eq } from "drizzle-orm";
 
@@ -44,7 +45,9 @@ import { syncDocumentMetadataAfterVaultWrite } from "../vault-document-metadata.
 import {
   applyVaultFileDelete,
   applyVaultFilePut,
+  applyVaultFileStream,
   listMarkdownFiles,
+  readVaultFileStream,
   readVaultMarkdownBase64,
   requireVaultRoot,
   VaultPathError,
@@ -798,6 +801,9 @@ export function registerCoreReplicationRoutes(app: Hono) {
     }
     try {
       const vaultRoot = await requireVaultRoot();
+      if (c.req.header("X-Vault-Transfer") === "raw") {
+        return await readVaultFileStream(vaultRoot, relativePath);
+      }
       const file = await readVaultMarkdownBase64(vaultRoot, relativePath);
       return c.json({
         path: relativePath.trim().replace(/\\/g, "/"),
@@ -858,6 +864,59 @@ export function registerCoreReplicationRoutes(app: Hono) {
     } catch (error) {
       if (error instanceof VaultPathError) {
         return c.json({ error: error.message, code: error.code }, 400);
+      }
+      if (error instanceof Error && error.message === "STORAGE_NOT_CONFIGURED") {
+        return c.json(
+          { error: "Vault not configured", code: "storage_not_configured" },
+          503,
+        );
+      }
+      throw error;
+    }
+  });
+
+  app.put("/internal/core-replication/vault/stream", async (c) => {
+    if (!replicationAuth(c.req.header("Authorization"))) {
+      return c.json(unauthorized(), 401);
+    }
+    const relativePath = c.req.query("path");
+    const mtimeRaw = c.req.query("mtimeMs");
+    const lengthRaw = c.req.header("content-length");
+    const mtimeMs = Number(mtimeRaw);
+    const expectedSize = lengthRaw === undefined ? undefined : Number(lengthRaw);
+    if (
+      !relativePath?.trim() ||
+      !mtimeRaw ||
+      !Number.isFinite(mtimeMs) ||
+      (expectedSize !== undefined &&
+        (!Number.isSafeInteger(expectedSize) || expectedSize < 0))
+    ) {
+      return c.json(
+        { error: "Valid path and mtimeMs are required", code: "bad_request" as const },
+        400,
+      );
+    }
+    try {
+      const vaultRoot = await requireVaultRoot();
+      const result = await applyVaultFileStream(vaultRoot, {
+        path: relativePath,
+        mtimeMs,
+        stream: c.req.raw.body,
+        expectedSize,
+      });
+      if (result === "applied") {
+        await syncDocumentMetadataAfterVaultWrite(relativePath);
+      }
+      return c.json({ result });
+    } catch (error) {
+      if (error instanceof VaultPathError) {
+        return c.json({ error: error.message, code: error.code }, 400);
+      }
+      if (error instanceof StreamFileError) {
+        return c.json(
+          { error: error.message, code: error.code },
+          error.code === "payload_too_large" ? 413 : 400,
+        );
       }
       if (error instanceof Error && error.message === "STORAGE_NOT_CONFIGURED") {
         return c.json(

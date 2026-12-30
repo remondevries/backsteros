@@ -11,6 +11,8 @@ import { db } from "../db/index.js";
 import { documentSearchIndex, documents, projects, tasks } from "../db/schema.js";
 import { newId } from "../lib/crypto.js";
 import { bodyForSnippet } from "../lib/document-frontmatter.js";
+import { MAX_DOCUMENT_FILE_BYTES } from "../lib/project-document-files.js";
+import type { FileInputStream } from "../lib/stream-file.js";
 import {
   resolveDocumentListPagination,
   resolveSectionIfMatchVersion,
@@ -46,7 +48,9 @@ import {
   documentContentEtag,
   ensureProjectVaultFolders,
   getObject,
+  getObjectFile,
   putObject,
+  putObjectStream,
   snippetForContent,
   SPACES_CATEGORY_KNOWLEDGE_BASE,
   SPACES_CATEGORY_SUPPORT,
@@ -810,6 +814,37 @@ export async function getDocumentBinaryContent(
   }
 }
 
+export async function getDocumentBinaryFile(workspaceId: string, id: string) {
+  const row = await getDocumentRow(workspaceId, id);
+  if (!row) return null;
+  try {
+    const file = await getObjectFile(row.storageKey);
+    return {
+      row,
+      absolute: file.absolute as string | null,
+      byteSize: file.byteSize,
+      contentType:
+        row.contentType?.trim() ||
+        file.contentType ||
+        contentTypeForDocumentPath(row.storageKey),
+    };
+  } catch (error) {
+    if (error instanceof Error && error.message === "STORAGE_OBJECT_NOT_FOUND") {
+      if ((row.byteSize ?? 0) === 0) {
+        return {
+          row,
+          absolute: null as string | null,
+          byteSize: 0,
+          contentType:
+            row.contentType?.trim() ||
+            contentTypeForDocumentPath(row.storageKey),
+        };
+      }
+    }
+    throw error;
+  }
+}
+
 export async function putDocumentBinaryContent(
   workspaceId: string,
   id: string,
@@ -817,6 +852,28 @@ export async function putDocumentBinaryContent(
     bytes: Uint8Array;
     contentType?: string | null;
   },
+): Promise<NonNullable<Awaited<ReturnType<typeof getDocumentRow>>> | null> {
+  return writeDocumentBinaryContent(workspaceId, id, input);
+}
+
+export async function putDocumentBinaryStream(
+  workspaceId: string,
+  id: string,
+  input: {
+    stream: FileInputStream;
+    contentType?: string | null;
+  },
+): Promise<NonNullable<Awaited<ReturnType<typeof getDocumentRow>>> | null> {
+  return writeDocumentBinaryContent(workspaceId, id, input);
+}
+
+async function writeDocumentBinaryContent(
+  workspaceId: string,
+  id: string,
+  input: (
+    | { bytes: Uint8Array; stream?: never }
+    | { stream: FileInputStream; bytes?: never }
+  ) & { contentType?: string | null },
 ): Promise<NonNullable<Awaited<ReturnType<typeof getDocumentRow>>> | null> {
   const existing = await getDocumentRow(workspaceId, id);
   if (!existing) return null;
@@ -832,12 +889,22 @@ export async function putDocumentBinaryContent(
     throw new Error("USE_MARKDOWN_CONTENT_ENDPOINT");
   }
 
-  const stored = await putObject(
-    existing.storageKey,
-    input.bytes,
-    contentType,
-  );
-  const checksum = checksumForContent(input.bytes);
+  let stored: { etag: string | null; byteSize: number };
+  let checksum: string;
+  if ("stream" in input && input.stream !== undefined) {
+    const streamed = await putObjectStream(
+      existing.storageKey,
+      input.stream,
+      contentType,
+      MAX_DOCUMENT_FILE_BYTES,
+    );
+    stored = streamed;
+    checksum = streamed.checksum;
+  } else {
+    const bytes = input.bytes ?? new Uint8Array();
+    stored = await putObject(existing.storageKey, bytes, contentType);
+    checksum = checksumForContent(bytes);
+  }
   const snippet = snippetForBinaryDocument({
     path: existing.path,
     title: existing.title,

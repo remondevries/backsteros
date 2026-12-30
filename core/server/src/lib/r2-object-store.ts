@@ -13,6 +13,7 @@ import {
   S3Client,
 } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+import { createReadStream } from "node:fs";
 import type { Readable } from "node:stream";
 
 /** Ignore sub-second clock skew so our own upload does not look stale. */
@@ -143,6 +144,48 @@ export async function putR2Object(
 }
 
 /** Short-lived browser PUT URL; caller must send the same Content-Type. */
+let streamClient: S3Client | null = null;
+let streamClientKey = "";
+
+export async function putR2ObjectFile(
+  key: string,
+  absolute: string,
+  byteSize: number,
+  contentType: string,
+): Promise<void> {
+  const config = readR2Config();
+  if (!config) throw new Error("R2_NOT_CONFIGURED");
+  const keyId = config.endpoint + "\n" + config.accessKeyId + "\n" + config.secretAccessKey;
+  if (!streamClient || streamClientKey !== keyId) {
+    streamClient?.destroy();
+    // Keep the same fixed-length PutObject format as buffered uploads.
+    streamClient = new S3Client({
+      region: config.region,
+      endpoint: config.endpoint,
+      credentials: {
+        accessKeyId: config.accessKeyId,
+        secretAccessKey: config.secretAccessKey,
+      },
+      requestChecksumCalculation: "WHEN_REQUIRED",
+    });
+    streamClientKey = keyId;
+  }
+  const stream = createReadStream(absolute);
+  try {
+    await streamClient.send(
+      new PutObjectCommand({
+        Bucket: config.bucket,
+        Key: key,
+        Body: stream,
+        ContentLength: byteSize,
+        ContentType: contentType,
+      }),
+    );
+  } finally {
+    stream.destroy();
+  }
+}
+
 export async function presignR2PutObject(
   key: string,
   contentType: string,

@@ -30,9 +30,17 @@ import {
   rewriteLegacyKnowledgeBaseStorageKey,
 } from "../../lib/storage.js";
 import { getCoreReplicationConfig } from "./config.js";
+import {
+  fileWebStream,
+  hashFileStream,
+  StreamFileError,
+  writeStreamToFile,
+} from "../../lib/stream-file.js";
 
 import {
+  isMarkdownDocumentPath,
   isReplicableVaultFile,
+  MAX_LEGACY_VAULT_FILE_BYTES,
   vaultReplicationMaxBytes,
 } from "../../lib/project-document-files.js";
 import {
@@ -375,8 +383,7 @@ export async function writeVaultManifest(
 }
 
 export async function sha256File(absolutePath: string): Promise<string> {
-  const bytes = await readFile(absolutePath);
-  return createHash("sha256").update(bytes).digest("hex");
+  return (await hashFileStream(absolutePath)).checksum;
 }
 
 export async function readVaultMarkdownBase64(
@@ -385,7 +392,10 @@ export async function readVaultMarkdownBase64(
 ): Promise<{ contentBase64: string; mtimeMs: number; size: number }> {
   const absolute = resolveSafeVaultAbsolute(vaultRoot, relativePath);
   const info = await stat(absolute);
-  const maxBytes = vaultReplicationMaxBytes(relativePath);
+  const maxBytes = Math.min(
+    vaultReplicationMaxBytes(relativePath),
+    MAX_LEGACY_VAULT_FILE_BYTES,
+  );
   if (info.size > maxBytes) {
     throw new VaultPathError(
       `Vault file exceeds ${maxBytes} bytes`,
@@ -406,7 +416,10 @@ export async function applyVaultFilePut(
   const relativePath = normalizeVaultMarkdownPath(input.path);
   const absolute = resolveSafeVaultAbsolute(vaultRoot, relativePath);
   const bytes = Buffer.from(input.contentBase64, "base64");
-  const maxBytes = vaultReplicationMaxBytes(relativePath);
+  const maxBytes = Math.min(
+    vaultReplicationMaxBytes(relativePath),
+    MAX_LEGACY_VAULT_FILE_BYTES,
+  );
   if (bytes.byteLength > maxBytes) {
     throw new VaultPathError(
       `Vault file exceeds ${maxBytes} bytes`,
@@ -435,6 +448,135 @@ export async function applyVaultFilePut(
   await utimes(absolute, mtimeSec, mtimeSec);
   markVaultMarkdownDirty(relativePath);
   return "applied";
+}
+
+const VAULT_STREAM_THRESHOLD = 1024 * 1024;
+const VAULT_STREAM_TIMEOUT_MS = 10 * 60 * 1000;
+
+function useVaultStreaming(relativePath: string, size: number): boolean {
+  return !isMarkdownDocumentPath(relativePath) && size > VAULT_STREAM_THRESHOLD;
+}
+
+export async function readVaultFileStream(
+  vaultRoot: string,
+  relativePath: string,
+): Promise<Response> {
+  const absolute = resolveSafeVaultAbsolute(vaultRoot, relativePath);
+  const info = await stat(absolute);
+  const maxBytes = vaultReplicationMaxBytes(relativePath);
+  if (info.size > maxBytes) {
+    throw new VaultPathError('Vault file exceeds ' + maxBytes + ' bytes');
+  }
+  return new Response(fileWebStream(absolute), {
+    status: 200,
+    headers: {
+      "Content-Type": "application/octet-stream",
+      "Content-Length": String(info.size),
+      "X-Vault-Transfer": "raw",
+      "X-Vault-Path": encodeURIComponent(relativePath.trim().replace(/\\/g, "/")),
+      "X-Vault-Mtime": String(Math.trunc(info.mtimeMs)),
+      "X-Vault-Size": String(info.size),
+    },
+  });
+}
+
+export async function applyVaultFileStream(
+  vaultRoot: string,
+  input: {
+    path: string;
+    mtimeMs: number;
+    stream: ReadableStream<Uint8Array> | null;
+    expectedChecksum?: string;
+    expectedSize?: number;
+  },
+): Promise<"applied" | "skipped"> {
+  const relativePath = normalizeVaultMarkdownPath(input.path);
+  const absolute = resolveSafeVaultAbsolute(vaultRoot, relativePath);
+  const maxBytes = vaultReplicationMaxBytes(relativePath);
+  if (input.expectedSize !== undefined && input.expectedSize > maxBytes) {
+    throw new VaultPathError('Vault file exceeds ' + maxBytes + ' bytes');
+  }
+  try {
+    const result = await writeStreamToFile(absolute, input.stream, {
+      maxBytes,
+      expectedChecksum: input.expectedChecksum,
+      expectedSize: input.expectedSize,
+      mtimeMs: input.mtimeMs,
+      skip: async ({ byteSize }) => {
+        let existing;
+        try {
+          existing = await stat(absolute);
+        } catch {
+          return false;
+        }
+        if (byteSize === 0 && existing.size > 0) return true;
+        return existing.mtimeMs >= input.mtimeMs && existing.size === byteSize;
+      },
+    });
+    if (result.skipped) return "skipped";
+    markVaultMarkdownDirty(relativePath);
+    return "applied";
+  } catch (error) {
+    if (error instanceof StreamFileError && error.code === "payload_too_large") {
+      throw new VaultPathError('Vault file exceeds ' + maxBytes + ' bytes');
+    }
+    throw error;
+  }
+}
+
+export async function applyVaultPullResponse(
+  vaultRoot: string,
+  response: Response,
+): Promise<{ result: "applied" | "skipped"; path: string; mtimeMs: number; size: number }> {
+  if (response.headers.get("x-vault-transfer") === "raw") {
+    const encodedPath = response.headers.get("x-vault-path");
+    const mtimeRaw = response.headers.get("x-vault-mtime");
+    const sizeRaw = response.headers.get("x-vault-size");
+    const mtimeMs = Number(mtimeRaw);
+    const size = Number(sizeRaw);
+    if (
+      !encodedPath ||
+      mtimeRaw === null ||
+      sizeRaw === null ||
+      !Number.isFinite(mtimeMs) ||
+      !Number.isSafeInteger(size) ||
+      size < 0
+    ) {
+      await response.body?.cancel().catch(() => {});
+      throw new Error("vault GET returned invalid streamed body");
+    }
+    const relativePath = decodeURIComponent(encodedPath);
+    const result = await applyVaultFileStream(vaultRoot, {
+      path: relativePath,
+      mtimeMs,
+      stream: response.body,
+      expectedSize: size,
+    });
+    return { result, path: relativePath, mtimeMs, size };
+  }
+  const body = (await response.json()) as {
+    path?: string;
+    mtimeMs?: number;
+    contentBase64?: string;
+  };
+  if (
+    typeof body.path !== "string" ||
+    typeof body.mtimeMs !== "number" ||
+    typeof body.contentBase64 !== "string"
+  ) {
+    throw new Error("vault GET returned invalid body");
+  }
+  const result = await applyVaultFilePut(vaultRoot, {
+    path: body.path,
+    mtimeMs: body.mtimeMs,
+    contentBase64: body.contentBase64,
+  });
+  return {
+    result,
+    path: body.path,
+    mtimeMs: body.mtimeMs,
+    size: Buffer.byteLength(body.contentBase64, "base64"),
+  };
 }
 
 export async function applyVaultFileDelete(
@@ -566,50 +708,41 @@ export async function pullVaultFromPeer(
   const nextManifest: VaultManifest = { ...previous };
 
   for (const remote of pullBatch) {
-    const url = new URL(`${config.peerUrl}/internal/core-replication/vault/file`);
+    const streamed = useVaultStreaming(remote.relativePath, remote.size);
+    const url = new URL(config.peerUrl + "/internal/core-replication/vault/file");
     url.searchParams.set("path", remote.relativePath);
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), timeoutMs);
+    const timeout = setTimeout(
+      () => controller.abort(),
+      streamed ? Math.max(timeoutMs, VAULT_STREAM_TIMEOUT_MS) : timeoutMs,
+    );
     try {
       const response = await fetch(url, {
-        headers: { Authorization: `Bearer ${config.secret}` },
+        headers: {
+          Authorization: "Bearer " + config.secret,
+          ...(streamed ? { "X-Vault-Transfer": "raw" } : {}),
+        },
         signal: controller.signal,
       });
       if (!response.ok) {
         const text = await response.text();
         throw new Error(
-          `vault GET ${remote.relativePath} failed (${response.status}): ${text}`,
+          "vault GET " + remote.relativePath + " failed (" + response.status + "): " + text,
         );
       }
-      const body = (await response.json()) as {
-        path?: string;
-        mtimeMs?: number;
-        contentBase64?: string;
-      };
-      if (
-        typeof body.path !== "string" ||
-        typeof body.mtimeMs !== "number" ||
-        typeof body.contentBase64 !== "string"
-      ) {
-        throw new Error(`vault GET ${remote.relativePath} returned invalid body`);
-      }
-      const result = await applyVaultFilePut(vaultRoot, {
-        path: body.path,
-        mtimeMs: body.mtimeMs,
-        contentBase64: body.contentBase64,
-      });
-      if (result === "applied") {
+      const pulled = await applyVaultPullResponse(vaultRoot, response);
+      if (pulled.result === "applied") {
         applied += 1;
         const { syncDocumentMetadataAfterVaultWrite } = await import(
           "../vault-document-metadata.js"
         );
-        await syncDocumentMetadataAfterVaultWrite(body.path);
+        await syncDocumentMetadataAfterVaultWrite(pulled.path);
       } else {
         skipped += 1;
       }
       nextManifest[remote.relativePath] = {
-        mtimeMs: body.mtimeMs,
-        size: Buffer.from(body.contentBase64, "base64").byteLength,
+        mtimeMs: pulled.mtimeMs,
+        size: pulled.size,
       };
     } finally {
       clearTimeout(timeout);
@@ -744,30 +877,69 @@ export async function pushVaultToPeer(
   const nextManifest: VaultManifest = { ...previous };
 
   for (const file of upsertBatch) {
-    const payload = await readVaultMarkdownBase64(vaultRoot, file.relativePath);
+    const absolute = resolveSafeVaultAbsolute(vaultRoot, file.relativePath);
+    const info = await stat(absolute);
+    const streamed = useVaultStreaming(file.relativePath, info.size);
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), timeoutMs);
+    const timeout = setTimeout(
+      () => controller.abort(),
+      streamed ? Math.max(timeoutMs, VAULT_STREAM_TIMEOUT_MS) : timeoutMs,
+    );
     try {
-      const response = await fetch(
-        `${config.peerUrl}/internal/core-replication/vault/file`,
-        {
+      let payload: { mtimeMs: number; size: number };
+      let response: Response | null = null;
+      if (streamed) {
+        const maxBytes = vaultReplicationMaxBytes(file.relativePath);
+        if (info.size > maxBytes) {
+          throw new VaultPathError('Vault file exceeds ' + maxBytes + ' bytes');
+        }
+        payload = { mtimeMs: Math.trunc(info.mtimeMs), size: info.size };
+        const url = new URL(config.peerUrl + "/internal/core-replication/vault/stream");
+        url.searchParams.set("path", file.relativePath);
+        url.searchParams.set("mtimeMs", String(payload.mtimeMs));
+        const init: RequestInit & { duplex: "half" } = {
           method: "PUT",
-          headers: replicationHeaders(config.secret),
-          body: JSON.stringify({
-            path: file.relativePath,
-            mtimeMs: payload.mtimeMs,
-            contentBase64: payload.contentBase64,
-          }),
+          headers: {
+            Authorization: "Bearer " + config.secret,
+            "Content-Type": "application/octet-stream",
+            "Content-Length": String(info.size),
+          },
+          body: fileWebStream(absolute) as BodyInit,
+          duplex: "half",
           signal: controller.signal,
-        },
-      );
+        };
+        response = await fetch(url, init);
+        if (response.status === 404) {
+          // Older peer during a rolling deployment: use the legacy format.
+          await response.body?.cancel().catch(() => {});
+          response = null;
+        }
+      } else {
+        payload = { mtimeMs: 0, size: 0 };
+      }
+      if (!response) {
+        const legacy = await readVaultMarkdownBase64(vaultRoot, file.relativePath);
+        payload = legacy;
+        response = await fetch(
+          config.peerUrl + "/internal/core-replication/vault/file",
+          {
+            method: "PUT",
+            headers: replicationHeaders(config.secret),
+            body: JSON.stringify({
+              path: file.relativePath,
+              mtimeMs: legacy.mtimeMs,
+              contentBase64: legacy.contentBase64,
+            }),
+            signal: controller.signal,
+          },
+        );
+      }
       if (!response.ok) {
         const text = await response.text();
         throw new Error(
-          `vault PUT ${file.relativePath} failed (${response.status}): ${text}`,
+          "vault PUT " + file.relativePath + " failed (" + response.status + "): " + text,
         );
       }
-      const absolute = resolveSafeVaultAbsolute(vaultRoot, file.relativePath);
       nextManifest[file.relativePath] = {
         mtimeMs: payload.mtimeMs,
         size: payload.size,

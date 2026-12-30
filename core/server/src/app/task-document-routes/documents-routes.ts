@@ -48,6 +48,7 @@ import {
 import type { Hono } from "../route-deps.js";
 import { recordDocumentActivity } from "../../services/document-activities.js";
 import { inlineContentDisposition } from "../../lib/content-disposition-filename.js";
+import { fileWebStream, StreamFileError } from "../../lib/stream-file.js";
 
 function recordDocumentActivitySafe(
   workspaceId: string,
@@ -508,7 +509,7 @@ export function registerDocumentsRoutes(app: Hono) {
     }
 
     try {
-      const result = await documentService.getDocumentBinaryContent(
+      const result = await documentService.getDocumentBinaryFile(
         auth.workspaceId,
         c.req.param("id"),
       );
@@ -532,13 +533,16 @@ export function registerDocumentsRoutes(app: Hono) {
       const download = c.req.query("download") === "1";
       const headers = new Headers({
         "Content-Type": result.contentType || "application/octet-stream",
-        "Content-Length": String(result.bytes.byteLength),
+        "Content-Length": String(result.byteSize),
         "Content-Disposition": download
           ? `attachment; filename="${filename.replace(/[^\x20-\x7E"]/g, "_")}"`
           : inlineContentDisposition(filename),
         "Cache-Control": "private, max-age=60",
       });
-      return new Response(Buffer.from(result.bytes), { status: 200, headers });
+      return new Response(
+        result.absolute ? fileWebStream(result.absolute) : Buffer.alloc(0),
+        { status: 200, headers },
+      );
     } catch (error) {
       if (error instanceof Error && error.message === "STORAGE_OBJECT_NOT_FOUND") {
         return c.json(
@@ -559,25 +563,10 @@ export function registerDocumentsRoutes(app: Hono) {
     try {
       const documentId = c.req.param("id");
       const contentType = c.req.header("content-type") ?? null;
-      const buffer = await c.req.arrayBuffer();
-      const bytes = new Uint8Array(buffer);
-      if (bytes.byteLength === 0) {
-        return c.json(
-          { error: "Empty body", code: "empty_body" },
-          400,
-        );
-      }
-      if (bytes.byteLength > 50 * 1024 * 1024) {
-        return c.json(
-          { error: "File exceeds 50 MB limit", code: "payload_too_large" },
-          413,
-        );
-      }
-
-      const row = await documentService.putDocumentBinaryContent(
+      const row = await documentService.putDocumentBinaryStream(
         auth.workspaceId,
         documentId,
-        { bytes, contentType },
+        { stream: c.req.raw.body, contentType },
       );
       if (!row) {
         return c.json(notFound("Document"), 404);
@@ -589,6 +578,15 @@ export function registerDocumentsRoutes(app: Hono) {
       });
       return c.json(toDocument(row), 200);
     } catch (error) {
+      if (error instanceof StreamFileError) {
+        if (error.code === "empty_body") {
+          return c.json({ error: "Empty body", code: "empty_body" }, 400);
+        }
+        return c.json(
+          { error: error.message, code: error.code },
+          error.code === "payload_too_large" ? 413 : 400,
+        );
+      }
       if (error instanceof Error && error.message === "FOLDER_HAS_NO_CONTENT") {
         return c.json(
           { error: "Folders have no binary content", code: "folder_no_content" },

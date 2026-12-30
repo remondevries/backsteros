@@ -17,13 +17,14 @@ import {
   checksumForContent,
   documentContentEtag,
   getObject,
+  getObjectFileMetadata,
   putObject,
   resolveVaultPath,
   snippetForContent,
 } from "../lib/storage.js";
 import { getCoreReplicationConfig } from "./core-replication/config.js";
 import {
-  applyVaultFilePut,
+  applyVaultPullResponse,
   listMarkdownFiles,
 } from "./core-replication/vault-replication.js";
 import { withDocumentContentRowLock } from "./document-content-row-lock.js";
@@ -82,12 +83,22 @@ export async function syncDocumentMetadataFromStorageKey(
       let bytes: Uint8Array;
       let byteSize: number;
       let objectContentType: string;
+      let streamedChecksum: string | null = null;
       try {
-        const object = await getObject(storageKey);
-        content = object.body;
-        bytes = object.bytes;
-        byteSize = object.byteSize;
-        objectContentType = object.contentType;
+        if (!isMarkdownDocumentPath(storageKey)) {
+          const file = await getObjectFileMetadata(storageKey);
+          content = "";
+          bytes = new Uint8Array();
+          byteSize = file.byteSize;
+          objectContentType = file.contentType;
+          streamedChecksum = file.checksum;
+        } else {
+          const object = await getObject(storageKey);
+          content = object.body;
+          bytes = object.bytes;
+          byteSize = object.byteSize;
+          objectContentType = object.contentType;
+        }
       } catch {
         return "skipped" as const;
       }
@@ -100,7 +111,7 @@ export async function syncDocumentMetadataFromStorageKey(
 
       let checksum =
         byteSize > 0
-          ? checksumForContent(markdown ? content : bytes)
+          ? streamedChecksum ?? checksumForContent(markdown ? content : bytes)
           : null;
       let snippet = byteSize > 0
         ? markdown
@@ -113,7 +124,7 @@ export async function syncDocumentMetadataFromStorageKey(
         : null;
       let contentEtag =
         byteSize > 0
-          ? documentContentEtag(markdown ? content : bytes)
+          ? streamedChecksum?.slice(0, 32) ?? documentContentEtag(markdown ? content : bytes)
           : null;
 
       if (
@@ -304,29 +315,16 @@ export async function pullVaultMarkdownFromPeer(
 
   try {
     const response = await fetch(url, {
-      headers: { Authorization: `Bearer ${config.secret}` },
+      headers: {
+        Authorization: "Bearer " + config.secret,
+        ...(!isMarkdownDocumentPath(relativePath) ? { "X-Vault-Transfer": "raw" } : {}),
+      },
       signal: controller.signal,
     });
     if (!response.ok) {
       return false;
     }
-    const body = (await response.json()) as {
-      path?: string;
-      mtimeMs?: number;
-      contentBase64?: string;
-    };
-    if (
-      typeof body.path !== "string" ||
-      typeof body.mtimeMs !== "number" ||
-      typeof body.contentBase64 !== "string"
-    ) {
-      return false;
-    }
-    await applyVaultFilePut(vaultRoot, {
-      path: body.path,
-      mtimeMs: body.mtimeMs,
-      contentBase64: body.contentBase64,
-    });
+    await applyVaultPullResponse(vaultRoot, response);
     return true;
   } catch {
     return false;

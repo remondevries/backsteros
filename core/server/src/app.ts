@@ -30,6 +30,7 @@ import {
   isDevGatewayOrigin,
 } from "./lib/powersync-auth.js";
 import { MAX_UPLOAD_BYTES } from "./lib/upload-limits.js";
+import { MAX_DOCUMENT_FILE_BYTES } from "./lib/project-document-files.js";
 
 installOpsLogConsoleCapture();
 
@@ -121,20 +122,37 @@ export function createApp() {
       ],
     }),
   );
-  app.use(
-    "*",
-    bodyLimit({
-      maxSize: MAX_UPLOAD_BYTES,
-      onError: (c) =>
-        c.json(
-          {
-            error: "Request body too large",
-            code: "payload_too_large" as const,
-          },
-          413,
-        ),
-    }),
-  );
+  const defaultBodyLimit = bodyLimit({
+    maxSize: MAX_UPLOAD_BYTES,
+    onError: (c) =>
+      c.json(
+        {
+          error: "Request body too large",
+          code: "payload_too_large" as const,
+        },
+        413,
+      ),
+  });
+  app.use("*", async (c, next) => {
+    const pathname = new URL(c.req.url).pathname;
+    const streamedDocument =
+      c.req.method === "PUT" &&
+      (/^\/api\/v1\/documents\/[^/]+\/content\/raw\/?$/.test(pathname) ||
+        pathname === "/internal/core-replication/vault/stream");
+    if (!streamedDocument) return defaultBodyLimit(c, next);
+    const length = c.req.header("content-length");
+    if (length && Number(length) > MAX_DOCUMENT_FILE_BYTES) {
+      return c.json(
+        {
+          error: "File exceeds 500 MB limit",
+          code: "payload_too_large" as const,
+        },
+        413,
+      );
+    }
+    // These handlers count bytes while spooling to disk, including chunked bodies.
+    return next();
+  });
 
   app.onError((error, c) => {
     if (error instanceof HTTPException) {
