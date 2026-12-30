@@ -187,7 +187,14 @@ fi
 
 if [[ "${SKIP_PROOF:-0}" != "1" ]]; then
   echo "==> Running CRM PowerSync leader proof from local-core…"
-  (cd core/server && pnpm prove:crm-powersync-leader)
+  if [[ -f core/server/.env ]]; then
+    (cd core/server && pnpm prove:crm-powersync-leader)
+  elif [[ -f "$ENV_FOR_SECRET" ]]; then
+    # Clean clones have no core/server/.env. Reuse the env file already chosen above.
+    (cd core/server && pnpm exec tsx --env-file="$ENV_FOR_SECRET" src/scripts/prove-crm-powersync-leader-write.ts)
+  else
+    echo "    WARN: no local env file for the CRM leader proof; skipping"
+  fi
 fi
 
 # Before deploy:check: that check exits non-zero on a dirty tree, which would skip this.
