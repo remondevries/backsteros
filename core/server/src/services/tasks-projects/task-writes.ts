@@ -843,7 +843,6 @@ export async function updateTask(
         const stopped = await taskActivityService.autoStopTaskTimerOnStatus(
           workspaceId,
           id,
-          row.assigneeId,
           executor,
         );
         if (

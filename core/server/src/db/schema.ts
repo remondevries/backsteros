@@ -1952,6 +1952,8 @@ export const timeEntries = pgTable(
     /** timer | manual | import | migration | adjustment */
     source: text("source").notNull().default("timer"),
     note: text("note"),
+    /** Task status while the timer ran; null for time added afterwards. */
+    status: text("status"),
     projectId: text("project_id").references(() => projects.id, {
       onDelete: "set null",
     }),

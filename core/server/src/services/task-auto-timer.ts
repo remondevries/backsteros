@@ -28,19 +28,3 @@ export function timerActorFromAssignee(
   }
   return { userId: null };
 }
-
-/**
- * Merge a closed session into the task total without double-counting soft
- * checkpoints that may already have written a running total.
- */
-export function nextTrackedDurationAfterAutoStop(input: {
-  currentTrackedSeconds: number | null | undefined;
-  previousStoppedSecondsSum: number;
-  sessionSeconds: number;
-}): number {
-  const current = Math.max(0, Math.round(input.currentTrackedSeconds ?? 0));
-  const previousStops = Math.max(0, Math.round(input.previousStoppedSecondsSum));
-  const session = Math.max(0, Math.round(input.sessionSeconds));
-  const activityTotal = previousStops + session;
-  return Math.max(current, activityTotal);
-}

@@ -10,6 +10,8 @@ import {
 
 import type { AuthContext } from "../middleware/auth.js";
 import { requireScope } from "../middleware/auth.js";
+import { writeActorFromAuth } from "../lib/write-actor.js";
+import { announceTimeEntryWrite } from "./time-entry-live.js";
 import * as timeEntryService from "../services/time-entries/index.js";
 import type { TimeEntryEntityType } from "../services/time-entries/index.js";
 
@@ -102,12 +104,11 @@ export function registerTimeEntryRoutes(app: Hono) {
     const row = await timeEntryService.createTimeEntry(
       auth.workspaceId,
       parsed.data,
-      {
-        userId: auth.userId ?? null,
-        contactId: parsed.data.actorContactId ?? null,
-      },
+      // A bot's key belongs to a contact: its time shows under its own name.
+      writeActorFromAuth(auth),
     );
     if (!row) return c.json(notFound("Entity"), 404);
+    announceTimeEntryWrite(row);
     return c.json(timeEntryService.toTimeEntry(row), 201);
   });
 
@@ -150,6 +151,7 @@ export function registerTimeEntryRoutes(app: Hono) {
       parsed.data,
     );
     if (!row) return c.json(notFound("Time entry"), 404);
+    announceTimeEntryWrite(row);
     return c.json(timeEntryService.toTimeEntry(row));
   });
 
@@ -218,6 +220,7 @@ export function registerTimeEntryRoutes(app: Hono) {
       parsed.data,
     );
     if (!row) return c.json(notFound("Time entry"), 404);
+    announceTimeEntryWrite(row);
     return c.json(timeEntryService.toTimeEntry(row));
   });
 
@@ -240,6 +243,7 @@ export function registerTimeEntryRoutes(app: Hono) {
       existing.id,
     );
     if (!row) return c.json(notFound("Time entry"), 404);
+    announceTimeEntryWrite(row);
     return c.json(timeEntryService.toTimeEntry(row));
   });
 }

@@ -109,6 +109,7 @@ export async function resolveEntityContext(
         id: tasks.id,
         projectId: tasks.projectId,
         relatedOrganizationIds: tasks.relatedOrganizationIds,
+        status: tasks.status,
       })
       .from(tasks)
       .where(
@@ -126,6 +127,7 @@ export async function resolveEntityContext(
       exists: Boolean(row),
       projectId: row?.projectId ?? null,
       organizationId: related[0] ?? null,
+      status: row?.status ?? null,
     };
   }
   if (entityType === "meeting") {
@@ -344,6 +346,7 @@ export async function startOpenTimeEntry(
       durationSeconds,
       source: input.source ?? "timer",
       note: input.note ?? null,
+      status: ctx.status ?? null,
       projectId: input.projectId !== undefined ? input.projectId : ctx.projectId,
       organizationId:
         input.organizationId !== undefined
@@ -812,26 +815,6 @@ export async function deleteTimeEntry(
     );
   }
   return row ?? null;
-}
-
-export async function deleteTimeEntryByLegacyStartActivity(
-  workspaceId: string,
-  legacyStartActivityId: string,
-  executor: DbExecutor = db,
-): Promise<TimeEntryRow | null> {
-  const [existing] = await executor
-    .select()
-    .from(timeEntries)
-    .where(
-      and(
-        eq(timeEntries.workspaceId, workspaceId),
-        eq(timeEntries.legacyStartActivityId, legacyStartActivityId),
-        isNull(timeEntries.deletedAt),
-      ),
-    )
-    .limit(1);
-  if (!existing) return null;
-  return deleteTimeEntry(workspaceId, existing.id, executor);
 }
 
 /**

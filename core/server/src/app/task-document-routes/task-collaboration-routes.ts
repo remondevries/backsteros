@@ -1,3 +1,6 @@
+import { announceTimeEntryWrite } from "../time-entry-live.js";
+import { entryIdFromTimerActivityId } from "../../services/task-timer-feed.js";
+import * as timeEntryService from "../../services/time-entries/index.js";
 import {
   isPortalCommentVisibilityKey,
   resolveCommentListVisibility,
@@ -92,6 +95,14 @@ async function assertTaskCommentOwned(
     actingContactId: portalContactId ?? auth.contactId,
     actingIsWorkspaceOwner,
   });
+}
+
+async function announceTimerEvent(workspaceId: string, activityId: string) {
+  const entry = await timeEntryService.getTimeEntry(
+    workspaceId,
+    entryIdFromTimerActivityId(activityId),
+  );
+  if (entry) announceTimeEntryWrite(entry);
 }
 
 /** Task comments, activity log and agent presence. */
@@ -325,6 +336,18 @@ export function registerTaskCollaborationRoutes(app: Hono) {
       const taskIdRaw = c.req.param("id");
       const taskId = await routeTaskId(auth.workspaceId, taskIdRaw);
       if (!taskId) return c.json(notFound("Task"), 404);
+      if (body.type === "timer_started" || body.type === "timer_stopped") {
+        const event = await taskActivityService.createClientTaskActivity(
+          auth.workspaceId,
+          taskId,
+          body.type,
+          body.data ?? {},
+          writeActorFromAuth(auth),
+        );
+        if (!event) return c.json(notFound("Task"), 404);
+        await announceTimerEvent(auth.workspaceId, event.id);
+        return c.json(toTaskActivity(event), 201);
+      }
       if (isRestLeaderFirstWrite()) {
         const existingTask = await taskProjectService.getTaskById(
           auth.workspaceId,
@@ -386,64 +409,13 @@ export function registerTaskCollaborationRoutes(app: Hono) {
     const taskId = await routeTaskId(auth.workspaceId, taskIdRaw);
     if (!taskId) return c.json(notFound("Task"), 404);
     const activityId = c.req.param("id");
-    const existing = await taskActivityService.getTaskActivityRow(
-      auth.workspaceId,
-      activityId,
-    );
-    if (
-      !existing ||
-      existing.taskId !== taskId ||
-      (existing.type !== "timer_started" && existing.type !== "timer_stopped")
-    ) {
-      return c.json(notFound("Activity"), 404);
-    }
-
     const deleted = await taskActivityService.deleteTaskTimerSession(
       auth.workspaceId,
       taskId,
       activityId,
     );
     if (!deleted) return c.json(notFound("Activity"), 404);
-    await recordTaskActivityRestSyncEvent(
-      auth.workspaceId,
-      deleted.start,
-      "delete",
-    );
-    if (deleted.stop) {
-      await recordTaskActivityRestSyncEvent(
-        auth.workspaceId,
-        deleted.stop,
-        "delete",
-      );
-    }
-    const { notifyPeerOfEntityWrite } = await import(
-      "../../services/core-replication/nudge.js"
-    );
-    const { publishWorkspaceUpdatedFromSyncEvent } = await import(
-      "../../services/core-replication/sync-event-live-publish.js"
-    );
-    publishWorkspaceUpdatedFromSyncEvent(auth.workspaceId, {
-      entity: "task_activity",
-      entityId: deleted.start.id,
-      operation: "delete",
-      payload: { task_id: taskId },
-    });
-    if (deleted.stop) {
-      publishWorkspaceUpdatedFromSyncEvent(auth.workspaceId, {
-        entity: "task_activity",
-        entityId: deleted.stop.id,
-        operation: "delete",
-        payload: { task_id: taskId },
-      });
-    }
-    notifyPeerOfEntityWrite({
-      workspaceId: auth.workspaceId,
-      reason: "rest",
-      entity: "task_activity",
-      entityId: deleted.start.id,
-      taskId,
-      operation: "delete",
-    });
+    announceTimeEntryWrite(deleted);
     return c.body(null, 204);
   });
 
@@ -467,48 +439,8 @@ export function registerTaskCollaborationRoutes(app: Hono) {
         body.actorContactId,
       );
       if (!updated) return c.json(notFound("Activity"), 404);
-
-      await recordTaskActivityRestSyncEvent(
-        auth.workspaceId,
-        updated.start,
-        "upsert",
-      );
-      if (updated.stop) {
-        await recordTaskActivityRestSyncEvent(
-          auth.workspaceId,
-          updated.stop,
-          "upsert",
-        );
-      }
-      const { notifyPeerOfEntityWrite } = await import(
-        "../../services/core-replication/nudge.js"
-      );
-      const { publishWorkspaceUpdatedFromSyncEvent } = await import(
-        "../../services/core-replication/sync-event-live-publish.js"
-      );
-      publishWorkspaceUpdatedFromSyncEvent(auth.workspaceId, {
-        entity: "task_activity",
-        entityId: updated.start.id,
-        operation: "upsert",
-        payload: { task_id: taskId },
-      });
-      if (updated.stop) {
-        publishWorkspaceUpdatedFromSyncEvent(auth.workspaceId, {
-          entity: "task_activity",
-          entityId: updated.stop.id,
-          operation: "upsert",
-          payload: { task_id: taskId },
-        });
-      }
-      notifyPeerOfEntityWrite({
-        workspaceId: auth.workspaceId,
-        reason: "rest",
-        entity: "task_activity",
-        entityId: updated.start.id,
-        taskId,
-        operation: "upsert",
-      });
-      return c.json(toTaskActivity(updated.stop ?? updated.start));
+      await announceTimerEvent(auth.workspaceId, updated.id);
+      return c.json(toTaskActivity(updated));
     },
   );
 

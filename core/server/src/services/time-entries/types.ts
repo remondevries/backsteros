@@ -26,6 +26,8 @@ export type TimeEntryActor = {
 export type EntityContext = {
   projectId: string | null;
   organizationId: string | null;
+  /** Current status; tasks only. */
+  status?: string | null;
   exists: boolean;
 };
 

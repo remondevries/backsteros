@@ -3,17 +3,11 @@ export {
   sumEntityDurationSeconds,
 } from "./entity-cache.js";
 export {
-  migrateAllWorkspacesLegacyTrackedTime,
-  migrateLegacyTrackedTimeToLedger,
-} from "./migrate-from-legacy.js";
-export type { MigrateLegacyTimeResult } from "./migrate-from-legacy.js";
-export {
   applyEntityTrackedDuration,
   checkpointOpenFromEntityTotal,
   checkpointOpenTimeEntry,
   createTimeEntry,
   deleteTimeEntry,
-  deleteTimeEntryByLegacyStartActivity,
   findOpenTimeEntry,
   getTimeEntry,
   listTimeEntries,

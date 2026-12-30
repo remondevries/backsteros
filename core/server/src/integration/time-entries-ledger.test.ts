@@ -9,6 +9,7 @@ import { db, sqlClient } from "../db/index.js";
 import {
   apiKeys,
   projects,
+  taskActivities,
   tasks,
   timeEntries,
   users,
@@ -222,7 +223,6 @@ test("autoStop closes orphan ledger open when activity stop never landed", async
   const result = await autoStopTaskTimerOnStatus(
     workspaceId,
     taskId,
-    null,
     db,
     new Date(started!.startedAt.getTime() + 60_000),
   );
@@ -313,7 +313,6 @@ test("autoStop on multi-day stale open records checkpointed duration not wall", 
   const result = await autoStopTaskTimerOnStatus(
     workspaceId,
     taskId,
-    null,
     db,
     stopAt,
   );
@@ -365,7 +364,7 @@ test("autoStop on actively checkpointed entry adds only since last checkpoint", 
     );
 
   const stopAt = new Date("2026-11-30T18:00:00.000Z");
-  await autoStopTaskTimerOnStatus(workspaceId, taskId, null, db, stopAt);
+  await autoStopTaskTimerOnStatus(workspaceId, taskId, db, stopAt);
 
   const [closed] = await db
     .select()
@@ -473,4 +472,169 @@ test("concurrent stop vs checkpoint: stopped duration wins", async () => {
   assert.ok(row!.endedAt, "entry must be closed");
   assert.notEqual(row!.durationSeconds, 9000);
   assert.ok(row!.durationSeconds <= 200);
+});
+
+type FeedRow = {
+  id: string;
+  type: string;
+  createdAt: string;
+  data: { durationSeconds?: number; status?: string };
+};
+
+async function timerFeed(
+  app: ReturnType<typeof createApp>,
+  secret: string,
+  taskId: string,
+) {
+  const [perTask, unified] = await Promise.all([
+    json(app, `/api/v1/tasks/${taskId}/activities`, secret),
+    json(app, `/api/v1/activities?taskId=${taskId}`, secret),
+  ]);
+  const timers = (body: unknown) =>
+    (body as { activities: FeedRow[] }).activities.filter((row) =>
+      row.type.startsWith("timer_"),
+    );
+  const oldestFirst = timers(perTask.body);
+  assert.deepEqual(
+    timers(unified.body).map((row) => row.id),
+    oldestFirst.map((row) => row.id).reverse(),
+  );
+  return oldestFirst;
+}
+
+const storedTimerEvents = (taskId: string) =>
+  db.select().from(taskActivities).where(eq(taskActivities.taskId, taskId));
+
+test("time added afterwards shows in the activity feed and follows edits", async () => {
+  const { taskId, secret, app } = await seed();
+  const created = await json(app, "/api/v1/time-entries", secret, {
+    method: "POST",
+    body: JSON.stringify({
+      entityType: "task",
+      entityId: taskId,
+      startedAt: "2026-12-30T14:33:00.000Z",
+      endedAt: "2026-12-30T15:16:00.000Z",
+    }),
+  });
+  assert.equal(created.status, 201);
+  const entryId = (created.body as { id: string }).id;
+
+  let feed = await timerFeed(app, secret, taskId);
+  assert.deepEqual(
+    feed.map((row) => [row.type, row.createdAt]),
+    [
+      ["timer_started", "2026-12-30T14:33:00.000Z"],
+      ["timer_stopped", "2026-12-30T15:16:00.000Z"],
+    ],
+  );
+  assert.equal(feed[1]!.data.durationSeconds, 2580);
+
+  await json(app, `/api/v1/time-entries/${entryId}`, secret, {
+    method: "PATCH",
+    body: JSON.stringify({ durationSeconds: 600 }),
+  });
+  feed = await timerFeed(app, secret, taskId);
+  assert.equal(feed[1]!.data.durationSeconds, 600);
+
+  await json(app, `/api/v1/time-entries/${entryId}`, secret, { method: "DELETE" });
+  assert.deepEqual(await timerFeed(app, secret, taskId), []);
+});
+
+test("timer events from older clients write one time entry and no activity rows", async () => {
+  const { workspaceId, taskId, secret, app } = await seed();
+  const post = (body: unknown) =>
+    json(app, `/api/v1/tasks/${taskId}/activities`, secret, {
+      method: "POST",
+      body: JSON.stringify(body),
+    });
+  const stop = { type: "timer_stopped", data: { durationSeconds: 120 } };
+
+  assert.equal((await post({ type: "timer_started" })).status, 201);
+  assert.equal((await post({ type: "timer_started" })).status, 201);
+  assert.equal((await post(stop)).status, 201);
+  // A second stop finds nothing running and must not count again.
+  assert.equal((await post(stop)).status, 201);
+
+  assert.equal((await storedTimerEvents(taskId)).length, 0);
+  assert.equal(
+    await timeEntryService.sumEntityDurationSeconds(workspaceId, "task", taskId),
+    120,
+  );
+  const feed = await timerFeed(app, secret, taskId);
+  assert.deepEqual(
+    feed.map((row) => row.type),
+    ["timer_started", "timer_stopped"],
+  );
+  assert.equal(feed[1]!.data.status, "in_progress");
+
+  const removed = await app.request(
+    `/api/v1/tasks/${taskId}/activities/${feed[1]!.id}`,
+    { method: "DELETE", headers: { authorization: `Bearer ${secret}` } },
+  );
+  assert.equal(removed.status, 204);
+  assert.equal(
+    await timeEntryService.sumEntityDurationSeconds(workspaceId, "task", taskId),
+    0,
+  );
+});
+
+test("changing status starts and stops one time entry", async () => {
+  const { workspaceId, taskId, secret, app } = await seed();
+  const setStatus = (status: string) =>
+    json(app, `/api/v1/tasks/${taskId}`, secret, {
+      method: "PATCH",
+      body: JSON.stringify({ status }),
+    });
+  assert.equal((await setStatus("in_progress")).status, 200);
+  const open = await timeEntryService.findOpenTimeEntry(workspaceId, "task", taskId);
+  assert.equal(open?.status, "in_progress");
+  assert.equal((await setStatus("completed")).status, 200);
+  const { rows } = await timeEntryService.listTimeEntries(workspaceId, {
+    entityType: "task",
+    entityId: taskId,
+  });
+  assert.equal(rows.length, 1);
+  assert.ok(rows[0]!.endedAt);
+  assert.equal(
+    (await storedTimerEvents(taskId)).filter((row) => row.type.startsWith("timer_")).length,
+    0,
+  );
+});
+
+test("the activity feed pages through timers and other events in order", async () => {
+  const { workspaceId, taskId, secret, app } = await seed();
+  for (let hour = 1; hour <= 4; hour += 1) {
+    await timeEntryService.createTimeEntry(workspaceId, {
+      entityType: "task",
+      entityId: taskId,
+      startedAt: `2026-12-0${hour}T10:00:00.000Z`,
+      endedAt: `2026-12-0${hour}T11:00:00.000Z`,
+    });
+    await db.insert(taskActivities).values({
+      id: id("activity"),
+      workspaceId,
+      taskId,
+      type: "priority_changed",
+      data: { from: 0, to: hour },
+      createdAt: new Date(`2026-12-0${hour}T10:30:00.000Z`),
+    });
+  }
+  const seen: FeedRow[] = [];
+  let cursor: string | null = null;
+  do {
+    const page: { body: unknown } = await json(
+      app,
+      `/api/v1/activities?taskId=${taskId}&limit=5${cursor ? `&cursor=${encodeURIComponent(cursor)}` : ""}`,
+      secret,
+    );
+    const body = page.body as { activities: FeedRow[]; nextCursor: string | null };
+    seen.push(...body.activities);
+    cursor = body.nextCursor;
+  } while (cursor);
+  assert.equal(seen.length, 12);
+  assert.equal(new Set(seen.map((row) => row.id)).size, 12);
+  assert.deepEqual(
+    seen.map((row) => row.createdAt),
+    seen.map((row) => row.createdAt).sort().reverse(),
+  );
 });

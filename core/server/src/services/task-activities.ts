@@ -1,13 +1,12 @@
 import { isActiveOpenTimeEntry } from "@backsteros/contracts";
-import { and, asc, desc, eq, gte, inArray, isNull, lt, or, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNull, lt, notInArray, or, sql } from "drizzle-orm";
 
 import { db } from "../db/index.js";
-import { taskActivities, tasks, users, projects } from "../db/schema.js";
+import { taskActivities, tasks, timeEntries, users, projects } from "../db/schema.js";
 import { newId, timerTimeEntryId } from "../lib/crypto.js";
 import type { TaskWriteActor } from "../lib/write-actor.js";
 import { resolveWriteActorProfile } from "./task-comments.js";
 import {
-  nextTrackedDurationAfterAutoStop,
   shouldAutoStartTaskTimer,
   shouldAutoStopTaskTimer,
   timerActorFromAssignee,
@@ -20,10 +19,17 @@ import {
   type RecentTaskTimerRow,
 } from "./task-recent-timers.js";
 import * as timeEntryService from "./time-entries/index.js";
-import { resolveTimerActivityStatus } from "./task-timer-activity-status.js";
+import {
+  compareActivitiesNewestFirst,
+  entryIdFromTimerActivityId,
+  isTimerActivityType,
+  listTimerActivities,
+  TIMER_ACTIVITY_TYPES,
+  timerActivityFromEntry,
+  type TimerActivityType,
+} from "./task-timer-feed.js";
 
 export {
-  nextTrackedDurationAfterAutoStop,
   shouldAutoStartTaskTimer,
   shouldAutoStopTaskTimer,
   timerActorFromAssignee,
@@ -31,7 +37,6 @@ export {
   RECENT_TASK_TIMER_MAX_AGE_MS,
   toRecentTaskTimer,
 };
-export { resolveTimerActivityStatus } from "./task-timer-activity-status.js";
 export type { RecentTaskTimer, RecentTaskTimerRow };
 
 type DbExecutor = Pick<typeof db, "select" | "insert" | "update">;
@@ -219,9 +224,9 @@ export async function createClientTaskActivity(
   actor: TaskWriteActor | null = { userId: null, kind: "agent" },
   executor: DbExecutor = db,
   id?: string,
-) {
+): Promise<typeof taskActivities.$inferSelect | null> {
   const [task] = await executor
-    .select({ id: tasks.id, status: tasks.status })
+    .select({ id: tasks.id })
     .from(tasks)
     .where(
       and(
@@ -233,70 +238,74 @@ export async function createClientTaskActivity(
     .limit(1);
   if (!task) return null;
 
-  let activityData: Record<string, unknown> = { ...data };
-  if (type === "timer_started" || type === "timer_stopped") {
-    const openStart =
-      type === "timer_stopped"
-        ? await findOpenTaskTimerStart(workspaceId, taskId, executor)
-        : null;
-    const status = resolveTimerActivityStatus({
-      type,
-      taskStatus: task.status,
-      openStartData: openStart?.data,
-    });
-    if (status) {
-      activityData = { ...activityData, status };
-    }
+  if (isTimerActivityType(type)) {
+    return writeTimerSession(workspaceId, taskId, type, data, actor, executor, id);
   }
 
-  const row = await recordTaskActivity(
-    workspaceId,
-    taskId,
-    type,
-    activityData,
-    actor,
-    executor,
-    id,
-  );
+  return recordTaskActivity(workspaceId, taskId, type, data, actor, executor, id);
+}
 
-  // Dual-write: keep the activity feed while the ledger is source of truth.
-  if (row && (type === "timer_started" || type === "timer_stopped")) {
-    const profile = await resolveActorProfile(workspaceId, actor, executor);
-    const ledgerActor = {
-      userId: profile.userId,
-      contactId: profile.contactId,
-    };
-    const ledgerExecutor = executor as unknown as timeEntryService.DbExecutor;
-    if (type === "timer_started") {
-      await timeEntryService.startOpenTimeEntry(
+/**
+ * A client's timer event is a write to the time ledger, never an activity row:
+ * the feed reads timer events back from `time_entries`.
+ */
+async function writeTimerSession(
+  workspaceId: string,
+  taskId: string,
+  type: TimerActivityType,
+  data: Record<string, unknown>,
+  actor: TaskWriteActor | null,
+  executor: DbExecutor,
+  id?: string,
+): Promise<TaskActivityListRow | null> {
+  const ledger = executor as unknown as timeEntryService.DbExecutor;
+  const profile = await resolveActorProfile(workspaceId, actor, executor);
+  let entry: timeEntryService.TimeEntryRow | null;
+  if (type === "timer_started") {
+    entry = await timeEntryService.startOpenTimeEntry(
+      workspaceId,
+      {
+        // A replayed event from the other core must not open a second entry.
+        ...(id
+          ? { id: timerTimeEntryId(workspaceId, id), legacyStartActivityId: id }
+          : {}),
+        entityType: "task",
+        entityId: taskId,
+        actor: { userId: profile.userId, contactId: profile.contactId },
+        source: "timer",
+      },
+      ledger,
+    );
+  } else {
+    const durationSeconds = durationSecondsFromStopData(data);
+    // Nothing running means the timer was already stopped (for example by a
+    // status change); answer with that session instead of counting it again.
+    entry =
+      (await timeEntryService.stopOpenTimeEntry(
         workspaceId,
         {
-          id: timerTimeEntryId(workspaceId, row.id),
           entityType: "task",
           entityId: taskId,
-          actor: ledgerActor,
-          startedAt: row.createdAt,
-          source: "timer",
-          legacyStartActivityId: row.id,
-        },
-        ledgerExecutor,
-      );
-    } else {
-      const durationSeconds = durationSecondsFromStopData(data);
-      await timeEntryService.stopOpenTimeEntry(
-        workspaceId,
-        {
-          entityType: "task",
-          entityId: taskId,
-          endedAt: row.createdAt,
           durationSeconds: durationSeconds > 0 ? durationSeconds : undefined,
         },
-        ledgerExecutor,
-      );
-    }
+        ledger,
+      )) ??
+      (
+        await timeEntryService.listTimeEntries(
+          workspaceId,
+          { entityType: "task", entityId: taskId, limit: 1 },
+          ledger,
+        )
+      ).rows[0] ??
+      null;
   }
-
-  return row;
+  return entry
+    ? timerActivityFromEntry(type, entry, {
+        contactName: profile.contactId ? profile.name : null,
+        userDisplayName: profile.name,
+        userEmail: profile.email,
+      })
+    : null;
 }
 
 export async function getTaskActivityRow(
@@ -362,13 +371,19 @@ export async function listTaskActivities(
         eq(taskActivities.taskId, taskId),
         eq(taskActivities.workspaceId, workspaceId),
         // Legacy per-task /activities endpoint: system events only.
-        inArray(taskActivities.type, [...SYSTEM_ACTIVITY_TYPES]),
+        inArray(
+          taskActivities.type,
+          SYSTEM_ACTIVITY_TYPES.filter((type) => !isTimerActivityType(type)),
+        ),
         isNull(taskActivities.deletedAt),
       ),
     )
     .orderBy(asc(taskActivities.createdAt));
 
-  return rows;
+  const timers = await listTimerActivities(workspaceId, { taskId }, executor);
+  return [...rows, ...timers].sort((a, b) =>
+    compareActivitiesNewestFirst(b, a),
+  );
 }
 
 export type ListActivitiesFilter = {
@@ -481,8 +496,16 @@ export async function listActivities(
   const visibility = filter.visibility ?? "all";
   const excludeSystemEvents = filter.excludeSystemEvents === true;
 
+  const timerTypes = excludeSystemEvents
+    ? []
+    : TIMER_ACTIVITY_TYPES.filter(
+        (type) => types.length === 0 || types.includes(type),
+      );
+
   const conditions = [
     eq(taskActivities.workspaceId, workspaceId),
+    // Timer rows come from the time ledger; stored ones are old copies.
+    notInArray(taskActivities.type, [...TIMER_ACTIVITY_TYPES]),
     ...(taskId ? [eq(taskActivities.taskId, taskId)] : []),
     ...(projectId
       ? [
@@ -552,7 +575,26 @@ export async function listActivities(
     .orderBy(desc(taskActivities.createdAt), desc(taskActivities.id))
     .limit(limit + 1);
 
-  const rows = await baseQuery;
+  const [activityRows, timerRows] = await Promise.all([
+    baseQuery,
+    timerTypes.length > 0
+      ? listTimerActivities(
+          workspaceId,
+          {
+            taskId,
+            projectId,
+            types: timerTypes,
+            includeDeleted: filter.includeDeleted,
+            before: cursor,
+            limit: limit + 1,
+          },
+          executor,
+        )
+      : [],
+  ]);
+  const rows: TaskActivityListRow[] = [...activityRows, ...timerRows].sort(
+    compareActivitiesNewestFirst,
+  );
   const hasMore = rows.length > limit;
   const page = hasMore ? rows.slice(0, limit) : rows;
   const last = page[page.length - 1];
@@ -767,222 +809,88 @@ export async function listRecentTaskTimers(
   return entries.map((row) => toRecentTaskTimer(row));
 }
 
-export type DeletedTaskTimerSession = {
-  taskId: string;
-  start: typeof taskActivities.$inferSelect;
-  stop: typeof taskActivities.$inferSelect | null;
-  removedDurationSeconds: number;
-};
-
-type TimerSessionPair = {
-  start: typeof taskActivities.$inferSelect;
-  stop: typeof taskActivities.$inferSelect | null;
-};
-
-async function findTaskTimerSessionPair(
+/** Entry behind a feed timer event; also accepts the id of an old start event. */
+async function findTimerSessionEntry(
   workspaceId: string,
   taskId: string,
   activityId: string,
   executor: DbExecutor,
-): Promise<TimerSessionPair | null> {
-  const [target] = await executor
+): Promise<timeEntryService.TimeEntryRow | null> {
+  const entryId = entryIdFromTimerActivityId(activityId);
+  const [entry] = await executor
     .select()
-    .from(taskActivities)
+    .from(timeEntries)
     .where(
       and(
-        eq(taskActivities.workspaceId, workspaceId),
-        eq(taskActivities.taskId, taskId),
-        eq(taskActivities.id, activityId),
+        eq(timeEntries.workspaceId, workspaceId),
+        eq(timeEntries.entityType, "task"),
+        eq(timeEntries.entityId, taskId),
+        or(
+          eq(timeEntries.id, entryId),
+          eq(timeEntries.legacyStartActivityId, entryId),
+        ),
+        isNull(timeEntries.deletedAt),
       ),
     )
     .limit(1);
-  if (
-    !target ||
-    (target.type !== "timer_started" && target.type !== "timer_stopped")
-  ) {
-    return null;
-  }
-
-  const timerRows = await executor
-    .select()
-    .from(taskActivities)
-    .where(
-      and(
-        eq(taskActivities.workspaceId, workspaceId),
-        eq(taskActivities.taskId, taskId),
-        inArray(taskActivities.type, ["timer_started", "timer_stopped"]),
-      ),
-    )
-    .orderBy(asc(taskActivities.createdAt));
-
-  const pairs: TimerSessionPair[] = [];
-  let open: typeof taskActivities.$inferSelect | null = null;
-  for (const row of timerRows) {
-    if (row.type === "timer_started") {
-      if (open) {
-        pairs.push({ start: open, stop: null });
-      }
-      open = row;
-      continue;
-    }
-    if (!open) continue;
-    pairs.push({ start: open, stop: row });
-    open = null;
-  }
-  if (open) {
-    pairs.push({ start: open, stop: null });
-  }
-
-  return (
-    pairs.find(
-      (entry) =>
-        entry.start.id === activityId || entry.stop?.id === activityId,
-    ) ?? null
-  );
+  return entry ?? null;
 }
 
-/**
- * Delete a timer session identified by either its `timer_started` or
- * `timer_stopped` activity id. Removes the paired rows and subtracts the
- * recorded duration from the task’s tracked total.
- */
+/** Delete the time entry behind a timer event in the feed. */
 export async function deleteTaskTimerSession(
   workspaceId: string,
   taskId: string,
   activityId: string,
   executor: DbExecutor = db,
-): Promise<DeletedTaskTimerSession | null> {
-  const pair = await findTaskTimerSessionPair(
+): Promise<timeEntryService.TimeEntryRow | null> {
+  const entry = await findTimerSessionEntry(
     workspaceId,
     taskId,
     activityId,
     executor,
   );
-  if (!pair) return null;
-
-  const durationFromStop =
-    pair.stop?.data &&
-    typeof pair.stop.data === "object" &&
-    !Array.isArray(pair.stop.data) &&
-    typeof (pair.stop.data as { durationSeconds?: unknown }).durationSeconds ===
-      "number"
-      ? Math.max(
-          0,
-          Math.round(
-            (pair.stop.data as { durationSeconds: number }).durationSeconds,
-          ),
-        )
-      : null;
-  const startedMs = pair.start.createdAt.getTime();
-  const stoppedMs = pair.stop?.createdAt.getTime() ?? null;
-  const computed =
-    pair.stop && Number.isFinite(startedMs) && stoppedMs != null
-      ? Math.max(0, Math.round((stoppedMs - startedMs) / 1000))
-      : 0;
-  const removedDurationSeconds = durationFromStop ?? computed;
-
-  const idsToDelete = [pair.start.id, pair.stop?.id].filter(
-    (id): id is string => Boolean(id),
-  );
-  for (const id of idsToDelete) {
-    await (executor as unknown as Pick<typeof db, "delete">)
-      .delete(taskActivities)
-      .where(
-        and(
-          eq(taskActivities.workspaceId, workspaceId),
-          eq(taskActivities.id, id),
-        ),
-      );
-  }
-
-  // Ledger is source of truth — remove the mirrored entry then recompute cache.
-  const ledgerExecutor = executor as unknown as timeEntryService.DbExecutor;
-  await timeEntryService.deleteTimeEntryByLegacyStartActivity(
+  if (!entry) return null;
+  return timeEntryService.deleteTimeEntry(
     workspaceId,
-    pair.start.id,
-    ledgerExecutor,
+    entry.id,
+    executor as unknown as timeEntryService.DbExecutor,
   );
-  await timeEntryService.recomputeEntityTrackedDurationCache(
-    workspaceId,
-    "task",
-    taskId,
-    ledgerExecutor,
-  );
-
-  return {
-    taskId,
-    start: pair.start,
-    stop: pair.stop,
-    removedDurationSeconds,
-  };
 }
 
-export type UpdatedTaskTimerSessionActor = {
-  taskId: string;
-  start: typeof taskActivities.$inferSelect;
-  stop: typeof taskActivities.$inferSelect | null;
-};
-
-/**
- * Reassign the contact shown on a timer session (both start and stop rows).
- */
+/** Reassign the contact shown on a timer session. */
 export async function updateTaskTimerSessionActor(
   workspaceId: string,
   taskId: string,
   activityId: string,
   actorContactId: string,
   executor: DbExecutor = db,
-): Promise<UpdatedTaskTimerSessionActor | null> {
-  const pair = await findTaskTimerSessionPair(
+): Promise<TaskActivityListRow | null> {
+  const entry = await findTimerSessionEntry(
     workspaceId,
     taskId,
     activityId,
     executor,
   );
-  if (!pair) return null;
-
+  if (!entry) return null;
   const profile = await resolveWriteActorProfile(
     workspaceId,
     { userId: null, contactId: actorContactId, kind: "contact" },
     executor,
   );
   if (!profile.contactId) return null;
-
-  const actorFields = {
-    actorUserId: profile.userId,
-    actorContactId: profile.contactId,
-    actorEmail: profile.email,
-    actorName: profile.name,
-  };
-
-  const [start] = await executor
-    .update(taskActivities)
-    .set(actorFields)
-    .where(
-      and(
-        eq(taskActivities.workspaceId, workspaceId),
-        eq(taskActivities.id, pair.start.id),
-      ),
-    )
-    .returning();
-  if (!start) return null;
-
-  let stop: typeof taskActivities.$inferSelect | null = null;
-  if (pair.stop) {
-    const [updatedStop] = await executor
-      .update(taskActivities)
-      .set(actorFields)
-      .where(
-        and(
-          eq(taskActivities.workspaceId, workspaceId),
-          eq(taskActivities.id, pair.stop.id),
-        ),
+  const updated = await timeEntryService.updateTimeEntry(
+    workspaceId,
+    entry.id,
+    { actorContactId: profile.contactId },
+    executor as unknown as timeEntryService.DbExecutor,
+  );
+  return updated
+    ? timerActivityFromEntry(
+        updated.endedAt ? "timer_stopped" : "timer_started",
+        updated,
+        { contactName: profile.name, contactEmail: profile.email },
       )
-      .returning();
-    stop = updatedStop ?? null;
-  }
-
-  return { taskId, start, stop };
+    : null;
 }
 
 function durationSecondsFromStopData(data: unknown): number {
@@ -990,56 +898,6 @@ function durationSecondsFromStopData(data: unknown): number {
   const value = (data as { durationSeconds?: unknown }).durationSeconds;
   if (typeof value !== "number" || !Number.isFinite(value)) return 0;
   return Math.max(0, Math.round(value));
-}
-
-export async function findOpenTaskTimerStart(
-  workspaceId: string,
-  taskId: string,
-  executor: DbExecutor = db,
-): Promise<typeof taskActivities.$inferSelect | null> {
-  const timerRows = await executor
-    .select()
-    .from(taskActivities)
-    .where(
-      and(
-        eq(taskActivities.workspaceId, workspaceId),
-        eq(taskActivities.taskId, taskId),
-        inArray(taskActivities.type, ["timer_started", "timer_stopped"]),
-      ),
-    )
-    .orderBy(asc(taskActivities.createdAt));
-
-  let open: typeof taskActivities.$inferSelect | null = null;
-  for (const row of timerRows) {
-    if (row.type === "timer_started") {
-      open = row;
-      continue;
-    }
-    open = null;
-  }
-  return open;
-}
-
-async function sumStoppedTimerDurationSeconds(
-  workspaceId: string,
-  taskId: string,
-  executor: DbExecutor,
-): Promise<number> {
-  const stops = await executor
-    .select({ data: taskActivities.data })
-    .from(taskActivities)
-    .where(
-      and(
-        eq(taskActivities.workspaceId, workspaceId),
-        eq(taskActivities.taskId, taskId),
-        eq(taskActivities.type, "timer_stopped"),
-      ),
-    );
-  let total = 0;
-  for (const row of stops) {
-    total += durationSecondsFromStopData(row.data);
-  }
-  return total;
 }
 
 /**
@@ -1051,10 +909,8 @@ export async function autoStartTaskTimerOnStatus(
   taskId: string,
   assigneeId: string | null | undefined,
   executor: DbExecutor = db,
-): Promise<typeof taskActivities.$inferSelect | null> {
-  const open = await findOpenTaskTimerStart(workspaceId, taskId, executor);
-  if (open) return open;
-  return createClientTaskActivity(
+): Promise<void> {
+  await createClientTaskActivity(
     workspaceId,
     taskId,
     "timer_started",
@@ -1065,100 +921,29 @@ export async function autoStartTaskTimerOnStatus(
 }
 
 /**
- * Pause a running timer when status leaves `in_progress`, attributed to the
- * assignee contact, and bump `tracked_duration_seconds` when needed.
+ * Stop the running timer when status leaves `in_progress`. Returns the task's
+ * new tracked total, or null when nothing was running.
  */
 export async function autoStopTaskTimerOnStatus(
   workspaceId: string,
   taskId: string,
-  assigneeId: string | null | undefined,
   executor: DbExecutor = db,
   now: Date = new Date(),
-): Promise<{
-  stop: typeof taskActivities.$inferSelect | null;
-  trackedDurationSeconds: number | null;
-} | null> {
-  const open = await findOpenTaskTimerStart(workspaceId, taskId, executor);
-  // Always prefer the ledger open row for duration — activity start time +
-  // wall clock would inflate multi-day abandoned timers (PF-52 / BF-2).
-  const ledgerOpen = await timeEntryService.findOpenTimeEntry(
+): Promise<{ trackedDurationSeconds: number | null } | null> {
+  const ledger = executor as unknown as timeEntryService.DbExecutor;
+  const stopped = await timeEntryService.stopOpenTimeEntry(
+    workspaceId,
+    { entityType: "task", entityId: taskId, endedAt: now, now },
+    ledger,
+  );
+  if (!stopped) return null;
+  const total = await timeEntryService.sumEntityDurationSeconds(
     workspaceId,
     "task",
     taskId,
-    executor as unknown as timeEntryService.DbExecutor,
+    ledger,
   );
-  if (!open && !ledgerOpen) return null;
-
-  const sessionSeconds = ledgerOpen
-    ? timeEntryService.resolveOpenEntrySessionSeconds({
-        startedAt: ledgerOpen.startedAt,
-        updatedAt: ledgerOpen.updatedAt,
-        durationSeconds: ledgerOpen.durationSeconds ?? 0,
-        now,
-      })
-    : timeEntryService.resolveOpenEntrySessionSeconds({
-        startedAt: open!.createdAt,
-        updatedAt: open!.createdAt,
-        durationSeconds: 0,
-        now,
-      });
-
-  const previousStoppedSecondsSum = await sumStoppedTimerDurationSeconds(
-    workspaceId,
-    taskId,
-    executor,
-  );
-
-  const stop = await createClientTaskActivity(
-    workspaceId,
-    taskId,
-    "timer_stopped",
-    { durationSeconds: sessionSeconds },
-    timerActorFromAssignee(assigneeId),
-    executor,
-  );
-
-  // createClientTaskActivity dual-writes stop + recomputes cache. Prefer the
-  // soft-checkpoint-aware merge when the ledger sum is still behind (e.g.
-  // client had already PATCHed a higher running total onto the open entry).
-  const [task] = await executor
-    .select({
-      trackedDurationSeconds: tasks.trackedDurationSeconds,
-    })
-    .from(tasks)
-    .where(
-      and(
-        eq(tasks.id, taskId),
-        eq(tasks.workspaceId, workspaceId),
-        isNull(tasks.deletedAt),
-      ),
-    )
-    .limit(1);
-  if (!task) {
-    return { stop, trackedDurationSeconds: null };
-  }
-
-  const nextSeconds = nextTrackedDurationAfterAutoStop({
-    currentTrackedSeconds: task.trackedDurationSeconds,
-    previousStoppedSecondsSum,
-    sessionSeconds,
-  });
-  if (nextSeconds !== (task.trackedDurationSeconds ?? 0)) {
-    await timeEntryService.applyEntityTrackedDuration(
-      workspaceId,
-      {
-        entityType: "task",
-        entityId: taskId,
-        nextDurationSeconds: nextSeconds > 0 ? nextSeconds : 0,
-        actor: timerActorFromAssignee(assigneeId),
-        now,
-      },
-      executor as unknown as timeEntryService.DbExecutor,
-    );
-  }
-
-  const trackedDurationSeconds = nextSeconds > 0 ? nextSeconds : null;
-  return { stop, trackedDurationSeconds };
+  return { trackedDurationSeconds: total > 0 ? total : null };
 }
 
 export { activityActorName, authorDisplayName } from "./task-comments.js";

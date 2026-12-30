@@ -2,7 +2,6 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 
 import {
-  nextTrackedDurationAfterAutoStop,
   shouldAutoStartTaskTimer,
   shouldAutoStopTaskTimer,
   timerActorFromAssignee,
@@ -49,40 +48,5 @@ describe("timerActorFromAssignee", () => {
   it("omits contact (and Agent kind) when there is no assignee", () => {
     assert.deepEqual(timerActorFromAssignee(null), { userId: null });
     assert.deepEqual(timerActorFromAssignee("  "), { userId: null });
-  });
-});
-
-describe("nextTrackedDurationAfterAutoStop", () => {
-  it("adds the session when no soft checkpoint has written yet", () => {
-    assert.equal(
-      nextTrackedDurationAfterAutoStop({
-        currentTrackedSeconds: 100,
-        previousStoppedSecondsSum: 100,
-        sessionSeconds: 50,
-      }),
-      150,
-    );
-  });
-
-  it("does not double-count a soft-checkpointed running total", () => {
-    assert.equal(
-      nextTrackedDurationAfterAutoStop({
-        currentTrackedSeconds: 150,
-        previousStoppedSecondsSum: 100,
-        sessionSeconds: 50,
-      }),
-      150,
-    );
-  });
-
-  it("preserves a manually higher tracked total", () => {
-    assert.equal(
-      nextTrackedDurationAfterAutoStop({
-        currentTrackedSeconds: 200,
-        previousStoppedSecondsSum: 100,
-        sessionSeconds: 50,
-      }),
-      200,
-    );
   });
 });

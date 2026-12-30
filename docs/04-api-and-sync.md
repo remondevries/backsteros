@@ -460,6 +460,36 @@ adds both persist (server-side dedupe).
 Remon: update the shared agent skill / CLI finish flow to use status+comment and
 `addLinkedCommitShas` instead of GET-then-replace.
 
+### Tracked time (agents)
+
+Tracked time is stored only in `time_entries`. The `timer_started` and
+`timer_stopped` events in the activity feed are derived from it, so an entry
+shows up there by itself and follows later edits and deletes.
+
+```
+POST   /api/v1/time-entries       → add time afterwards, or start a timer
+PATCH  /api/v1/time-entries/{id}
+POST   /api/v1/time-entries/{id}/stop
+DELETE /api/v1/time-entries/{id}
+```
+
+To record work that is already done, send one entry with its real times:
+
+```json
+{
+  "entityType": "task",
+  "entityId": "<task id>",
+  "startedAt": "2026-12-30T14:33:00.000Z",
+  "endedAt": "2026-12-30T15:16:00.000Z",
+  "note": "What was done"
+}
+```
+
+Do not also post timer events for the same work. `POST
+/api/v1/tasks/{id}/activities` still accepts `timer_started` / `timer_stopped`
+for older clients; it starts or stops the task's one running entry. A stop with
+nothing running adds no time.
+
 ### Task agent factory (removed)
 
 The Brief → Build → Verify → Record factory (`task_agent_runs`,
