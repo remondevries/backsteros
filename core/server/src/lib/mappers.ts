@@ -130,7 +130,6 @@ export function toProject(row: DbProject): Project {
     timeSyncProvider:
       (row.timeSyncProvider as Project["timeSyncProvider"]) ?? null,
     timeSyncProjectId: row.timeSyncProjectId ?? null,
-    timeSyncActivityId: row.timeSyncActivityId ?? null,
     budgets,
     labelIds: normalizeTaskLabelIds(row.labelIds),
     status: row.status as Project["status"],

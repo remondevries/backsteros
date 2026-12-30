@@ -169,9 +169,8 @@ export const projectSchema = z.object({
   hourlyRateCents: z.number().int().nonnegative().nullable(),
   /** Time tracker this project syncs to. Null means no time sync. */
   timeSyncProvider: projectTimeSyncProviderSchema.nullable(),
-  /** Project and activity in that tracker; nothing is sent until both are set. */
+  /** Project in that tracker; nothing is sent until it is set. */
   timeSyncProjectId: z.string().max(64).nullable(),
-  timeSyncActivityId: z.string().max(64).nullable(),
   /**
    * Budget rows (`{ period, amountCents }[]`) — period is monthly / weekly /
    * quarterly. Empty when unset.
@@ -245,7 +244,6 @@ export const createProjectSchema = z.object({
   hourlyRateCents: z.number().int().nonnegative().nullable().optional(),
   timeSyncProvider: projectTimeSyncProviderSchema.nullable().optional(),
   timeSyncProjectId: z.string().regex(/^\d{1,18}$/).nullable().optional(),
-  timeSyncActivityId: z.string().regex(/^\d{1,18}$/).nullable().optional(),
   budgets: z
     .array(
       z.object({

@@ -1842,6 +1842,13 @@
       "when": 1796874000000,
       "tag": "0261_firm_chat_handoff_timeout",
       "breakpoints": true
+    },
+    {
+      "idx": 263,
+      "version": "7",
+      "when": 1796875000000,
+      "tag": "0262_label_time_sync_activity",
+      "breakpoints": true
     }
   ]
 }

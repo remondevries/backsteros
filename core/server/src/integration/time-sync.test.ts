@@ -15,6 +15,7 @@ import {
 } from "../db/schema.js";
 import { applyReplicationRow } from "../services/core-replication/apply.js";
 import * as projectService from "../services/tasks-projects.js";
+import * as taskLabelService from "../services/task-labels.js";
 import * as timeEntryService from "../services/time-entries/index.js";
 import {
   getProjectTimeSyncStatus,
@@ -74,6 +75,12 @@ async function seed(context: TestContext) {
   });
   await db.insert(projects).values({ id: projectId, workspaceId, key: "ZN", name: "Zenner" });
   await db.insert(tasks).values({ id: taskId, workspaceId, projectId, title: "Fix the form", number: 1, status: "backlog" });
+  const coding = await taskLabelService.createTaskLabel(workspaceId, { name: "Coding" });
+  const bugs = await taskLabelService.createTaskLabel(workspaceId, { name: "Bugs", parentId: coding!.id });
+  await taskLabelService.updateTaskLabel(workspaceId, coding!.id, { timeSyncActivityId: "2" });
+  const setLabels = (labelIds: string[]) => db.update(tasks).set({ labelIds }).where(eq(tasks.id, taskId));
+  // The activity sits on the parent label.
+  await setLabels([bugs!.id]);
   const add = (startedAt: string, endedAt: string, extra = {}) =>
     timeEntryService.createTimeEntry(workspaceId, {
       entityType: "task",
@@ -86,9 +93,8 @@ async function seed(context: TestContext) {
     projectService.updateProject(workspaceId, projectId, {
       timeSyncProvider: "binarycocoa",
       timeSyncProjectId: "125",
-      timeSyncActivityId: "2",
     });
-  return { workspaceId, projectId, add, link };
+  return { workspaceId, projectId, add, link, setLabels, bugsId: bugs!.id };
 }
 
 test("linked projects send new time once and follow edits and deletes", async (context) => {
@@ -156,6 +162,36 @@ test("a lost answer does not create the entry twice, and errors are kept", async
   const status = await getProjectTimeSyncStatus(workspaceId, projectId);
   assert.equal(status.waiting, 1);
   assert.match(status.lastError ?? "", /may not use the API/);
+});
+
+test("the task's label decides the activity, and an entry waits for one", async (context) => {
+  const { workspaceId, projectId, add, link, setLabels, bugsId } = await seed(context);
+  const kimai = fakeKimai();
+  const push = async () => {
+    await db.update(timeEntrySyncs).set({ nextAttemptAt: null }).where(eq(timeEntrySyncs.workspaceId, workspaceId));
+    return pushPendingTimeEntries(workspaceId, kimai.fetchImpl);
+  };
+  await link();
+  await setLabels([]);
+  await add("2026-12-30T14:00:00Z", "2026-12-30T15:00:00Z");
+  assert.deepEqual(await push(), { sent: 0, failed: 1 });
+  const waiting = await getProjectTimeSyncStatus(workspaceId, projectId);
+  assert.equal(waiting.waiting, 1);
+  assert.match(waiting.lastError ?? "", /no label with a BinaryCocoa activity/);
+  assert.equal(kimai.state.posts, 0);
+
+  await taskLabelService.updateTaskLabel(workspaceId, bugsId, { timeSyncActivityId: "7" });
+  await setLabels([bugsId]);
+  assert.deepEqual(await push(), { sent: 1, failed: 0 });
+  assert.equal(kimai.sheets.get(1)?.activity, 7);
+  assert.equal((await getProjectTimeSyncStatus(workspaceId, projectId)).lastError, null);
+
+  // Unlabelled work falls back to the project's own label.
+  await setLabels([]);
+  await db.update(projects).set({ labelIds: [bugsId] }).where(eq(projects.id, projectId));
+  await add("2026-12-30T16:00:00Z", "2026-12-30T17:00:00Z");
+  assert.deepEqual(await push(), { sent: 1, failed: 0 });
+  assert.equal(kimai.sheets.get(2)?.activity, 7);
 });
 
 test("turning time sync off clears the link", async (context) => {

@@ -753,9 +753,6 @@ export function mapProjectUpsert(
     timeSyncProjectId: asNullableString(
       payloadValue(payload, "time_sync_project_id", "timeSyncProjectId"),
     ),
-    timeSyncActivityId: asNullableString(
-      payloadValue(payload, "time_sync_activity_id", "timeSyncActivityId"),
-    ),
     labelIds: parseStringIdArray(
       payloadValue(payload, "label_ids", "labelIds"),
     ),

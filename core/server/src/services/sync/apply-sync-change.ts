@@ -240,7 +240,6 @@ export async function applySyncChange(
           service: input.service,
           timeSyncProvider: input.timeSyncProvider,
           timeSyncProjectId: input.timeSyncProjectId,
-          timeSyncActivityId: input.timeSyncActivityId,
           status: input.status,
           priority: input.priority,
           sortOrder: input.sortOrder,
@@ -2209,7 +2208,14 @@ export async function applySyncChange(
       const isGroup = asBoolean(
         payload.is_group !== undefined ? payload.is_group : payload.isGroup,
       );
+      const activitySource =
+        payload.time_sync_activity_id !== undefined
+          ? payload.time_sync_activity_id
+          : payload.timeSyncActivityId;
+      const timeSyncActivityId =
+        activitySource === undefined ? undefined : asNullableString(activitySource);
       const fields = {
+        ...(timeSyncActivityId !== undefined ? { timeSyncActivityId } : {}),
         ...(name !== undefined ? { name } : {}),
         ...(color !== undefined ? { color } : {}),
         ...(description !== undefined ? { description } : {}),

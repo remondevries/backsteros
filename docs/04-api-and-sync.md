@@ -492,8 +492,11 @@ nothing running adds no time.
 
 ### Time sync (BinaryCocoa / Kimai)
 
-A project with `timeSyncProvider`, `timeSyncProjectId` and `timeSyncActivityId`
-set sends its finished time entries of a minute or longer to that tracker.
+A project with `timeSyncProvider` and `timeSyncProjectId` set sends its finished
+time entries of a minute or longer to that tracker. The activity comes from the
+label: the first label of the task (or meeting), then of the project, that has
+`timeSyncActivityId` itself or on a parent label. Without one the entry waits.
+Set it with `PATCH /api/v1/task-labels/{id}`.
 Choices come from `GET /api/v1/settings/binarycocoa/time-sync-options`; progress
 from `GET /api/v1/projects/{id}/time-sync`. Cloud-core sends once a minute;
 edits and deletes follow. Entries from before the project was linked and

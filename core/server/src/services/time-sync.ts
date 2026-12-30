@@ -14,6 +14,7 @@ import {
   documents,
   meetings,
   projects,
+  taskLabels,
   tasks,
   timeEntries,
   timeEntrySyncs,
@@ -25,11 +26,14 @@ import {
 } from "../lib/kimai-client.js";
 import { getBinarycocoaCredentials } from "./binarycocoa-settings.js";
 import { createPeriodicSync } from "./integration-sync/periodic-sync.js";
+import { normalizeTaskLabelIds } from "./task-labels.js";
 
 const PROVIDER = "binarycocoa";
 /** Kimai counts in minutes; anything shorter is an accidental click. */
 const MIN_SECONDS = 60;
 const BATCH_SIZE = 50;
+/** An entry without an activity is looked at again soon; linking a label fixes it. */
+const NO_ACTIVITY_RETRY_MS = 2 * 60_000;
 const RETRY_BASE_MS = 60_000;
 const RETRY_MAX_MS = 6 * 60 * 60_000;
 
@@ -43,7 +47,6 @@ const linkedEntry = and(
   isNull(projects.deletedAt),
   eq(projects.timeSyncProvider, PROVIDER),
   isNotNull(projects.timeSyncProjectId),
-  isNotNull(projects.timeSyncActivityId),
   or(
     gte(timeEntries.createdAt, projects.timeSyncSince),
     gte(timeEntries.endedAt, projects.timeSyncSince),
@@ -111,6 +114,55 @@ async function describeEntry({ entry, project }: PendingEntry): Promise<string> 
   return [title.trim(), entry.note?.trim()].filter(Boolean).join(": ");
 }
 
+class NoActivityError extends Error {}
+
+/**
+ * The activity linked to the entry's work: the first label of the task or
+ * meeting that has one, itself or on a parent label, else the project's.
+ */
+async function resolveActivityId({ entry, project }: PendingEntry): Promise<number> {
+  let ownLabelIds: string[] = [];
+  if (entry.entityType === "task" || entry.entityType === "meeting") {
+    const table = entry.entityType === "task" ? tasks : meetings;
+    const [row] = await db
+      .select({ labelIds: table.labelIds })
+      .from(table)
+      .where(eq(table.id, entry.entityId))
+      .limit(1);
+    ownLabelIds = normalizeTaskLabelIds(row?.labelIds);
+  }
+  const labels = new Map(
+    (
+      await db
+        .select({
+          id: taskLabels.id,
+          name: taskLabels.name,
+          parentId: taskLabels.parentId,
+          activityId: taskLabels.timeSyncActivityId,
+        })
+        .from(taskLabels)
+        .where(
+          and(eq(taskLabels.workspaceId, entry.workspaceId), isNull(taskLabels.deletedAt)),
+        )
+    ).map((label) => [label.id, label]),
+  );
+  for (const labelId of [...ownLabelIds, ...normalizeTaskLabelIds(project?.labelIds)]) {
+    const seen = new Set<string>();
+    let label = labels.get(labelId);
+    while (label && !seen.has(label.id)) {
+      if (label.activityId) return Number(label.activityId);
+      seen.add(label.id);
+      label = label.parentId ? labels.get(label.parentId) : undefined;
+    }
+  }
+  const own = ownLabelIds.map((id) => labels.get(id)?.name).find(Boolean);
+  throw new NoActivityError(
+    own
+      ? `The label "${own}" has no BinaryCocoa activity.`
+      : `This ${entry.entityType} has no label with a BinaryCocoa activity.`,
+  );
+}
+
 async function remember(
   item: PendingEntry,
   changes: Partial<typeof timeEntrySyncs.$inferInsert>,
@@ -147,7 +199,7 @@ async function sendEntry(client: KimaiClient, item: PendingEntry): Promise<void>
 
   const timesheet: KimaiTimesheetInput = {
     projectId: Number(project?.timeSyncProjectId),
-    activityId: Number(project?.timeSyncActivityId),
+    activityId: await resolveActivityId(item),
     begin: entry.startedAt,
     // The tracked time counts, not the clock: a paused timer ran shorter.
     end: new Date(entry.startedAt.getTime() + entry.durationSeconds * 1000),
@@ -187,6 +239,13 @@ export async function pushPendingTimeEntries(
       sent += 1;
     } catch (error) {
       failed += 1;
+      if (error instanceof NoActivityError) {
+        await remember(item, {
+          nextAttemptAt: new Date(Date.now() + NO_ACTIVITY_RETRY_MS),
+          lastError: error.message,
+        });
+        continue;
+      }
       const attempts = (item.sync?.attempts ?? 0) + 1;
       await remember(item, {
         attempts,

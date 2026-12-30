@@ -579,6 +579,8 @@ export const taskLabels = pgTable(
     isGroup: boolean("is_group").notNull().default(false),
     /** Parent label. Nesting has no depth limit. */
     parentId: text("parent_id"),
+    /** Activity in the outside time tracker for work with this label. */
+    timeSyncActivityId: text("time_sync_activity_id"),
     /** Last time this label was newly attached to a task. */
     lastUsedAt: timestamp("last_used_at", { withTimezone: true }),
     sortOrder: bigint("sort_order", { mode: "number" }).notNull().default(0),
@@ -1063,8 +1065,7 @@ export const projects = pgTable(
     /** Time tracker this project syncs to (`binarycocoa`); null means none. */
     timeSyncProvider: text("time_sync_provider"),
     timeSyncProjectId: text("time_sync_project_id"),
-    timeSyncActivityId: text("time_sync_activity_id"),
-    /** When the link was completed; older entries are never sent. */
+    /** When the project was linked; older entries are never sent. */
     timeSyncSince: timestamp("time_sync_since", { withTimezone: true }),
     /**
      * Budget rows: `{ period: monthly|weekly|quarterly, amountCents }[]`.

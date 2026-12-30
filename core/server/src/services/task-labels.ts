@@ -22,6 +22,7 @@ export type TaskLabelRecord = {
   color: string | null;
   isGroup: boolean;
   parentId: string | null;
+  timeSyncActivityId: string | null;
   lastUsedAt: string | null;
   sortOrder: number;
   createdAt: string;
@@ -45,6 +46,7 @@ export function mapTaskLabel(
     color: row.color ?? null,
     isGroup: row.isGroup,
     parentId: row.parentId ?? null,
+    timeSyncActivityId: row.timeSyncActivityId ?? null,
     lastUsedAt: toIso(row.lastUsedAt),
     sortOrder: row.sortOrder,
     createdAt: toIso(row.createdAt) ?? new Date(0).toISOString(),
@@ -62,6 +64,7 @@ export function taskLabelSyncSnapshot(row: typeof taskLabels.$inferSelect) {
     color: mapped.color,
     is_group: mapped.isGroup,
     parent_id: mapped.parentId,
+    time_sync_activity_id: mapped.timeSyncActivityId,
     last_used_at: mapped.lastUsedAt,
     sort_order: mapped.sortOrder,
     created_at: mapped.createdAt,
@@ -309,6 +312,7 @@ export async function updateTaskLabel(
     color?: string | null;
     description?: string | null;
     parentId?: string | null;
+    timeSyncActivityId?: string | null;
     sortOrder?: number;
   },
   executor: DbExecutor = db,
@@ -320,6 +324,7 @@ export async function updateTaskLabel(
     color?: string | null;
     description?: string | null;
     parentId?: string | null;
+    timeSyncActivityId?: string | null;
     sortOrder?: number;
     updatedAt: Date;
   } = { updatedAt: new Date() };
@@ -346,6 +351,13 @@ export async function updateTaskLabel(
     if (parentId) await assertLabelParent(workspaceId, parentId, id, executor);
     patch.parentId = parentId;
   }
+  if (input.timeSyncActivityId !== undefined) {
+    const activityId = input.timeSyncActivityId?.trim() || null;
+    if (activityId && !/^\d{1,18}$/.test(activityId)) {
+      throw new Error("INVALID_TASK_LABEL");
+    }
+    patch.timeSyncActivityId = activityId;
+  }
   if (input.sortOrder !== undefined) {
     if (
       !Number.isFinite(input.sortOrder) ||
@@ -360,6 +372,7 @@ export async function updateTaskLabel(
     input.color === undefined &&
     input.description === undefined &&
     input.parentId === undefined &&
+    input.timeSyncActivityId === undefined &&
     input.sortOrder === undefined
   ) {
     throw new Error("INVALID_TASK_LABEL");
