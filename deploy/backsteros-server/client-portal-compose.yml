@@ -6,6 +6,11 @@
 
 services:
   portal:
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
     image: ghcr.io/lemo-design/client-lemo-design-portal:${PORTAL_IMAGE_TAG:-latest}
     container_name: client-lemo-design-portal
     restart: unless-stopped

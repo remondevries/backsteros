@@ -1,5 +1,10 @@
 services:
   postgres:
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
     image: postgres:17-alpine
     restart: unless-stopped
     environment:
@@ -19,6 +24,11 @@ services:
       retries: 10
 
   backsteros:
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
     image: backsteros-cloud:latest
     build:
       context: ../..
@@ -138,6 +148,11 @@ services:
   # Product client sync (ADR-035 addendum). Not started by a normal `docker compose up`.
   # Setup: deploy/cloud/README.md → PowerSync. Then: docker compose --profile powersync up -d
   mongo:
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
     profiles: ["powersync"]
     image: mongo:7
     restart: unless-stopped
@@ -156,6 +171,11 @@ services:
       start_period: 5s
 
   powersync:
+    logging:
+      driver: json-file
+      options:
+        max-size: "50m"
+        max-file: "3"
     profiles: ["powersync"]
     # PowerSync 1.27.0, pinned 2026-12-22. Must stay compatible with the BacksterOS sync client.
     image: journeyapps/powersync-service@sha256:15b8e4dbbab17ba45d3abfef29df29b21489266e55ff9aa95bbfd56d9548c00f
