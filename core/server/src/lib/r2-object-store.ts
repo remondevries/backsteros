@@ -5,16 +5,23 @@
  */
 
 import {
+  AbortMultipartUploadCommand,
+  CompleteMultipartUploadCommand,
   CopyObjectCommand,
+  CreateMultipartUploadCommand,
   DeleteObjectCommand,
   GetObjectCommand,
   HeadObjectCommand,
+  ListObjectsV2Command,
   PutObjectCommand,
   S3Client,
+  UploadPartCommand,
 } from "@aws-sdk/client-s3";
 import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
+import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
 import type { Readable } from "node:stream";
+import { StreamFileError, type FileInputStream } from "./stream-file.js";
 
 /** Ignore sub-second clock skew so our own upload does not look stale. */
 export const R2_LOCAL_FRESHNESS_SLACK_MS = 2_000;
@@ -49,6 +56,46 @@ export function readR2Config(
 
 export function isR2Configured(env: NodeJS.ProcessEnv = process.env): boolean {
   return readR2Config(env) != null;
+}
+
+/**
+ * Cloud-only feature flag (default off): store non-Markdown files under
+ * Projects/{key}/Documents/ in R2 only, without a permanent cloud disk copy.
+ */
+export function isR2OnlyBinaryDocumentsFlagEnabled(
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  const raw = env.BACKSTEROS_R2_ONLY_BINARY_DOCUMENTS?.trim().toLowerCase();
+  return raw === "1" || raw === "true";
+}
+
+export function isCloudR2OnlyBinaryDocumentsEnabled(
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  return (
+    env.CORE_REPLICATION_ROLE?.trim().toLowerCase() === "cloud" &&
+    isR2Configured(env) &&
+    isR2OnlyBinaryDocumentsFlagEnabled(env)
+  );
+}
+
+/**
+ * Fallback flag (default off): when set alongside R2-only mode, spool incoming
+ * uploads to a temp file in os.tmpdir(), upload to R2, and delete that temp
+ * file immediately after R2 confirms. Escape hatch if direct streaming misbehaves.
+ */
+export function isR2UploadTempSpoolFallbackEnabled(
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  const raw = env.BACKSTEROS_R2_UPLOAD_TEMP_SPOOL?.trim().toLowerCase();
+  return raw === "1" || raw === "true";
+}
+
+export class RangeNotSatisfiableError extends Error {
+  constructor(public readonly totalSize: number | null) {
+    super("Range not satisfiable");
+    this.name = "RangeNotSatisfiableError";
+  }
 }
 
 /**
@@ -186,6 +233,196 @@ export async function putR2ObjectFile(
   }
 }
 
+const R2_MULTIPART_PART_SIZE = 5 * 1024 * 1024; // 5 MiB S3/R2 minimum part size
+
+async function* iterateInputChunks(
+  input: FileInputStream,
+): AsyncGenerator<Buffer> {
+  if (!input) return;
+  if (typeof (input as ReadableStream<Uint8Array>).getReader === "function") {
+    const reader = (input as ReadableStream<Uint8Array>).getReader();
+    try {
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        if (value && value.byteLength > 0) {
+          yield Buffer.from(value.buffer, value.byteOffset, value.byteLength);
+        }
+      }
+    } finally {
+      reader.releaseLock();
+    }
+    return;
+  }
+  for await (const chunk of input as AsyncIterable<Uint8Array | Buffer | string>) {
+    if (!chunk) continue;
+    const buf =
+      typeof chunk === "string"
+        ? Buffer.from(chunk)
+        : Buffer.isBuffer(chunk)
+          ? chunk
+          : Buffer.from(chunk.buffer, chunk.byteOffset, chunk.byteLength);
+    if (buf.byteLength > 0) yield buf;
+  }
+}
+
+/**
+ * Stream an incoming body directly to R2 with ZERO local disk writes.
+ * Uses single PutObject for bodies < 5 MiB and S3 multipart upload for >= 5 MiB,
+ * computing SHA-256 and byteSize on the fly.
+ */
+export async function putR2ObjectStream(
+  key: string,
+  input: FileInputStream,
+  contentType: string,
+  options: {
+    maxBytes: number;
+    rejectEmpty?: boolean;
+    expectedSize?: number;
+    expectedChecksum?: string;
+    partSizeBytes?: number;
+  },
+): Promise<{ byteSize: number; checksum: string; etag: string; multipart: boolean }> {
+  const { client: s3, bucket } = r2Client();
+  const partSize = Math.max(1024, options.partSizeBytes ?? R2_MULTIPART_PART_SIZE);
+  const hash = createHash("sha256");
+  let totalBytes = 0;
+  let buffered: Buffer[] = [];
+  let bufferedBytes = 0;
+  let uploadId: string | null = null;
+  const completedParts: Array<{ PartNumber: number; ETag: string }> = [];
+
+  const flushPart = async (partBytes: Buffer): Promise<void> => {
+    if (!uploadId) {
+      const created = await s3.send(
+        new CreateMultipartUploadCommand({
+          Bucket: bucket,
+          Key: key,
+          ContentType: contentType,
+        }),
+      );
+      if (!created.UploadId) {
+        throw new Error("R2 multipart upload did not return an UploadId");
+      }
+      uploadId = created.UploadId;
+    }
+    const partNumber = completedParts.length + 1;
+    const uploaded = await s3.send(
+      new UploadPartCommand({
+        Bucket: bucket,
+        Key: key,
+        UploadId: uploadId,
+        PartNumber: partNumber,
+        Body: partBytes,
+        ContentLength: partBytes.byteLength,
+      }),
+    );
+    completedParts.push({
+      PartNumber: partNumber,
+      ETag: uploaded.ETag ?? "",
+    });
+  };
+
+  try {
+    for await (const chunk of iterateInputChunks(input)) {
+      totalBytes += chunk.byteLength;
+      if (totalBytes > options.maxBytes) {
+        throw new StreamFileError(
+          "payload_too_large",
+          "File exceeds " + options.maxBytes + " bytes",
+        );
+      }
+      hash.update(chunk);
+      buffered.push(chunk);
+      bufferedBytes += chunk.byteLength;
+
+      while (bufferedBytes >= partSize) {
+        const combined =
+          buffered.length === 1 ? buffered[0]! : Buffer.concat(buffered, bufferedBytes);
+        const toSend = combined.subarray(0, partSize);
+        const remainder = combined.subarray(partSize);
+        buffered = remainder.byteLength > 0 ? [Buffer.from(remainder)] : [];
+        bufferedBytes = remainder.byteLength;
+        await flushPart(toSend);
+      }
+    }
+
+    if (options.rejectEmpty && totalBytes === 0) {
+      throw new StreamFileError("empty_body", "Upload body cannot be empty");
+    }
+    const checksum = hash.digest("hex");
+    if (options.expectedSize !== undefined && totalBytes !== options.expectedSize) {
+      throw new StreamFileError(
+        "incomplete_body",
+        "Expected " + options.expectedSize + " bytes, got " + totalBytes,
+      );
+    }
+    if (
+      options.expectedChecksum &&
+      checksum !== options.expectedChecksum.trim().toLowerCase()
+    ) {
+      throw new StreamFileError("incomplete_body", "Stream checksum mismatch");
+    }
+
+    if (!uploadId) {
+      const body =
+        buffered.length === 0
+          ? Buffer.alloc(0)
+          : buffered.length === 1
+            ? buffered[0]!
+            : Buffer.concat(buffered, bufferedBytes);
+      await s3.send(
+        new PutObjectCommand({
+          Bucket: bucket,
+          Key: key,
+          Body: body,
+          ContentLength: body.byteLength,
+          ContentType: contentType,
+        }),
+      );
+      return {
+        byteSize: totalBytes,
+        checksum,
+        etag: checksum.slice(0, 32),
+        multipart: false,
+      };
+    }
+
+    if (bufferedBytes > 0) {
+      const tail =
+        buffered.length === 1 ? buffered[0]! : Buffer.concat(buffered, bufferedBytes);
+      await flushPart(tail);
+    }
+    await s3.send(
+      new CompleteMultipartUploadCommand({
+        Bucket: bucket,
+        Key: key,
+        UploadId: uploadId,
+        MultipartUpload: { Parts: completedParts },
+      }),
+    );
+    return {
+      byteSize: totalBytes,
+      checksum,
+      etag: checksum.slice(0, 32),
+      multipart: true,
+    };
+  } catch (error) {
+    if (uploadId) {
+      await s3
+        .send(
+          new AbortMultipartUploadCommand({
+            Bucket: bucket,
+            Key: key,
+            UploadId: uploadId,
+          }),
+        )
+        .catch(() => {});
+    }
+    throw error;
+  }
+}
+
 export async function presignR2PutObject(
   key: string,
   contentType: string,
@@ -223,6 +460,7 @@ export type R2ObjectStream = {
   contentRange: string | null;
   acceptRanges: string;
   etag: string | null;
+  lastModifiedMs: number;
 };
 
 /** Stream object bytes; pass HTTP Range (e.g. `bytes=0-`) for seeking. */
@@ -252,16 +490,68 @@ export async function getR2ObjectStream(
       contentRange: out.ContentRange ?? null,
       acceptRanges: "bytes",
       etag: out.ETag ?? null,
+      lastModifiedMs: out.LastModified?.getTime() ?? 0,
     };
   } catch (error) {
     if (isMissingObject(error)) return null;
+    const status =
+      error && typeof error === "object" && "$metadata" in error
+        ? (error as { $metadata?: { httpStatusCode?: number } }).$metadata
+            ?.httpStatusCode
+        : undefined;
+    const name =
+      error && typeof error === "object" && "name" in error
+        ? String((error as { name?: unknown }).name)
+        : "";
+    if (status === 416 || name === "InvalidRange") {
+      const head = await headR2Object(key).catch(() => null);
+      throw new RangeNotSatisfiableError(head?.size ?? null);
+    }
     throw error;
   }
 }
 
+export type R2ListedObject = {
+  key: string;
+  size: number;
+  lastModifiedMs: number;
+  etag: string | null;
+};
+
+export async function listR2Objects(
+  prefix?: string,
+): Promise<R2ListedObject[]> {
+  const { client: s3, bucket } = r2Client();
+  const out: R2ListedObject[] = [];
+  let continuationToken: string | undefined;
+  do {
+    const page = await s3.send(
+      new ListObjectsV2Command({
+        Bucket: bucket,
+        ...(prefix ? { Prefix: prefix } : {}),
+        ...(continuationToken ? { ContinuationToken: continuationToken } : {}),
+        MaxKeys: 1000,
+      }),
+    );
+    for (const item of page.Contents ?? []) {
+      if (!item.Key) continue;
+      out.push({
+        key: item.Key,
+        size: item.Size ?? 0,
+        lastModifiedMs: item.LastModified?.getTime() ?? 0,
+        etag: item.ETag ?? null,
+      });
+    }
+    continuationToken = page.IsTruncated
+      ? page.NextContinuationToken
+      : undefined;
+  } while (continuationToken);
+  return out;
+}
+
 export async function getR2Object(
   key: string,
-): Promise<{ bytes: Buffer; contentType: string | null } | null> {
+): Promise<{ bytes: Buffer; contentType: string | null; lastModifiedMs: number } | null> {
   const { client: s3, bucket } = r2Client();
   try {
     const out = await s3.send(
@@ -269,7 +559,11 @@ export async function getR2Object(
     );
     if (!out.Body) return null;
     const bytes = Buffer.from(await out.Body.transformToByteArray());
-    return { bytes, contentType: out.ContentType ?? null };
+    return {
+      bytes,
+      contentType: out.ContentType ?? null,
+      lastModifiedMs: out.LastModified?.getTime() ?? 0,
+    };
   } catch (error) {
     if (isMissingObject(error)) return null;
     throw error;

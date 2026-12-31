@@ -48,7 +48,8 @@ import {
 import type { Hono } from "../route-deps.js";
 import { recordDocumentActivity } from "../../services/document-activities.js";
 import { inlineContentDisposition } from "../../lib/content-disposition-filename.js";
-import { fileWebStream, StreamFileError } from "../../lib/stream-file.js";
+import { RangeNotSatisfiableError } from "../../lib/r2-object-store.js";
+import { StreamFileError } from "../../lib/stream-file.js";
 
 function recordDocumentActivitySafe(
   workspaceId: string,
@@ -509,9 +510,11 @@ export function registerDocumentsRoutes(app: Hono) {
     }
 
     try {
-      const result = await documentService.getDocumentBinaryFile(
+      const rangeHeader = c.req.header("Range");
+      const result = await documentService.getDocumentBinaryStream(
         auth.workspaceId,
         c.req.param("id"),
+        { range: rangeHeader },
       );
       if (!result) {
         return c.json(notFound("Document"), 404);
@@ -533,17 +536,28 @@ export function registerDocumentsRoutes(app: Hono) {
       const download = c.req.query("download") === "1";
       const headers = new Headers({
         "Content-Type": result.contentType || "application/octet-stream",
-        "Content-Length": String(result.byteSize),
+        "Content-Length": String(result.contentLength),
+        "Accept-Ranges": result.acceptRanges,
         "Content-Disposition": download
           ? `attachment; filename="${filename.replace(/[^\x20-\x7E"]/g, "_")}"`
           : inlineContentDisposition(filename),
         "Cache-Control": "private, max-age=60",
       });
+      if (result.contentRange) {
+        headers.set("Content-Range", result.contentRange);
+      }
       return new Response(
-        result.absolute ? fileWebStream(result.absolute) : Buffer.alloc(0),
-        { status: 200, headers },
+        result.stream ?? Buffer.alloc(0),
+        { status: result.statusCode, headers },
       );
     } catch (error) {
+      if (error instanceof RangeNotSatisfiableError) {
+        const headers = new Headers({ "Accept-Ranges": "bytes" });
+        if (error.totalSize != null) {
+          headers.set("Content-Range", `bytes */${error.totalSize}`);
+        }
+        return new Response(null, { status: 416, headers });
+      }
       if (error instanceof Error && error.message === "STORAGE_OBJECT_NOT_FOUND") {
         return c.json(
           { error: "Document content not found in storage", code: "storage_not_found" },

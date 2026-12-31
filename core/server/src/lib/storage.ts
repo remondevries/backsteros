@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { createReadStream } from "node:fs";
 import {
   access,
@@ -13,7 +13,9 @@ import {
   utimes,
   writeFile,
 } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
+import { Readable } from "node:stream";
 
 import {
   PROJECT_VAULT_WORKFLOW_SKILL_ID,
@@ -24,13 +26,19 @@ import {
   deleteR2Object,
   getR2Object,
   headR2Object,
+  isCloudR2OnlyBinaryDocumentsEnabled,
   isR2Configured,
+  isR2UploadTempSpoolFallbackEnabled,
+  listR2Objects,
   getR2ObjectStream,
   putR2Object,
   putR2ObjectFile,
+  putR2ObjectStream,
+  RangeNotSatisfiableError,
   shouldRefreshLocalFromRemote,
 } from "./r2-object-store.js";
 import {
+  fileWebStream,
   hashFileStream,
   writeStreamToFile,
   type FileInputStream,
@@ -39,6 +47,8 @@ import {
   contentTypeForDocumentPath,
   DEFAULT_MARKDOWN_CONTENT_TYPE,
   hasFileExtension,
+  isMarkdownDocumentPath,
+  isProjectDocumentsVaultPath,
 } from "./project-document-files.js";
 
 const DEFAULT_CONTENT_TYPE = DEFAULT_MARKDOWN_CONTENT_TYPE;
@@ -1051,8 +1061,110 @@ export async function assertVaultPathUsable(vaultPath: string): Promise<void> {
   await ensureVaultStructure(root);
 }
 
-function r2ObjectKey(key: string): string {
+export function r2ObjectKey(key: string): string {
   return normalizeVaultRelativeKey(key).replace(/\\/g, "/");
+}
+
+/**
+ * True when key is a non-Markdown file under Projects/{key}/Documents/.
+ * Codebase, Markdown, Letters, Spaces, Journal, and .backsteros/ are excluded.
+ */
+export function isBinaryProjectDocumentStorageKey(key: string): boolean {
+  const normalized = normalizeVaultRelativeKey(key).replace(/\\/g, "/");
+  return (
+    isProjectDocumentsVaultPath(normalized) &&
+    !isMarkdownDocumentPath(normalized)
+  );
+}
+
+/**
+ * True when cloud Core should treat R2 as the sole persistent store for key.
+ */
+export function isR2OnlyStorageKey(
+  key: string,
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  return (
+    isCloudR2OnlyBinaryDocumentsEnabled(env) &&
+    isBinaryProjectDocumentStorageKey(key)
+  );
+}
+
+/** Parse a single HTTP Range: bytes=... header against totalSize. */
+export function parseByteRange(
+  rangeHeader: string | null | undefined,
+  totalSize: number,
+): { start: number; end: number } | null {
+  const trimmed = rangeHeader?.trim();
+  if (!trimmed) return null;
+  const match = /^bytes=(\d*)-(\d*)$/i.exec(trimmed);
+  if (!match) {
+    throw new RangeNotSatisfiableError(totalSize);
+  }
+  const [, rawStart, rawEnd] = match;
+  if (!rawStart && !rawEnd) {
+    throw new RangeNotSatisfiableError(totalSize);
+  }
+  if (totalSize <= 0) {
+    throw new RangeNotSatisfiableError(0);
+  }
+  let start: number;
+  let end: number;
+  if (!rawStart) {
+    const suffix = Number.parseInt(rawEnd!, 10);
+    if (!Number.isSafeInteger(suffix) || suffix <= 0) {
+      throw new RangeNotSatisfiableError(totalSize);
+    }
+    start = Math.max(0, totalSize - suffix);
+    end = totalSize - 1;
+  } else {
+    start = Number.parseInt(rawStart, 10);
+    end = rawEnd ? Number.parseInt(rawEnd, 10) : totalSize - 1;
+    if (
+      !Number.isSafeInteger(start) ||
+      !Number.isSafeInteger(end) ||
+      start < 0 ||
+      start >= totalSize ||
+      end < start
+    ) {
+      throw new RangeNotSatisfiableError(totalSize);
+    }
+    end = Math.min(end, totalSize - 1);
+  }
+  return { start, end };
+}
+
+/**
+ * Remove ONLY the local disk copy for key. Never deletes from R2.
+ * Returns true if a local file was unlinked, false if it was already absent.
+ */
+export async function evictLocalObject(
+  key: string,
+  settingsVaultPath?: string | null,
+): Promise<boolean> {
+  const absolute = await absolutePathForKey(key, settingsVaultPath);
+  try {
+    await unlink(absolute);
+    return true;
+  } catch (error) {
+    const code =
+      error && typeof error === "object" && "code" in error
+        ? String((error as { code?: unknown }).code)
+        : "";
+    if (code === "ENOENT") return false;
+    throw error;
+  }
+}
+
+async function unlinkLocalBestEffort(
+  key: string,
+  settingsVaultPath?: string | null,
+): Promise<void> {
+  try {
+    await evictLocalObject(key, settingsVaultPath);
+  } catch {
+    // Vault path may be unconfigured or file absent; ignore.
+  }
 }
 
 async function refreshLocalFromR2(
@@ -1114,10 +1226,18 @@ export async function putObject(
   contentType: string = DEFAULT_CONTENT_TYPE,
   settingsVaultPath?: string | null,
 ): Promise<{ etag: string | null; byteSize: number }> {
-  const absolute = await absolutePathForKey(key, settingsVaultPath, "write");
-  await mkdir(path.dirname(absolute), { recursive: true });
   const bytes =
     typeof body === "string" ? Buffer.from(body, "utf8") : Buffer.from(body);
+  if (isR2OnlyStorageKey(key)) {
+    await putR2Object(r2ObjectKey(key), bytes, contentType);
+    await unlinkLocalBestEffort(key, settingsVaultPath);
+    return {
+      etag: documentContentEtag(bytes),
+      byteSize: bytes.byteLength,
+    };
+  }
+  const absolute = await absolutePathForKey(key, settingsVaultPath, "write");
+  await mkdir(path.dirname(absolute), { recursive: true });
   await writeFile(absolute, bytes);
   if (isR2Configured()) {
     await putR2Object(r2ObjectKey(key), bytes, contentType);
@@ -1136,6 +1256,46 @@ export async function putObjectStream(
   contentType: string,
   maxBytes: number,
 ): Promise<{ etag: string; byteSize: number; checksum: string }> {
+  if (isR2OnlyStorageKey(key)) {
+    if (isR2UploadTempSpoolFallbackEnabled()) {
+      const tempPath = path.join(
+        os.tmpdir(),
+        "backsteros-r2-upload-" + randomUUID() + ".tmp",
+      );
+      try {
+        const stored = await writeStreamToFile(tempPath, input, {
+          maxBytes,
+          rejectEmpty: true,
+        });
+        await putR2ObjectFile(
+          r2ObjectKey(key),
+          tempPath,
+          stored.byteSize,
+          contentType,
+        );
+        await unlinkLocalBestEffort(key);
+        return {
+          etag: stored.checksum.slice(0, 32),
+          byteSize: stored.byteSize,
+          checksum: stored.checksum,
+        };
+      } finally {
+        await rm(tempPath, { force: true });
+      }
+    }
+    const stored = await putR2ObjectStream(
+      r2ObjectKey(key),
+      input,
+      contentType,
+      { maxBytes, rejectEmpty: true },
+    );
+    await unlinkLocalBestEffort(key);
+    return {
+      etag: stored.etag,
+      byteSize: stored.byteSize,
+      checksum: stored.checksum,
+    };
+  }
   const absolute = await absolutePathForKey(key, undefined, "write");
   await mkdir(path.dirname(absolute), { recursive: true });
   const stored = await writeStreamToFile(absolute, input, {
@@ -1151,6 +1311,66 @@ export async function putObjectStream(
     etag: stored.checksum.slice(0, 32),
     byteSize: stored.byteSize,
     checksum: stored.checksum,
+  };
+}
+
+export type ObjectReadStream = {
+  stream: ReadableStream<Uint8Array>;
+  statusCode: 200 | 206;
+  contentType: string;
+  contentLength: number;
+  contentRange: string | null;
+  acceptRanges: "bytes";
+  source: "r2" | "disk";
+};
+
+/**
+ * Stream an object for HTTP download with optional HTTP Range support.
+ * In R2-only mode, streams directly from R2 without writing to local disk.
+ */
+export async function getObjectStream(
+  key: string,
+  options?: { range?: string | null },
+): Promise<ObjectReadStream> {
+  if (isR2OnlyStorageKey(key)) {
+    const remote = await getR2ObjectStream(r2ObjectKey(key), options?.range);
+    if (!remote) {
+      throw new Error("STORAGE_OBJECT_NOT_FOUND");
+    }
+    return {
+      stream: Readable.toWeb(remote.body) as ReadableStream<Uint8Array>,
+      statusCode: remote.statusCode === 206 ? 206 : 200,
+      contentType: remote.contentType || contentTypeForDocumentPath(key),
+      contentLength: remote.contentLength ?? 0,
+      contentRange: remote.contentRange,
+      acceptRanges: "bytes",
+      source: "r2",
+    };
+  }
+  const file = await getObjectFile(key);
+  const parsedRange = parseByteRange(options?.range, file.byteSize);
+  if (parsedRange) {
+    const { start, end } = parsedRange;
+    return {
+      stream: Readable.toWeb(
+        createReadStream(file.absolute, { start, end }),
+      ) as ReadableStream<Uint8Array>,
+      statusCode: 206,
+      contentType: file.contentType,
+      contentLength: end - start + 1,
+      contentRange: "bytes " + start + "-" + end + "/" + file.byteSize,
+      acceptRanges: "bytes",
+      source: "disk",
+    };
+  }
+  return {
+    stream: fileWebStream(file.absolute),
+    statusCode: 200,
+    contentType: file.contentType,
+    contentLength: file.byteSize,
+    contentRange: null,
+    acceptRanges: "bytes",
+    source: "disk",
   };
 }
 
@@ -1216,6 +1436,29 @@ export async function getObjectFile(
 }
 
 export async function getObjectFileMetadata(key: string) {
+  if (isR2OnlyStorageKey(key)) {
+    const remote = await getR2ObjectStream(r2ObjectKey(key));
+    if (!remote) {
+      throw new Error("STORAGE_OBJECT_NOT_FOUND");
+    }
+    const hash = createHash("sha256");
+    let byteSize = 0;
+    try {
+      for await (const chunk of remote.body) {
+        const buf = typeof chunk === "string" ? Buffer.from(chunk) : chunk;
+        hash.update(buf);
+        byteSize += buf.byteLength;
+      }
+    } finally {
+      remote.body.destroy();
+    }
+    return {
+      absolute: "",
+      byteSize,
+      contentType: remote.contentType || contentTypeForDocumentPath(key),
+      checksum: hash.digest("hex"),
+    };
+  }
   const file = await getObjectFile(key);
   const hashed = await hashFileStream(file.absolute);
   return { ...file, byteSize: hashed.byteSize, checksum: hashed.checksum };
@@ -1256,6 +1499,19 @@ export async function getObject(
   contentType: string;
   byteSize: number;
 }> {
+  if (isR2OnlyStorageKey(key)) {
+    const remote = await getR2Object(r2ObjectKey(key));
+    if (!remote) {
+      throw new Error("STORAGE_OBJECT_NOT_FOUND");
+    }
+    return {
+      body: remote.bytes.toString("utf8"),
+      bytes: remote.bytes,
+      etag: documentContentEtag(remote.bytes),
+      contentType: remote.contentType || contentTypeForDocumentPath(key),
+      byteSize: remote.bytes.byteLength,
+    };
+  }
   const absolute = await absolutePathForKey(key, settingsVaultPath);
   const preferred = await absolutePathForKey(key, settingsVaultPath, "write");
   let bytes: Buffer | null = null;
@@ -1393,7 +1649,40 @@ export async function moveObject(
   settingsVaultPath?: string | null,
 ): Promise<void> {
   if (fromKey === toKey) {
-    await reconcileObjectToPreferredKey(fromKey, settingsVaultPath);
+    if (!isR2OnlyStorageKey(fromKey)) {
+      await reconcileObjectToPreferredKey(fromKey, settingsVaultPath);
+    }
+    return;
+  }
+  const r2Only = isR2OnlyStorageKey(fromKey) || isR2OnlyStorageKey(toKey);
+  if (r2Only) {
+    const fromR2 = r2ObjectKey(fromKey);
+    const toR2 = r2ObjectKey(toKey);
+    const copied = await copyR2Object(fromR2, toR2);
+    if (copied) {
+      if (fromR2 !== toR2) await deleteR2Object(fromR2);
+      await unlinkLocalBestEffort(fromKey, settingsVaultPath);
+      return;
+    }
+    const fromAbsolute = await absolutePathForKey(fromKey, settingsVaultPath);
+    let info;
+    try {
+      info = await stat(fromAbsolute);
+    } catch (error) {
+      const code =
+        error && typeof error === "object" && "code" in error
+          ? String((error as { code?: unknown }).code)
+          : "";
+      if (code === "ENOENT") throw new Error("STORAGE_OBJECT_NOT_FOUND");
+      throw error;
+    }
+    await putR2ObjectFile(
+      toR2,
+      fromAbsolute,
+      info.size,
+      contentTypeForDocumentPath(toKey),
+    );
+    await unlinkLocalBestEffort(fromKey, settingsVaultPath);
     return;
   }
   const fromAbsolute = await absolutePathForKey(fromKey, settingsVaultPath);
@@ -1407,6 +1696,15 @@ export async function moveObject(
         ? String((error as { code?: unknown }).code)
         : "";
     if (code === "ENOENT") {
+      if (isR2Configured()) {
+        const fromR2 = r2ObjectKey(fromKey);
+        const toR2 = r2ObjectKey(toKey);
+        const copied = await copyR2Object(fromR2, toR2);
+        if (copied) {
+          if (fromR2 !== toR2) await deleteR2Object(fromR2);
+          return;
+        }
+      }
       throw new Error("STORAGE_OBJECT_NOT_FOUND");
     }
     // Cross-device rename fallback.
@@ -1420,4 +1718,39 @@ export async function moveObject(
     throw error;
   }
   await mirrorMoveToR2(fromKey, toKey, toAbsolute);
+}
+
+/**
+ * Move R2 objects under Projects/{fromKey}/Documents/ to Projects/{toKey}/Documents/
+ * during a project key rename. Works whether or not local vault copies exist.
+ */
+export async function renameProjectR2Documents(
+  fromKey: string,
+  toKey: string,
+  storageKeys: readonly string[] = [],
+): Promise<Array<{ from: string; to: string }>> {
+  if (!isR2Configured() || fromKey === toKey) return [];
+  const fromPrefix = "Projects/" + safeSegment(fromKey) + "/Documents/";
+  const candidates = new Set<string>();
+  const listed = await listR2Objects(fromPrefix);
+  for (const item of listed) {
+    candidates.add(item.key);
+  }
+  for (const key of storageKeys) {
+    const normalized = r2ObjectKey(key);
+    if (normalized.startsWith(fromPrefix)) {
+      candidates.add(normalized);
+    }
+  }
+  const moved: Array<{ from: string; to: string }> = [];
+  for (const from of candidates) {
+    const to = rewriteProjectStorageKeyPrefix(from, fromKey, toKey);
+    if (!to || to === from) continue;
+    const copied = await copyR2Object(from, to);
+    if (copied) {
+      await deleteR2Object(from);
+      moved.push({ from, to });
+    }
+  }
+  return moved;
 }

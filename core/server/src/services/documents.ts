@@ -49,6 +49,7 @@ import {
   ensureProjectVaultFolders,
   getObject,
   getObjectFile,
+  getObjectStream,
   putObject,
   putObjectStream,
   snippetForContent,
@@ -835,6 +836,47 @@ export async function getDocumentBinaryFile(workspaceId: string, id: string) {
           row,
           absolute: null as string | null,
           byteSize: 0,
+          contentType:
+            row.contentType?.trim() ||
+            contentTypeForDocumentPath(row.storageKey),
+        };
+      }
+    }
+    throw error;
+  }
+}
+
+export async function getDocumentBinaryStream(
+  workspaceId: string,
+  id: string,
+  options?: { range?: string | null },
+) {
+  const row = await getDocumentRow(workspaceId, id);
+  if (!row) return null;
+  try {
+    const opened = await getObjectStream(row.storageKey, options);
+    return {
+      row,
+      stream: opened.stream as ReadableStream<Uint8Array> | null,
+      statusCode: opened.statusCode,
+      contentLength: opened.contentLength,
+      contentRange: opened.contentRange,
+      acceptRanges: opened.acceptRanges,
+      contentType:
+        row.contentType?.trim() ||
+        opened.contentType ||
+        contentTypeForDocumentPath(row.storageKey),
+    };
+  } catch (error) {
+    if (error instanceof Error && error.message === "STORAGE_OBJECT_NOT_FOUND") {
+      if ((row.byteSize ?? 0) === 0) {
+        return {
+          row,
+          stream: null as ReadableStream<Uint8Array> | null,
+          statusCode: 200 as const,
+          contentLength: 0,
+          contentRange: null as string | null,
+          acceptRanges: "bytes" as const,
           contentType:
             row.contentType?.trim() ||
             contentTypeForDocumentPath(row.storageKey),

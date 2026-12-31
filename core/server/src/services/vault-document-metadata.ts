@@ -13,12 +13,15 @@ import {
   isMarkdownDocumentPath,
   snippetForBinaryDocument,
 } from "../lib/project-document-files.js";
+import { headR2Object } from "../lib/r2-object-store.js";
 import {
   checksumForContent,
   documentContentEtag,
   getObject,
   getObjectFileMetadata,
+  isR2OnlyStorageKey,
   putObject,
+  r2ObjectKey,
   resolveVaultPath,
   snippetForContent,
 } from "../lib/storage.js";
@@ -86,12 +89,31 @@ export async function syncDocumentMetadataFromStorageKey(
       let streamedChecksum: string | null = null;
       try {
         if (!isMarkdownDocumentPath(storageKey)) {
-          const file = await getObjectFileMetadata(storageKey);
-          content = "";
-          bytes = new Uint8Array();
-          byteSize = file.byteSize;
-          objectContentType = file.contentType;
-          streamedChecksum = file.checksum;
+          if (isR2OnlyStorageKey(storageKey) && row.checksum && row.byteSize > 0) {
+            const head = await headR2Object(r2ObjectKey(storageKey));
+            if (head && head.size === row.byteSize) {
+              content = "";
+              bytes = new Uint8Array();
+              byteSize = head.size;
+              objectContentType =
+                row.contentType?.trim() || contentTypeForDocumentPath(storageKey);
+              streamedChecksum = row.checksum;
+            } else {
+              const file = await getObjectFileMetadata(storageKey);
+              content = "";
+              bytes = new Uint8Array();
+              byteSize = file.byteSize;
+              objectContentType = file.contentType;
+              streamedChecksum = file.checksum;
+            }
+          } else {
+            const file = await getObjectFileMetadata(storageKey);
+            content = "";
+            bytes = new Uint8Array();
+            byteSize = file.byteSize;
+            objectContentType = file.contentType;
+            streamedChecksum = file.checksum;
+          }
         } else {
           const object = await getObject(storageKey);
           content = object.body;
@@ -419,6 +441,12 @@ export async function reconcileVaultDocumentMetadata(
       issue = "stale_zero_metadata_peer_file";
       result.staleZeroMetadata += 1;
     } else if (row.byteSize > 0 && !local) {
+      if (isR2OnlyStorageKey(storageKey)) {
+        const head = await headR2Object(r2ObjectKey(storageKey)).catch(() => null);
+        if (head && head.size === row.byteSize) {
+          continue;
+        }
+      }
       issue = "missing_file_with_bytes";
       result.missingFileWithBytes += 1;
     } else if (

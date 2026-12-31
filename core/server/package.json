@@ -19,6 +19,7 @@
     "db:powersync-setup": "tsx --env-file=.env src/db/powersync-setup.ts",
     "db:powersync-verify": "tsx --env-file=.env src/db/powersync-verify.ts",
     "verify:local-cloud-parity": "bash ./scripts/verify-local-cloud-parity.sh",
+    "vault:verify-r2": "tsx --env-file-if-exists=.env src/scripts/verify-r2-documents.ts",
     "db:powersync-token": "tsx --env-file=.env src/db/powersync-token.ts",
     "db:seed": "tsx --env-file=.env src/db/seed.ts",
     "db:seed-demo": "tsx --env-file=.env src/db/seed-demo.ts",

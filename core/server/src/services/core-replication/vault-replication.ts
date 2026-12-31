@@ -11,6 +11,7 @@
  */
 import { createHash } from "node:crypto";
 import { watch, type FSWatcher } from "node:fs";
+import { randomUUID } from "node:crypto";
 import {
   mkdir,
   readFile,
@@ -20,12 +21,31 @@ import {
   utimes,
   writeFile,
 } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
+import { Readable } from "node:stream";
+import { and, eq, gt, isNull } from "drizzle-orm";
 
+import { db } from "../../db/index.js";
+import { documents } from "../../db/schema.js";
 import { appendOpsLog } from "../../lib/ops-log-buffer.js";
 import {
+  getR2Object,
+  getR2ObjectStream,
+  headR2Object,
+  isCloudR2OnlyBinaryDocumentsEnabled,
+  isR2UploadTempSpoolFallbackEnabled,
+  putR2Object,
+  putR2ObjectFile,
+  putR2ObjectStream,
+} from "../../lib/r2-object-store.js";
+import {
+  evictLocalObject,
   getVaultPathCache,
+  isBinaryProjectDocumentStorageKey,
+  isR2OnlyStorageKey,
   isStorageConfigured,
+  r2ObjectKey,
   resolveVaultPath,
   rewriteLegacyKnowledgeBaseStorageKey,
 } from "../../lib/storage.js";
@@ -38,6 +58,7 @@ import {
 } from "../../lib/stream-file.js";
 
 import {
+  contentTypeForDocumentPath,
   isMarkdownDocumentPath,
   isReplicableVaultFile,
   MAX_LEGACY_VAULT_FILE_BYTES,
@@ -291,6 +312,106 @@ export async function listMarkdownFiles(
   return out;
 }
 
+/**
+ * Merge on-disk vault files with active R2-only binary project documents from
+ * Postgres so cloud manifest continues listing evicted / R2-only files and
+ * local-core pulls them instead of treating them as deletions.
+ */
+export function mergeR2OnlyDocumentsIntoManifest(
+  diskFiles: readonly VaultFileMeta[],
+  r2Docs: ReadonlyArray<{
+    storageKey: string;
+    byteSize: number;
+    updatedAtMs: number;
+  }>,
+): VaultFileMeta[] {
+  const byPath = new Map<string, VaultFileMeta>();
+  for (const file of diskFiles) {
+    byPath.set(file.relativePath, file);
+  }
+  for (const doc of r2Docs) {
+    const normalized = doc.storageKey.replace(/\\/g, "/").replace(/^\/+/, "");
+    if (!normalized) continue;
+    if (!isBinaryProjectDocumentStorageKey(normalized)) continue;
+    if (!isReplicableVaultFile(normalized)) continue;
+    if (doc.byteSize <= 0) continue;
+    const existing = byPath.get(normalized);
+    const mtimeMs = Math.trunc(doc.updatedAtMs);
+    if (!existing || mtimeMs > existing.mtimeMs || existing.size !== doc.byteSize) {
+      byPath.set(normalized, {
+        relativePath: normalized,
+        size: doc.byteSize,
+        mtimeMs,
+      });
+    }
+  }
+  return Array.from(byPath.values()).sort((a, b) =>
+    a.relativePath.localeCompare(b.relativePath),
+  );
+}
+
+/**
+ * Cloud replication manifest: lists on-disk vault files plus active R2-only
+ * binary project documents when cloud R2-only mode is enabled.
+ */
+export async function listCloudVaultManifestFiles(
+  vaultRoot: string,
+): Promise<VaultFileMeta[]> {
+  const diskFiles = await listMarkdownFiles(vaultRoot);
+  if (!isCloudR2OnlyBinaryDocumentsEnabled()) {
+    return diskFiles;
+  }
+  const rows = await db
+    .select({
+      storageKey: documents.storageKey,
+      byteSize: documents.byteSize,
+      updatedAt: documents.updatedAt,
+    })
+    .from(documents)
+    .where(
+      and(
+        eq(documents.type, "project"),
+        eq(documents.kind, "document"),
+        isNull(documents.deletedAt),
+        gt(documents.byteSize, 0),
+      ),
+    );
+  return mergeR2OnlyDocumentsIntoManifest(
+    diskFiles,
+    rows.map((r) => ({
+      storageKey: r.storageKey,
+      byteSize: r.byteSize,
+      updatedAtMs:
+        r.updatedAt instanceof Date
+          ? r.updatedAt.getTime()
+          : new Date(r.updatedAt).getTime(),
+    })),
+  );
+}
+
+async function lookupDocumentMtimeMs(relativePath: string): Promise<number | null> {
+  try {
+    const [row] = await db
+      .select({ updatedAt: documents.updatedAt })
+      .from(documents)
+      .where(
+        and(
+          eq(documents.storageKey, relativePath),
+          isNull(documents.deletedAt),
+        ),
+      )
+      .limit(1);
+    if (!row?.updatedAt) return null;
+    const ms =
+      row.updatedAt instanceof Date
+        ? row.updatedAt.getTime()
+        : new Date(row.updatedAt).getTime();
+    return Number.isFinite(ms) ? Math.trunc(ms) : null;
+  } catch {
+    return null;
+  }
+}
+
 export type LocalVaultListing = {
   files: VaultFileMeta[];
   /** How the listing was produced. */
@@ -390,12 +511,30 @@ export async function readVaultMarkdownBase64(
   vaultRoot: string,
   relativePath: string,
 ): Promise<{ contentBase64: string; mtimeMs: number; size: number }> {
-  const absolute = resolveSafeVaultAbsolute(vaultRoot, relativePath);
-  const info = await stat(absolute);
+  const normalized = normalizeVaultMarkdownPath(relativePath);
   const maxBytes = Math.min(
-    vaultReplicationMaxBytes(relativePath),
+    vaultReplicationMaxBytes(normalized),
     MAX_LEGACY_VAULT_FILE_BYTES,
   );
+  if (isR2OnlyStorageKey(normalized)) {
+    const remote = await getR2Object(r2ObjectKey(normalized));
+    if (!remote) {
+      const err = new Error("ENOENT: no such R2 object") as NodeJS.ErrnoException;
+      err.code = "ENOENT";
+      throw err;
+    }
+    if (remote.bytes.byteLength > maxBytes) {
+      throw new VaultPathError(`Vault file exceeds ${maxBytes} bytes`);
+    }
+    const dbMtime = await lookupDocumentMtimeMs(normalized);
+    return {
+      contentBase64: remote.bytes.toString("base64"),
+      mtimeMs: dbMtime ?? Math.trunc(remote.lastModifiedMs || Date.now()),
+      size: remote.bytes.byteLength,
+    };
+  }
+  const absolute = resolveSafeVaultAbsolute(vaultRoot, normalized);
+  const info = await stat(absolute);
   if (info.size > maxBytes) {
     throw new VaultPathError(
       `Vault file exceeds ${maxBytes} bytes`,
@@ -414,7 +553,6 @@ export async function applyVaultFilePut(
   input: { path: string; mtimeMs: number; contentBase64: string },
 ): Promise<"applied" | "skipped"> {
   const relativePath = normalizeVaultMarkdownPath(input.path);
-  const absolute = resolveSafeVaultAbsolute(vaultRoot, relativePath);
   const bytes = Buffer.from(input.contentBase64, "base64");
   const maxBytes = Math.min(
     vaultReplicationMaxBytes(relativePath),
@@ -426,6 +564,29 @@ export async function applyVaultFilePut(
     );
   }
 
+  if (isR2OnlyStorageKey(relativePath)) {
+    const existing = await headR2Object(r2ObjectKey(relativePath)).catch(() => null);
+    if (bytes.byteLength === 0 && (existing?.size ?? 0) > 0) {
+      return "skipped";
+    }
+    if (
+      existing &&
+      existing.lastModifiedMs >= input.mtimeMs &&
+      existing.size === bytes.byteLength
+    ) {
+      return "skipped";
+    }
+    await putR2Object(
+      r2ObjectKey(relativePath),
+      bytes,
+      contentTypeForDocumentPath(relativePath),
+    );
+    await evictLocalObject(relativePath, vaultRoot).catch(() => {});
+    markVaultMarkdownDirty(relativePath);
+    return "applied";
+  }
+
+  const absolute = resolveSafeVaultAbsolute(vaultRoot, relativePath);
   try {
     const existing = await stat(absolute);
     // Never clobber a non-empty body with empty bytes (document-emptying guard).
@@ -461,9 +622,39 @@ export async function readVaultFileStream(
   vaultRoot: string,
   relativePath: string,
 ): Promise<Response> {
-  const absolute = resolveSafeVaultAbsolute(vaultRoot, relativePath);
+  const normalized = normalizeVaultMarkdownPath(relativePath);
+  const maxBytes = vaultReplicationMaxBytes(normalized);
+  if (isR2OnlyStorageKey(normalized)) {
+    const remote = await getR2ObjectStream(r2ObjectKey(normalized));
+    if (!remote) {
+      const err = new Error("ENOENT: no such R2 object") as NodeJS.ErrnoException;
+      err.code = "ENOENT";
+      throw err;
+    }
+    const size = remote.contentLength ?? 0;
+    if (size > maxBytes) {
+      remote.body.destroy();
+      throw new VaultPathError("Vault file exceeds " + maxBytes + " bytes");
+    }
+    const dbMtime = await lookupDocumentMtimeMs(normalized);
+    const mtimeMs = dbMtime ?? Math.trunc(remote.lastModifiedMs || Date.now());
+    return new Response(
+      Readable.toWeb(remote.body) as ReadableStream<Uint8Array>,
+      {
+        status: 200,
+        headers: {
+          "Content-Type": "application/octet-stream",
+          "Content-Length": String(size),
+          "X-Vault-Transfer": "raw",
+          "X-Vault-Path": encodeURIComponent(normalized),
+          "X-Vault-Mtime": String(mtimeMs),
+          "X-Vault-Size": String(size),
+        },
+      },
+    );
+  }
+  const absolute = resolveSafeVaultAbsolute(vaultRoot, normalized);
   const info = await stat(absolute);
-  const maxBytes = vaultReplicationMaxBytes(relativePath);
   if (info.size > maxBytes) {
     throw new VaultPathError('Vault file exceeds ' + maxBytes + ' bytes');
   }
@@ -473,7 +664,7 @@ export async function readVaultFileStream(
       "Content-Type": "application/octet-stream",
       "Content-Length": String(info.size),
       "X-Vault-Transfer": "raw",
-      "X-Vault-Path": encodeURIComponent(relativePath.trim().replace(/\\/g, "/")),
+      "X-Vault-Path": encodeURIComponent(normalized),
       "X-Vault-Mtime": String(Math.trunc(info.mtimeMs)),
       "X-Vault-Size": String(info.size),
     },
@@ -491,11 +682,72 @@ export async function applyVaultFileStream(
   },
 ): Promise<"applied" | "skipped"> {
   const relativePath = normalizeVaultMarkdownPath(input.path);
-  const absolute = resolveSafeVaultAbsolute(vaultRoot, relativePath);
   const maxBytes = vaultReplicationMaxBytes(relativePath);
   if (input.expectedSize !== undefined && input.expectedSize > maxBytes) {
     throw new VaultPathError('Vault file exceeds ' + maxBytes + ' bytes');
   }
+
+  if (isR2OnlyStorageKey(relativePath)) {
+    const existing = await headR2Object(r2ObjectKey(relativePath)).catch(() => null);
+    if (input.expectedSize === 0 && (existing?.size ?? 0) > 0) {
+      await input.stream?.cancel().catch(() => {});
+      return "skipped";
+    }
+    if (
+      existing &&
+      input.expectedSize !== undefined &&
+      existing.lastModifiedMs >= input.mtimeMs &&
+      existing.size === input.expectedSize
+    ) {
+      await input.stream?.cancel().catch(() => {});
+      return "skipped";
+    }
+    const contentType = contentTypeForDocumentPath(relativePath);
+    try {
+      if (isR2UploadTempSpoolFallbackEnabled()) {
+        const tempPath = path.join(
+          os.tmpdir(),
+          "backsteros-r2-repl-" + randomUUID() + ".tmp",
+        );
+        try {
+          const result = await writeStreamToFile(tempPath, input.stream, {
+            maxBytes,
+            expectedChecksum: input.expectedChecksum,
+            expectedSize: input.expectedSize,
+          });
+          await putR2ObjectFile(
+            r2ObjectKey(relativePath),
+            tempPath,
+            result.byteSize,
+            contentType,
+          );
+        } finally {
+          await rm(tempPath, { force: true });
+        }
+      } else {
+        await putR2ObjectStream(
+          r2ObjectKey(relativePath),
+          input.stream,
+          contentType,
+          {
+            maxBytes,
+            expectedChecksum: input.expectedChecksum,
+            expectedSize: input.expectedSize,
+          },
+        );
+      }
+      await evictLocalObject(relativePath, vaultRoot).catch(() => {});
+      markVaultMarkdownDirty(relativePath);
+      return "applied";
+    } catch (error) {
+      if (error instanceof StreamFileError && error.code === "payload_too_large") {
+        throw new VaultPathError("Vault file exceeds " + maxBytes + " bytes");
+      }
+      throw error;
+    }
+  }
+
+  const absolute = resolveSafeVaultAbsolute(vaultRoot, relativePath);
   try {
     const result = await writeStreamToFile(absolute, input.stream, {
       maxBytes,

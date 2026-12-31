@@ -27,6 +27,7 @@ import {
   ensureProjectVaultFolders,
   PROJECT_VAULT_CODEBASE_FOLDER,
   removeProjectVaultFolderIfPresent,
+  renameProjectR2Documents,
   renameProjectVaultFolder,
   rewriteProjectStorageKeyPrefix,
   rewriteProjectVaultWorkingDirectory,
@@ -772,6 +773,7 @@ export async function updateProject(
     // Key rename — move the on-disk vault folder and rewrite document storage keys.
     if (keyChanged && !skipVault) {
       let didRename = false;
+      let movedR2Docs: Array<{ from: string; to: string }> = [];
       let previousVaultPath: string | null = null;
       let nextVaultPath: string | null = null;
       try {
@@ -831,6 +833,12 @@ export async function updateProject(
             ),
           );
 
+        movedR2Docs = await renameProjectR2Documents(
+          existing.key,
+          row.key,
+          projectDocs.map((d) => d.storageKey),
+        );
+
         for (const doc of projectDocs) {
           const nextKey = rewriteProjectStorageKeyPrefix(
             doc.storageKey,
@@ -852,6 +860,17 @@ export async function updateProject(
             );
         }
       } catch (error) {
+        if (movedR2Docs.length > 0) {
+          try {
+            await renameProjectR2Documents(
+              row.key,
+              existing.key,
+              movedR2Docs.map((m) => m.to),
+            );
+          } catch {
+            // Best-effort undo; DB transaction rollback restores the key.
+          }
+        }
         if (didRename && previousVaultPath && nextVaultPath) {
           try {
             await renameProjectVaultFolder(row.key, existing.key);

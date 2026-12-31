@@ -46,7 +46,7 @@ import {
   applyVaultFileDelete,
   applyVaultFilePut,
   applyVaultFileStream,
-  listMarkdownFiles,
+  listCloudVaultManifestFiles,
   readVaultFileStream,
   readVaultMarkdownBase64,
   requireVaultRoot,
@@ -778,7 +778,7 @@ export function registerCoreReplicationRoutes(app: Hono) {
     }
     try {
       const vaultRoot = await requireVaultRoot();
-      const files = await listMarkdownFiles(vaultRoot);
+      const files = await listCloudVaultManifestFiles(vaultRoot);
       return c.json({ files });
     } catch (error) {
       if (error instanceof Error && error.message === "STORAGE_NOT_CONFIGURED") {
