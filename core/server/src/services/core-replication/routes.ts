@@ -689,6 +689,38 @@ export function registerCoreReplicationRoutes(app: Hono) {
     return c.json({ table, keys });
   });
 
+  /**
+   * SC-142: latest ordered sync event per entity id, from the cloud leader's
+   * log. Local Core asks the leader before reconcile copies a missing row, so
+   * deleted rows are not resurrected.
+   */
+  app.post("/internal/core-replication/latest-sync-events", async (c) => {
+    if (!replicationAuth(c.req.header("Authorization"))) {
+      return c.json(unauthorized(), 401);
+    }
+    const body = (await c.req.json()) as { entity?: unknown; ids?: unknown };
+    if (
+      typeof body.entity !== "string" ||
+      !body.entity.trim() ||
+      !Array.isArray(body.ids) ||
+      !body.ids.every((id) => typeof id === "string") ||
+      body.ids.length > 500
+    ) {
+      return c.json(
+        { error: "entity and ids (max 500) required", code: "bad_request" as const },
+        400,
+      );
+    }
+    const { loadLatestSyncEventsFromLeaderDb } = await import(
+      "./reconcile-delete-guard.js"
+    );
+    const events = await loadLatestSyncEventsFromLeaderDb(
+      body.entity.trim(),
+      body.ids as string[],
+    );
+    return c.json({ entity: body.entity.trim(), events });
+  });
+
   app.post("/internal/core-replication/rows", async (c) => {
     if (!replicationAuth(c.req.header("Authorization"))) {
       return c.json(unauthorized(), 401);

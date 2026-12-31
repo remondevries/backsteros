@@ -25,6 +25,12 @@ import type {
 } from "./types.js";
 import { applyRemoteChanges } from "./apply.js";
 import {
+  filterDeletedStubsForReconcile,
+  loadLocalCandidateRows,
+  syncEntityForTable,
+  type ReconcileCandidateRow,
+} from "./reconcile-delete-guard.js";
+import {
   MAX_DRIFT_REPAIR_PER_TABLE,
   buildRowDigest,
   digestExtraColumnsFor,
@@ -371,8 +377,52 @@ export async function reconcileTable(
 
   // Enqueue: pull missing/drifted local rows from peer, push missing/drifted peer rows.
   const BATCH = 50;
-  const pullKeys = [...missingLocally, ...drifted];
-  const pushKeys = [...missingOnPeer, ...drifted];
+  // SC-142: rows missing on one side are only copied when the leader's ordered
+  // log does not show them as deleted. Drifted rows exist on both sides and
+  // are repaired as before.
+  const guarded = syncEntityForTable(table) !== null;
+  let pullMissing = missingLocally;
+  let pushMissing = missingOnPeer;
+  if (guarded && missingLocally.length > 0) {
+    // Missing locally: this core is the side where the row is missing; the
+    // surviving copy is on the peer.
+    const peerRows = new Map<string, ReconcileCandidateRow>();
+    for (let i = 0; i < missingLocally.length; i += BATCH) {
+      const changes = await fetchPeerRowsByKeys(
+        peerUrl,
+        secret,
+        table,
+        missingLocally.slice(i, i + BATCH),
+      );
+      for (const change of changes) {
+        peerRows.set(rowKeyFromRow(table, change.row), candidateFromRow(table, change.row));
+      }
+    }
+    const guard = await filterDeletedStubsForReconcile(
+      table,
+      missingLocally,
+      async (keys) =>
+        keys.flatMap((key) => {
+          const row = peerRows.get(key);
+          return row ? [row] : [];
+        }),
+    );
+    pullMissing = guard.allowed;
+    logDeleteGuard(table, "pull", guard.blocked, guard.unavailable);
+  }
+  if (guarded && missingOnPeer.length > 0) {
+    // Missing on the peer: the peer is the side where the row is missing; the
+    // surviving copy is local.
+    const guard = await filterDeletedStubsForReconcile(
+      table,
+      missingOnPeer,
+      (keys) => loadLocalCandidateRows(table, keys),
+    );
+    pushMissing = guard.allowed;
+    logDeleteGuard(table, "push", guard.blocked, guard.unavailable);
+  }
+  const pullKeys = [...pullMissing, ...drifted];
+  const pushKeys = [...pushMissing, ...drifted];
   for (let i = 0; i < pullKeys.length; i += BATCH) {
     const batch = pullKeys.slice(i, i + BATCH);
     const changes = await fetchPeerRowsByKeys(peerUrl, secret, table, batch);
@@ -418,6 +468,46 @@ export async function runReplicationReconcile(options?: {
       );
       console.error(`core replication reconcile failed ${table}`, error);
     }
+  }
+}
+
+function candidateFromRow(
+  table: KnownTable,
+  row: ReplicationRow,
+): ReconcileCandidateRow {
+  const spec = getTableSpec(table);
+  const raw = spec ? row[spec.updatedAtColumn] : null;
+  let rowTime: string | null = null;
+  if (raw != null) {
+    const date = new Date(raw as string);
+    rowTime = Number.isNaN(date.getTime()) ? null : date.toISOString();
+  }
+  return {
+    key: rowKeyFromRow(table, row),
+    rowTime,
+    softDeleted: row.deleted_at != null && row.deleted_at !== "",
+  };
+}
+
+function logDeleteGuard(
+  table: string,
+  direction: "pull" | "push",
+  blocked: string[],
+  unavailable: boolean,
+): void {
+  if (unavailable) {
+    appendOpsLog(
+      "warn",
+      "core replication reconcile held back missing-row copies " + table,
+      direction + ": delete history unavailable",
+    );
+  }
+  if (blocked.length > 0) {
+    appendOpsLog(
+      "info",
+      "core replication reconcile skipped deleted rows " + table,
+      direction + ": " + blocked.length + " deleted on the side where missing (" + blocked.slice(0, 20).join(",") + ")",
+    );
   }
 }
 
