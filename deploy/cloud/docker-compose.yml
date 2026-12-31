@@ -153,7 +153,7 @@ services:
       options:
         max-size: "50m"
         max-file: "3"
-    profiles: ["powersync"]
+    profiles: ["powersync-mongo-legacy"]
     image: mongo:7
     restart: unless-stopped
     command: ["--replSet", "rs0", "--bind_ip_all"]
@@ -182,8 +182,6 @@ services:
     restart: unless-stopped
     depends_on:
       postgres:
-        condition: service_healthy
-      mongo:
         condition: service_healthy
     command: ["start", "-r", "unified"]
     environment:
