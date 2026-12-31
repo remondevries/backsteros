@@ -60,6 +60,12 @@ export type ProjectWriteOptions = {
   updatedAt?: Date;
   /** Skip vault folder rename/ensure (replica apply must not touch disks). */
   skipVaultSideEffects?: boolean;
+  /**
+   * Peer replay of an already-accepted leader snapshot. Legacy non-codebase
+   * projects can carry development_location; user-edit validation must not
+   * reject that stored state and stall the ordered feed.
+   */
+  allowStoredCodebaseLocations?: boolean;
 };
 
 type ProjectLocationInput = {
@@ -373,7 +379,8 @@ export async function createProject(
   ) {
     throw new Error("GITHUB_REPO_REQUIRES_CODEBASE");
   }
-  assertCodebaseLocationFields(type, {
+  if (!options?.allowStoredCodebaseLocations) {
+    assertCodebaseLocationFields(type, {
     development: input.development,
     production: input.production,
     localPath: input.localPath,
@@ -383,12 +390,13 @@ export async function createProject(
     productionLocation: input.productionLocation,
     localWorkingDirectory: input.localWorkingDirectory,
   });
+  }
 
   const consolidatedCreate = consolidateLocalPaths({
     localPath: input.localPath ?? input.localWorkingDirectory,
     localLocation: input.localLocation,
   });
-  const createLocations = resolveStructuredLocations({
+  let createLocations = resolveStructuredLocations({
     type,
     development: input.development,
     production: input.production,
@@ -398,6 +406,36 @@ export async function createProject(
     developmentLocation: input.developmentLocation,
     productionLocation: input.productionLocation,
   });
+
+  if (options?.allowStoredCodebaseLocations) {
+    createLocations = {
+      ...createLocations,
+      developmentLocation:
+        input.developmentLocation !== undefined
+          ? input.developmentLocation
+          : createLocations.developmentLocation,
+      productionLocation:
+        input.productionLocation !== undefined
+          ? input.productionLocation
+          : createLocations.productionLocation,
+      development:
+        input.development !== undefined
+          ? input.development
+          : createLocations.development,
+      production:
+        input.production !== undefined
+          ? input.production
+          : createLocations.production,
+      developmentPath:
+        input.developmentPath !== undefined
+          ? input.developmentPath
+          : createLocations.developmentPath,
+      productionPath:
+        input.productionPath !== undefined
+          ? input.productionPath
+          : createLocations.productionPath,
+    };
+  }
 
   const labelIds = normalizeTaskLabelIds(input.labelIds);
   await assertTaskLabelIds(workspaceId, labelIds, executor);
@@ -556,7 +594,8 @@ export async function updateProject(
   }
   // Reject non-empty Dev/Prod location writes unless the resulting type is codebase.
   // When leaving codebase, existing Dev/Prod columns are cleared below.
-  assertCodebaseLocationFields(nextType, {
+  if (!options?.allowStoredCodebaseLocations) {
+    assertCodebaseLocationFields(nextType, {
     development: input.development,
     production: input.production,
     localPath: input.localPath,
@@ -566,6 +605,7 @@ export async function updateProject(
     productionLocation: input.productionLocation,
     localWorkingDirectory: input.localWorkingDirectory,
   });
+  }
 
   // Leaving a type that cannot bind GitHub clears any linked repository.
   const githubRepository =
@@ -627,7 +667,7 @@ export async function updateProject(
     input.developmentLocation !== undefined ||
     input.productionLocation !== undefined ||
     Boolean(existing.localLocation?.trim());
-  const nextLocations = shouldPatchLocations
+  let nextLocations = shouldPatchLocations
     ? resolveStructuredLocations({
         type: nextType,
         leavingCodebase,
@@ -656,6 +696,45 @@ export async function updateProject(
         previousProduction: existing.production ?? null,
       })
     : null;
+
+  // Peer replay stores the leader snapshot as-is. User-edit canonicalization
+  // clears development_location on non-codebase types and rewrites
+  // development.kind, which would change rows the leader still holds.
+  if (options?.allowStoredCodebaseLocations && nextLocations) {
+    const storedDevelopmentLocation =
+      input.developmentLocation !== undefined
+        ? input.developmentLocation
+        : (existing.developmentLocation ?? null);
+    const storedProductionLocation =
+      input.productionLocation !== undefined
+        ? input.productionLocation
+        : (existing.productionLocation ?? null);
+    const storedDevelopment =
+      input.development !== undefined
+        ? input.development
+        : (existing.development ?? null);
+    const storedProduction =
+      input.production !== undefined
+        ? input.production
+        : (existing.production ?? null);
+    const storedDevelopmentPath =
+      input.developmentPath !== undefined
+        ? input.developmentPath
+        : (existing.developmentPath ?? null);
+    const storedProductionPath =
+      input.productionPath !== undefined
+        ? input.productionPath
+        : (existing.productionPath ?? null);
+    nextLocations = {
+      ...nextLocations,
+      developmentLocation: storedDevelopmentLocation,
+      productionLocation: storedProductionLocation,
+      development: storedDevelopment,
+      production: storedProduction,
+      developmentPath: storedDevelopmentPath,
+      productionPath: storedProductionPath,
+    };
+  }
 
   // Leaving email type clears the provider category.
   const category =

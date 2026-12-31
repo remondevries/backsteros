@@ -318,6 +318,16 @@ async function main() {
     }
   }
 
+  // Project types, so the dry run can flag LOCATION_REQUIRES_CODEBASE.
+  const projectTypes = new Map<string, string>();
+  {
+    const rows = (await db.execute(
+      sql`SELECT id, type FROM projects WHERE workspace_id = ${workspaceId}`,
+    )) as unknown as { id: string; type: string }[];
+    for (const row of rows) projectTypes.set(row.id, row.type);
+  }
+  const legacyLocationEvents: { cursor: number; entityId: string; type: string }[] = [];
+
   const timestampChecks = new Set<string>();
   for (const entity of entitiesSeen) {
     if (await peerTimestampTarget(entity, db)) timestampChecks.add(entity);
@@ -477,6 +487,44 @@ async function main() {
 
     const softDelete = isSoftDeletePayload(payload);
     const isDeleteOp = ev.operation === "delete" || softDelete;
+
+    // Peer replay allows stored legacy locations (allowStoredCodebaseLocations).
+    // Record events that the user-edit rule would have rejected.
+    if (ev.entity === "project" && ev.operation !== "delete" && !isSoftDeletePayload(payload)) {
+      const rawType = payload.type;
+      const nextType =
+        typeof rawType === "string" && rawType.trim()
+          ? rawType
+          : (projectTypes.get(ev.entity_id) ?? "general");
+      const locKeys = [
+        "development",
+        "production",
+        "development_path",
+        "developmentPath",
+        "production_path",
+        "productionPath",
+        "development_location",
+        "developmentLocation",
+        "production_location",
+        "productionLocation",
+      ];
+      const hasLocation = locKeys.some((k) => {
+        const v = payload[k];
+        if (v == null) return false;
+        if (typeof v === "string") return v.trim() !== "";
+        return true;
+      });
+      if (hasLocation && nextType !== "codebase") {
+        legacyLocationEvents.push({
+          cursor: ev.cursor,
+          entityId: ev.entity_id,
+          type: nextType,
+        });
+      }
+      if (typeof rawType === "string" && rawType.trim()) {
+        projectTypes.set(ev.entity_id, rawType);
+      }
+    }
 
     // 3. revivePeerTargetRow check (only for tables with deleted_at)
     let revivedThisEvent = false;
@@ -717,6 +765,15 @@ async function main() {
   let recreated = 0;
   for (const list of netRecreatedByEntity.values()) recreated += list.length;
   console.log("Total net recreated/revived: " + recreated);
+  console.log(
+    "Legacy non-codebase location snapshots accepted by peer replay: " +
+      legacyLocationEvents.length,
+  );
+  for (const item of legacyLocationEvents) {
+    console.log(
+      "  - cursor " + item.cursor + " project/" + item.entityId + " type=" + item.type,
+    );
+  }
 
   console.log("\n=== STALE DELETES WHOSE ROW REMAINS ACTIVE ===");
   const remainingStaleDeletes: Record<string, string[]> = {};

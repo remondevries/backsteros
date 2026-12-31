@@ -153,6 +153,7 @@ export async function applySyncChange(
         ? {
             updatedAt: options.peerReplay.updatedAt,
             skipVaultSideEffects: true,
+            allowStoredCodebaseLocations: true,
           }
         : undefined;
 
