@@ -35,7 +35,6 @@ import {
   headR2Object,
   isR2Configured,
   isR2UploadTempSpoolFallbackEnabled,
-  listR2Objects,
   putR2Object,
   putR2ObjectFile,
   putR2ObjectStream,
@@ -314,6 +313,40 @@ export async function listMarkdownFiles(
 }
 
 const recentR2VaultWrites = new Map<string, { size: number; mtimeMs: number }>();
+const r2ManifestHeadCache = new Map<
+  string,
+  { size: number; lastModifiedMs: number; rowUpdatedAtMs: number; exists: boolean }
+>();
+
+async function resolveR2ManifestMeta(
+  storageKey: string,
+  rowUpdatedAtMs: number,
+): Promise<{ size: number; lastModifiedMs: number } | null> {
+  const cached = r2ManifestHeadCache.get(storageKey);
+  if (cached && cached.rowUpdatedAtMs === rowUpdatedAtMs) {
+    return cached.exists
+      ? { size: cached.size, lastModifiedMs: cached.lastModifiedMs }
+      : null;
+  }
+  const head = await headR2Object(r2ObjectKey(storageKey)).catch(() => null);
+  if (!head || head.size == null || head.size <= 0) {
+    r2ManifestHeadCache.set(storageKey, {
+      size: 0,
+      lastModifiedMs: 0,
+      rowUpdatedAtMs,
+      exists: false,
+    });
+    return null;
+  }
+  const lastModifiedMs = Math.trunc(head.lastModifiedMs || rowUpdatedAtMs);
+  r2ManifestHeadCache.set(storageKey, {
+    size: head.size,
+    lastModifiedMs,
+    rowUpdatedAtMs,
+    exists: true,
+  });
+  return { size: head.size, lastModifiedMs };
+}
 
 /**
  * Merge on-disk vault files with active R2-only documents from Postgres / R2
@@ -372,45 +405,67 @@ export async function listCloudVaultManifestFiles(
   if (!isR2Configured()) {
     return diskFiles;
   }
-  const [rows, journalObjs, spacesObjs] = await Promise.all([
-    db
-      .select({
-        storageKey: documents.storageKey,
-        byteSize: documents.byteSize,
-        updatedAt: documents.updatedAt,
-      })
-      .from(documents)
-      .where(
-        and(
-          eq(documents.kind, "document"),
-          isNull(documents.deletedAt),
-          gt(documents.byteSize, 0),
-        ),
+  const diskPaths = new Set(diskFiles.map((f) => f.relativePath));
+  const rows = await db
+    .select({
+      storageKey: documents.storageKey,
+      byteSize: documents.byteSize,
+      updatedAt: documents.updatedAt,
+    })
+    .from(documents)
+    .where(
+      and(
+        eq(documents.kind, "document"),
+        isNull(documents.deletedAt),
+        gt(documents.byteSize, 0),
       ),
-    listR2Objects("Journal/").catch(() => []),
-    listR2Objects("Spaces/").catch(() => []),
-  ]);
+    );
+  // Only HEAD R2 for active rows that are absent from cloud disk. Using R2
+  // LastModified instead of documents.updated_at prevents metadata heals from
+  // advancing manifest mtimeMs and causing infinite Mac re-pull loops, and
+  // sourcing strictly from active DB rows ensures soft-deleted docs drop out
+  // of the manifest immediately.
+  const missingCandidates: Array<{ storageKey: string; updatedAtMs: number }> = [];
+  for (const r of rows) {
+    const normalized = r.storageKey.replace(/\\/g, "/").replace(/^\/+/, "");
+    if (!normalized || diskPaths.has(normalized)) continue;
+    if (!isInR2AllVaultDataScope(normalized)) continue;
+    if (!isReplicableVaultFile(normalized)) continue;
+    const updatedAtMs =
+      r.updatedAt instanceof Date
+        ? r.updatedAt.getTime()
+        : new Date(r.updatedAt).getTime();
+    missingCandidates.push({ storageKey: normalized, updatedAtMs });
+  }
   const r2Entries: Array<{
     storageKey: string;
     byteSize: number;
     updatedAtMs: number;
-  }> = rows.map((r) => ({
-    storageKey: r.storageKey,
-    byteSize: r.byteSize,
-    updatedAtMs:
-      r.updatedAt instanceof Date
-        ? r.updatedAt.getTime()
-        : new Date(r.updatedAt).getTime(),
-  }));
-  for (const item of [...journalObjs, ...spacesObjs]) {
-    if (item.size <= 0) continue;
-    r2Entries.push({
-      storageKey: item.key,
-      byteSize: item.size,
-      updatedAtMs: item.lastModifiedMs || Date.now(),
-    });
+  }> = [];
+  const CONCURRENCY = 16;
+  for (let i = 0; i < missingCandidates.length; i += CONCURRENCY) {
+    const batch = missingCandidates.slice(i, i + CONCURRENCY);
+    const resolved = await Promise.all(
+      batch.map(async (item) => {
+        const meta = await resolveR2ManifestMeta(
+          item.storageKey,
+          item.updatedAtMs,
+        );
+        return meta ? { storageKey: item.storageKey, meta } : null;
+      }),
+    );
+    for (const entry of resolved) {
+      if (!entry) continue;
+      r2Entries.push({
+        storageKey: entry.storageKey,
+        byteSize: entry.meta.size,
+        updatedAtMs: entry.meta.lastModifiedMs,
+      });
+    }
   }
   for (const [key, meta] of recentR2VaultWrites) {
+    if (diskPaths.has(key)) continue;
+    if (!/^Projects\/[^/]+\/Updates\//.test(key)) continue;
     r2Entries.push({
       storageKey: key,
       byteSize: meta.size,
@@ -559,10 +614,9 @@ export async function readVaultMarkdownBase64(
     if (remote.bytes.byteLength > maxBytes) {
       throw new VaultPathError(`Vault file exceeds ${maxBytes} bytes`);
     }
-    const dbMtime = await lookupDocumentMtimeMs(normalized);
     return {
       contentBase64: remote.bytes.toString("base64"),
-      mtimeMs: dbMtime ?? Math.trunc(remote.lastModifiedMs || Date.now()),
+      mtimeMs: Math.trunc(remote.lastModifiedMs || Date.now()),
       size: remote.bytes.byteLength,
     };
   }
@@ -582,10 +636,9 @@ export async function readVaultMarkdownBase64(
       if (remote.bytes.byteLength > maxBytes) {
         throw new VaultPathError(`Vault file exceeds ${maxBytes} bytes`);
       }
-      const dbMtime = await lookupDocumentMtimeMs(normalized);
       return {
         contentBase64: remote.bytes.toString("base64"),
-        mtimeMs: dbMtime ?? Math.trunc(remote.lastModifiedMs || Date.now()),
+        mtimeMs: Math.trunc(remote.lastModifiedMs || Date.now()),
         size: remote.bytes.byteLength,
       };
     }
@@ -652,6 +705,7 @@ export async function applyVaultFilePut(
     } else {
       await putR2Object(r2ObjectKey(relativePath), bytes, contentType);
     }
+    r2ManifestHeadCache.delete(relativePath);
     recentR2VaultWrites.set(relativePath, {
       size: bytes.byteLength,
       mtimeMs: Math.trunc(input.mtimeMs || Date.now()),
@@ -710,8 +764,7 @@ export async function readVaultFileStream(
       remote.body.destroy();
       throw new VaultPathError("Vault file exceeds " + maxBytes + " bytes");
     }
-    const dbMtime = await lookupDocumentMtimeMs(normalized);
-    const mtimeMs = dbMtime ?? Math.trunc(remote.lastModifiedMs || Date.now());
+    const mtimeMs = Math.trunc(remote.lastModifiedMs || Date.now());
     return new Response(
       Readable.toWeb(remote.body) as ReadableStream<Uint8Array>,
       {
@@ -745,8 +798,7 @@ export async function readVaultFileStream(
         remote.body.destroy();
         throw new VaultPathError("Vault file exceeds " + maxBytes + " bytes");
       }
-      const dbMtime = await lookupDocumentMtimeMs(normalized);
-      const mtimeMs = dbMtime ?? Math.trunc(remote.lastModifiedMs || Date.now());
+      const mtimeMs = Math.trunc(remote.lastModifiedMs || Date.now());
       return new Response(
         Readable.toWeb(remote.body) as ReadableStream<Uint8Array>,
         {
@@ -848,6 +900,7 @@ export async function applyVaultFileStream(
         );
         writtenSize = result.byteSize;
       }
+      r2ManifestHeadCache.delete(relativePath);
       recentR2VaultWrites.set(relativePath, {
         size: writtenSize,
         mtimeMs: Math.trunc(input.mtimeMs || Date.now()),
