@@ -80,6 +80,29 @@ export function isCloudR2OnlyBinaryDocumentsEnabled(
 }
 
 /**
+ * Cloud-only feature flag (default off, OS-230 Phase 2): store ALL in-scope
+ * Firm vault data in R2 only (Letters, Spaces, Journal, Markdown project
+ * documents, Project Updates, .backsteros attachments/avatars/covers, plus
+ * binary project documents). Codebases remain out of scope.
+ */
+export function isR2OnlyAllVaultDataFlagEnabled(
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  const raw = env.BACKSTEROS_R2_ONLY_ALL_VAULT_DATA?.trim().toLowerCase();
+  return raw === "1" || raw === "true";
+}
+
+export function isCloudR2OnlyAllVaultDataEnabled(
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  return (
+    env.CORE_REPLICATION_ROLE?.trim().toLowerCase() === "cloud" &&
+    isR2Configured(env) &&
+    isR2OnlyAllVaultDataFlagEnabled(env)
+  );
+}
+
+/**
  * Fallback flag (default off): when set alongside R2-only mode, spool incoming
  * uploads to a temp file in os.tmpdir(), upload to R2, and delete that temp
  * file immediately after R2 confirms. Escape hatch if direct streaming misbehaves.

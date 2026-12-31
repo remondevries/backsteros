@@ -33,8 +33,9 @@ import {
   getR2Object,
   getR2ObjectStream,
   headR2Object,
-  isCloudR2OnlyBinaryDocumentsEnabled,
+  isR2Configured,
   isR2UploadTempSpoolFallbackEnabled,
+  listR2Objects,
   putR2Object,
   putR2ObjectFile,
   putR2ObjectStream,
@@ -42,6 +43,7 @@ import {
 import {
   getVaultPathCache,
   isBinaryProjectDocumentStorageKey,
+  isInR2AllVaultDataScope,
   isR2OnlyStorageKey,
   isStorageConfigured,
   r2ObjectKey,
@@ -311,10 +313,12 @@ export async function listMarkdownFiles(
   return out;
 }
 
+const recentR2VaultWrites = new Map<string, { size: number; mtimeMs: number }>();
+
 /**
- * Merge on-disk vault files with active R2-only binary project documents from
- * Postgres so cloud manifest continues listing evicted / R2-only files and
- * local-core pulls them instead of treating them as deletions.
+ * Merge on-disk vault files with active R2-only documents from Postgres / R2
+ * so cloud manifest continues listing R2-only files and local-core pulls them
+ * instead of treating them as deletions.
  */
 export function mergeR2OnlyDocumentsIntoManifest(
   diskFiles: readonly VaultFileMeta[],
@@ -323,7 +327,9 @@ export function mergeR2OnlyDocumentsIntoManifest(
     byteSize: number;
     updatedAtMs: number;
   }>,
+  options?: { includeAllVaultData?: boolean },
 ): VaultFileMeta[] {
+  const includeAll = options?.includeAllVaultData !== false;
   const byPath = new Map<string, VaultFileMeta>();
   for (const file of diskFiles) {
     byPath.set(file.relativePath, file);
@@ -331,7 +337,10 @@ export function mergeR2OnlyDocumentsIntoManifest(
   for (const doc of r2Docs) {
     const normalized = doc.storageKey.replace(/\\/g, "/").replace(/^\/+/, "");
     if (!normalized) continue;
-    if (!isBinaryProjectDocumentStorageKey(normalized)) continue;
+    const inScope = includeAll
+      ? isInR2AllVaultDataScope(normalized)
+      : isBinaryProjectDocumentStorageKey(normalized);
+    if (!inScope) continue;
     if (!isReplicableVaultFile(normalized)) continue;
     if (doc.byteSize <= 0) continue;
     // Only add files that are absent from the cloud disk listing. An existing
@@ -351,41 +360,66 @@ export function mergeR2OnlyDocumentsIntoManifest(
 
 /**
  * Cloud replication manifest: lists on-disk vault files plus active R2-only
- * binary project documents when cloud R2-only mode is enabled.
+ * documents whenever R2 is configured — regardless of whether the Phase 1 or
+ * Phase 2 R2-only write flags are currently enabled — so turning a flag off
+ * can never drop R2-only files from the manifest and cause the Mac to delete
+ * its cached copies.
  */
 export async function listCloudVaultManifestFiles(
   vaultRoot: string,
 ): Promise<VaultFileMeta[]> {
   const diskFiles = await listMarkdownFiles(vaultRoot);
-  if (!isCloudR2OnlyBinaryDocumentsEnabled()) {
+  if (!isR2Configured()) {
     return diskFiles;
   }
-  const rows = await db
-    .select({
-      storageKey: documents.storageKey,
-      byteSize: documents.byteSize,
-      updatedAt: documents.updatedAt,
-    })
-    .from(documents)
-    .where(
-      and(
-        eq(documents.type, "project"),
-        eq(documents.kind, "document"),
-        isNull(documents.deletedAt),
-        gt(documents.byteSize, 0),
+  const [rows, journalObjs, spacesObjs] = await Promise.all([
+    db
+      .select({
+        storageKey: documents.storageKey,
+        byteSize: documents.byteSize,
+        updatedAt: documents.updatedAt,
+      })
+      .from(documents)
+      .where(
+        and(
+          eq(documents.kind, "document"),
+          isNull(documents.deletedAt),
+          gt(documents.byteSize, 0),
+        ),
       ),
-    );
-  return mergeR2OnlyDocumentsIntoManifest(
-    diskFiles,
-    rows.map((r) => ({
-      storageKey: r.storageKey,
-      byteSize: r.byteSize,
-      updatedAtMs:
-        r.updatedAt instanceof Date
-          ? r.updatedAt.getTime()
-          : new Date(r.updatedAt).getTime(),
-    })),
-  );
+    listR2Objects("Journal/").catch(() => []),
+    listR2Objects("Spaces/").catch(() => []),
+  ]);
+  const r2Entries: Array<{
+    storageKey: string;
+    byteSize: number;
+    updatedAtMs: number;
+  }> = rows.map((r) => ({
+    storageKey: r.storageKey,
+    byteSize: r.byteSize,
+    updatedAtMs:
+      r.updatedAt instanceof Date
+        ? r.updatedAt.getTime()
+        : new Date(r.updatedAt).getTime(),
+  }));
+  for (const item of [...journalObjs, ...spacesObjs]) {
+    if (item.size <= 0) continue;
+    r2Entries.push({
+      storageKey: item.key,
+      byteSize: item.size,
+      updatedAtMs: item.lastModifiedMs || Date.now(),
+    });
+  }
+  for (const [key, meta] of recentR2VaultWrites) {
+    r2Entries.push({
+      storageKey: key,
+      byteSize: meta.size,
+      updatedAtMs: meta.mtimeMs,
+    });
+  }
+  return mergeR2OnlyDocumentsIntoManifest(diskFiles, r2Entries, {
+    includeAllVaultData: true,
+  });
 }
 
 async function lookupDocumentMtimeMs(relativePath: string): Promise<number | null> {
@@ -533,7 +567,30 @@ export async function readVaultMarkdownBase64(
     };
   }
   const absolute = resolveSafeVaultAbsolute(vaultRoot, normalized);
-  const info = await stat(absolute);
+  let info;
+  try {
+    info = await stat(absolute);
+  } catch (error) {
+    const err = error as NodeJS.ErrnoException;
+    if (
+      err?.code === "ENOENT" &&
+      isR2Configured() &&
+      isInR2AllVaultDataScope(normalized)
+    ) {
+      const remote = await getR2Object(r2ObjectKey(normalized));
+      if (!remote) throw error;
+      if (remote.bytes.byteLength > maxBytes) {
+        throw new VaultPathError(`Vault file exceeds ${maxBytes} bytes`);
+      }
+      const dbMtime = await lookupDocumentMtimeMs(normalized);
+      return {
+        contentBase64: remote.bytes.toString("base64"),
+        mtimeMs: dbMtime ?? Math.trunc(remote.lastModifiedMs || Date.now()),
+        size: remote.bytes.byteLength,
+      };
+    }
+    throw error;
+  }
   if (info.size > maxBytes) {
     throw new VaultPathError(
       `Vault file exceeds ${maxBytes} bytes`,
@@ -575,11 +632,30 @@ export async function applyVaultFilePut(
     ) {
       return "skipped";
     }
-    await putR2Object(
-      r2ObjectKey(relativePath),
-      bytes,
-      contentTypeForDocumentPath(relativePath),
-    );
+    const contentType = contentTypeForDocumentPath(relativePath);
+    if (isR2UploadTempSpoolFallbackEnabled()) {
+      const tempPath = path.join(
+        os.tmpdir(),
+        "backsteros-vault-put-" + randomUUID() + ".tmp",
+      );
+      try {
+        await writeFile(tempPath, bytes);
+        await putR2ObjectFile(
+          r2ObjectKey(relativePath),
+          tempPath,
+          bytes.byteLength,
+          contentType,
+        );
+      } finally {
+        await rm(tempPath, { force: true });
+      }
+    } else {
+      await putR2Object(r2ObjectKey(relativePath), bytes, contentType);
+    }
+    recentR2VaultWrites.set(relativePath, {
+      size: bytes.byteLength,
+      mtimeMs: Math.trunc(input.mtimeMs || Date.now()),
+    });
     markVaultMarkdownDirty(relativePath);
     return "applied";
   }
@@ -652,7 +728,42 @@ export async function readVaultFileStream(
     );
   }
   const absolute = resolveSafeVaultAbsolute(vaultRoot, normalized);
-  const info = await stat(absolute);
+  let info;
+  try {
+    info = await stat(absolute);
+  } catch (error) {
+    const err = error as NodeJS.ErrnoException;
+    if (
+      err?.code === "ENOENT" &&
+      isR2Configured() &&
+      isInR2AllVaultDataScope(normalized)
+    ) {
+      const remote = await getR2ObjectStream(r2ObjectKey(normalized));
+      if (!remote) throw error;
+      const size = remote.contentLength ?? 0;
+      if (size > maxBytes) {
+        remote.body.destroy();
+        throw new VaultPathError("Vault file exceeds " + maxBytes + " bytes");
+      }
+      const dbMtime = await lookupDocumentMtimeMs(normalized);
+      const mtimeMs = dbMtime ?? Math.trunc(remote.lastModifiedMs || Date.now());
+      return new Response(
+        Readable.toWeb(remote.body) as ReadableStream<Uint8Array>,
+        {
+          status: 200,
+          headers: {
+            "Content-Type": "application/octet-stream",
+            "Content-Length": String(size),
+            "X-Vault-Transfer": "raw",
+            "X-Vault-Path": encodeURIComponent(normalized),
+            "X-Vault-Mtime": String(mtimeMs),
+            "X-Vault-Size": String(size),
+          },
+        },
+      );
+    }
+    throw error;
+  }
   if (info.size > maxBytes) {
     throw new VaultPathError('Vault file exceeds ' + maxBytes + ' bytes');
   }
@@ -702,6 +813,7 @@ export async function applyVaultFileStream(
     }
     const contentType = contentTypeForDocumentPath(relativePath);
     try {
+      let writtenSize = input.expectedSize ?? 0;
       if (isR2UploadTempSpoolFallbackEnabled()) {
         const tempPath = path.join(
           os.tmpdir(),
@@ -713,6 +825,7 @@ export async function applyVaultFileStream(
             expectedChecksum: input.expectedChecksum,
             expectedSize: input.expectedSize,
           });
+          writtenSize = result.byteSize;
           await putR2ObjectFile(
             r2ObjectKey(relativePath),
             tempPath,
@@ -723,7 +836,7 @@ export async function applyVaultFileStream(
           await rm(tempPath, { force: true });
         }
       } else {
-        await putR2ObjectStream(
+        const result = await putR2ObjectStream(
           r2ObjectKey(relativePath),
           input.stream,
           contentType,
@@ -733,8 +846,13 @@ export async function applyVaultFileStream(
             expectedSize: input.expectedSize,
           },
         );
+        writtenSize = result.byteSize;
       }
-        markVaultMarkdownDirty(relativePath);
+      recentR2VaultWrites.set(relativePath, {
+        size: writtenSize,
+        mtimeMs: Math.trunc(input.mtimeMs || Date.now()),
+      });
+      markVaultMarkdownDirty(relativePath);
       return "applied";
     } catch (error) {
       if (error instanceof StreamFileError && error.code === "payload_too_large") {
@@ -842,6 +960,7 @@ export async function applyVaultFileDelete(
     getCoreReplicationConfig()?.role === "cloud" &&
     isR2OnlyStorageKey(relativePath)
   ) {
+    recentR2VaultWrites.delete(relativePath);
     return "skipped";
   }
   const absolute = resolveSafeVaultAbsolute(vaultRoot, relativePath);

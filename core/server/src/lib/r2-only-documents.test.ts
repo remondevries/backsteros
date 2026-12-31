@@ -8,7 +8,9 @@ import { Readable } from "node:stream";
 import { after, before, beforeEach, describe, it } from "node:test";
 
 import {
+  isCloudR2OnlyAllVaultDataEnabled,
   isCloudR2OnlyBinaryDocumentsEnabled,
+  isR2OnlyAllVaultDataFlagEnabled,
   isR2OnlyBinaryDocumentsFlagEnabled,
   isR2UploadTempSpoolFallbackEnabled,
   putR2ObjectStream,
@@ -22,11 +24,13 @@ import {
   getObjectFileMetadata,
   getObjectStream,
   isBinaryProjectDocumentStorageKey,
+  isInR2AllVaultDataScope,
   isR2OnlyStorageKey,
   moveObject,
   parseByteRange,
   putObject,
   putObjectStream,
+  reconcileObjectToPreferredKey,
   renameProjectR2Documents,
   setVaultPathCache,
 } from "./storage.js";
@@ -35,6 +39,7 @@ import {
   applyVaultFileDelete,
   applyVaultFilePut,
   applyVaultFileStream,
+  listCloudVaultManifestFiles,
   mergeR2OnlyDocumentsIntoManifest,
   readVaultFileStream,
   readVaultMarkdownBase64,
@@ -770,6 +775,141 @@ describe("R2-only binary project documents", () => {
       process.env.CORE_REPLICATION_ROLE = "cloud";
       delete process.env.CORE_REPLICATION_PEER_URL;
       delete process.env.CORE_REPLICATION_SECRET;
+    }
+  });
+
+  it("prerequisite fix: R2-only entries stay in cloud manifest and remain readable even when all R2-only flags are OFF", async () => {
+    // Upload a binary project doc and a Journal + Spaces md file while Phase 2 flag is ON (so none exist on cloud disk).
+    process.env.BACKSTEROS_R2_ONLY_ALL_VAULT_DATA = "1";
+    const binKey = "Projects/OS/Documents/r2-only-survives-flag-off.pdf";
+    const journalKey = "Journal/2026-12-31.md";
+    const spaceKey = "Spaces/Engineering/r2-only-note.md";
+    try {
+      await putObject(binKey, "pdf-bytes-flag-off", "application/pdf", vaultRoot);
+      await putObject(journalKey, "# Journal entry", "text/markdown; charset=utf-8", vaultRoot);
+      await putObject(spaceKey, "# Space note", "text/markdown; charset=utf-8", vaultRoot);
+    } finally {
+      delete process.env.BACKSTEROS_R2_ONLY_ALL_VAULT_DATA;
+    }
+    // Now turn BOTH flags OFF.
+    const prevBin = process.env.BACKSTEROS_R2_ONLY_BINARY_DOCUMENTS;
+    process.env.BACKSTEROS_R2_ONLY_BINARY_DOCUMENTS = "0";
+    process.env.BACKSTEROS_R2_ONLY_ALL_VAULT_DATA = "0";
+    try {
+      assert.equal(isCloudR2OnlyBinaryDocumentsEnabled(), false);
+      assert.equal(isCloudR2OnlyAllVaultDataEnabled(), false);
+      // Manifest merge includes all R2-only vault entries by default without overriding disk mtime.
+      const diskFile = { relativePath: "Spaces/Engineering/on-disk.md", size: 10, mtimeMs: 111111 };
+      const merged = mergeR2OnlyDocumentsIntoManifest([diskFile], [
+        { storageKey: diskFile.relativePath, byteSize: 99, updatedAtMs: 999999 },
+        { storageKey: binKey, byteSize: 18, updatedAtMs: 222222 },
+        { storageKey: journalKey, byteSize: 15, updatedAtMs: 333333 },
+        { storageKey: spaceKey, byteSize: 12, updatedAtMs: 444444 },
+      ]);
+      assert.deepEqual(merged.find((f) => f.relativePath === diskFile.relativePath), diskFile);
+      assert.ok(merged.find((f) => f.relativePath === binKey));
+      assert.ok(merged.find((f) => f.relativePath === journalKey));
+      assert.ok(merged.find((f) => f.relativePath === spaceKey));
+      // Replication reads still fall back to R2 when disk copy is missing and flags are OFF.
+      const readMd = await readVaultMarkdownBase64(vaultRoot, journalKey);
+      assert.equal(Buffer.from(readMd.contentBase64, "base64").toString("utf8"), "# Journal entry");
+      const readStream = await readVaultFileStream(vaultRoot, binKey);
+      assert.equal(readStream.status, 200);
+      assert.equal(await readStream.text(), "pdf-bytes-flag-off");
+      // Neither fallback read rehydrated cloud disk.
+      assert.equal(await fileExists(path.join(vaultRoot, binKey)), false);
+      assert.equal(await fileExists(path.join(vaultRoot, journalKey)), false);
+      // listCloudVaultManifestFiles is exported and callable (smoke-check type).
+      assert.equal(typeof listCloudVaultManifestFiles, "function");
+    } finally {
+      process.env.BACKSTEROS_R2_ONLY_BINARY_DOCUMENTS = prevBin;
+      delete process.env.BACKSTEROS_R2_ONLY_ALL_VAULT_DATA;
+    }
+  });
+
+  it("phase 2: gates R2-only all-vault-data scope behind cloud-only flag and excludes Codebase and replication state", () => {
+    const baseEnv = {
+      BACKSTEROS_R2_BUCKET: "b",
+      BACKSTEROS_R2_ENDPOINT: "https://example.r2.cloudflarestorage.com",
+      BACKSTEROS_R2_ACCESS_KEY_ID: "k",
+      BACKSTEROS_R2_SECRET_ACCESS_KEY: "s",
+    };
+    assert.equal(isR2OnlyAllVaultDataFlagEnabled(baseEnv), false);
+    assert.equal(isCloudR2OnlyAllVaultDataEnabled({ ...baseEnv, CORE_REPLICATION_ROLE: "cloud" }), false);
+    assert.equal(isCloudR2OnlyAllVaultDataEnabled({ ...baseEnv, CORE_REPLICATION_ROLE: "local", BACKSTEROS_R2_ONLY_ALL_VAULT_DATA: "1" }), false);
+    const cloudAll = { ...baseEnv, CORE_REPLICATION_ROLE: "cloud", BACKSTEROS_R2_ONLY_ALL_VAULT_DATA: "1" };
+    assert.equal(isCloudR2OnlyAllVaultDataEnabled(cloudAll), true);
+    const inScope = [
+      "Letters/2026/12/2026-12-31 - Tax.pdf",
+      "Spaces/Engineering/Architecture.md",
+      "Journal/2026-12-31.md",
+      "Projects/OS/Documents/spec.md",
+      "Projects/OS/Documents/deck.pdf",
+      "Projects/OS/Updates/2026-12-31.md",
+      ".backsteros/avatars/contact-1.png",
+      ".backsteros/attachments/tasks/t1/img.png",
+      ".backsteros/space-covers/s1.webp",
+      ".backsteros/finance-imports/acc/import.csv",
+    ];
+    for (const k of inScope) {
+      assert.equal(isInR2AllVaultDataScope(k), true, `expected in scope: ${k}`);
+      assert.equal(isR2OnlyStorageKey(k, cloudAll), true, `expected R2-only: ${k}`);
+    }
+    const outOfScope = [
+      "Projects/OS/Codebase/README.md",
+      "Projects/OS/Codebase/src/index.ts",
+      ".backsteros/replication/vault-manifest.json",
+    ];
+    for (const k of outOfScope) {
+      assert.equal(isInR2AllVaultDataScope(k), false, `expected out of scope: ${k}`);
+      assert.equal(isR2OnlyStorageKey(k, cloudAll), false, `expected NOT R2-only: ${k}`);
+    }
+  });
+
+  it("phase 2: writes and reads Letters, Spaces, Journal, markdown, Updates, and .backsteros in R2-only mode with direct + temp-spool fallback and zero disk rehydration", async () => {
+    process.env.BACKSTEROS_R2_ONLY_ALL_VAULT_DATA = "1";
+    try {
+      const cases = [
+        { key: "Letters/2026/12/2026-12-31 - Smoke.pdf", body: "%PDF-1.4 smoke", ct: "application/pdf" },
+        { key: "Spaces/Product/Roadmap.md", body: "# Roadmap\nR2 only", ct: "text/markdown; charset=utf-8" },
+        { key: "Journal/2026-12-31.md", body: "# Dec 31\nAll in R2", ct: "text/markdown; charset=utf-8" },
+        { key: "Projects/OS/Documents/notes.md", body: "# Notes\nMarkdown doc", ct: "text/markdown; charset=utf-8" },
+        { key: "Projects/OS/Updates/2026-12-31.md", body: "# Update\nShipped", ct: "text/markdown; charset=utf-8" },
+        { key: ".backsteros/avatars/u1.png", body: "PNGDATA", ct: "image/png" },
+      ];
+      for (const item of cases) {
+        await putObject(item.key, item.body, item.ct, vaultRoot);
+        assert.equal(await fileExists(path.join(vaultRoot, item.key)), false, `no disk copy for ${item.key}`);
+        const got = await getObject(item.key, vaultRoot);
+        assert.equal(got.body, item.body);
+        assert.equal(await fileExists(path.join(vaultRoot, item.key)), false, `no rehydration for ${item.key}`);
+        assert.equal(await reconcileObjectToPreferredKey(item.key, vaultRoot), false);
+      }
+      // Temp-spool fallback on putObject: writes temp file, uploads, deletes temp file, never touches vault disk.
+      process.env.BACKSTEROS_R2_UPLOAD_TEMP_SPOOL = "1";
+      const spoolKey = "Spaces/Product/Spooled.md";
+      await putObject(spoolKey, "# Spooled", "text/markdown; charset=utf-8", vaultRoot);
+      assert.equal(await fileExists(path.join(vaultRoot, spoolKey)), false);
+      assert.equal((await getObject(spoolKey, vaultRoot)).body, "# Spooled");
+      // Existing disk copy must NEVER be unlinked on write.
+      const keepKey = "Journal/2026-12-30.md";
+      const keepAbs = path.join(vaultRoot, keepKey);
+      await mkdir(path.dirname(keepAbs), { recursive: true });
+      await writeFile(keepAbs, "old-disk");
+      await putObject(keepKey, "new-r2", "text/markdown; charset=utf-8", vaultRoot);
+      assert.equal(await fileExists(keepAbs), true);
+      // renameProjectR2Documents moves Documents/ and Updates/ and leaves Codebase/ untouched.
+      await putObject("Projects/OLD/Documents/a.md", "doc", "text/markdown; charset=utf-8", vaultRoot);
+      await putObject("Projects/OLD/Updates/u.md", "upd", "text/markdown; charset=utf-8", vaultRoot);
+      mock.objects.set("Projects/OLD/Codebase/README.md", { body: Buffer.from("code"), contentType: "text/markdown", lastModified: new Date(), etag: "e" });
+      await renameProjectR2Documents("OLD", "NEW");
+      assert.equal(mock.objects.has("Projects/NEW/Documents/a.md"), true);
+      assert.equal(mock.objects.has("Projects/NEW/Updates/u.md"), true);
+      assert.equal(mock.objects.has("Projects/OLD/Codebase/README.md"), true);
+      assert.equal(mock.objects.has("Projects/NEW/Codebase/README.md"), false);
+    } finally {
+      delete process.env.BACKSTEROS_R2_UPLOAD_TEMP_SPOOL;
+      delete process.env.BACKSTEROS_R2_ONLY_ALL_VAULT_DATA;
     }
   });
 });

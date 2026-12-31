@@ -26,6 +26,7 @@ import {
   deleteR2Object,
   getR2Object,
   headR2Object,
+  isCloudR2OnlyAllVaultDataEnabled,
   isCloudR2OnlyBinaryDocumentsEnabled,
   isR2Configured,
   isR2UploadTempSpoolFallbackEnabled,
@@ -1078,12 +1079,56 @@ export function isBinaryProjectDocumentStorageKey(key: string): boolean {
 }
 
 /**
+ * True when key is in the OS-230 Phase 2 R2-only vault scope:
+ * - Letters/
+ * - Spaces/ (plus legacy Second brain/ and Knowledge base/)
+ * - Journal/
+ * - Projects/{key}/Documents/ (both binary AND Markdown)
+ * - Projects/{key}/Updates/
+ * - .backsteros/ (attachments, avatars, space-covers, pdfs, finance-imports,
+ *   meeting-transcripts, meeting-recordings, social-post-media; excludes
+ *   .backsteros/replication/ local state files)
+ *
+ * Explicitly EXCLUDES Projects/{key}/Codebase/.
+ */
+export function isInR2AllVaultDataScope(key: string): boolean {
+  const normalized = normalizeVaultRelativeKey(key).replace(/\\/g, "/");
+  if (!normalized) return false;
+  if (/^Projects\/[^/]+\/Codebase(?:\/|$)/i.test(normalized)) {
+    return false;
+  }
+  if (normalized.startsWith(".backsteros/replication/")) {
+    return false;
+  }
+  if (
+    normalized.startsWith("Letters/") ||
+    normalized.startsWith("Spaces/") ||
+    normalized.startsWith("Second brain/") ||
+    normalized.startsWith("Knowledge base/") ||
+    normalized.startsWith("Journal/") ||
+    normalized.startsWith(".backsteros/")
+  ) {
+    return true;
+  }
+  if (isProjectDocumentsVaultPath(normalized)) {
+    return true;
+  }
+  if (/^Projects\/[^/]+\/Updates\//.test(normalized)) {
+    return true;
+  }
+  return false;
+}
+
+/**
  * True when cloud Core should treat R2 as the sole persistent store for key.
  */
 export function isR2OnlyStorageKey(
   key: string,
   env: NodeJS.ProcessEnv = process.env,
 ): boolean {
+  if (isCloudR2OnlyAllVaultDataEnabled(env) && isInR2AllVaultDataScope(key)) {
+    return true;
+  }
   return (
     isCloudR2OnlyBinaryDocumentsEnabled(env) &&
     isBinaryProjectDocumentStorageKey(key)
@@ -1156,17 +1201,6 @@ export async function evictLocalObject(
   }
 }
 
-async function unlinkLocalBestEffort(
-  key: string,
-  settingsVaultPath?: string | null,
-): Promise<void> {
-  try {
-    await evictLocalObject(key, settingsVaultPath);
-  } catch {
-    // Vault path may be unconfigured or file absent; ignore.
-  }
-}
-
 async function refreshLocalFromR2(
   key: string,
   absolute: string,
@@ -1229,7 +1263,25 @@ export async function putObject(
   const bytes =
     typeof body === "string" ? Buffer.from(body, "utf8") : Buffer.from(body);
   if (isR2OnlyStorageKey(key)) {
-    await putR2Object(r2ObjectKey(key), bytes, contentType);
+    if (isR2UploadTempSpoolFallbackEnabled()) {
+      const tempPath = path.join(
+        os.tmpdir(),
+        "backsteros-r2-put-" + randomUUID() + ".tmp",
+      );
+      try {
+        await writeFile(tempPath, bytes);
+        await putR2ObjectFile(
+          r2ObjectKey(key),
+          tempPath,
+          bytes.byteLength,
+          contentType,
+        );
+      } finally {
+        await rm(tempPath, { force: true });
+      }
+    } else {
+      await putR2Object(r2ObjectKey(key), bytes, contentType);
+    }
     return {
       etag: documentContentEtag(bytes),
       byteSize: bytes.byteLength,
@@ -1599,6 +1651,9 @@ export async function reconcileObjectToPreferredKey(
   key: string,
   settingsVaultPath?: string | null,
 ): Promise<boolean> {
+  if (isR2OnlyStorageKey(key)) {
+    return false;
+  }
   const preferred = await absolutePathForKey(key, settingsVaultPath, "write");
   try {
     await access(preferred, constants.F_OK);
@@ -1725,15 +1780,20 @@ export async function renameProjectR2Documents(
   storageKeys: readonly string[] = [],
 ): Promise<Array<{ from: string; to: string }>> {
   if (!isR2Configured() || fromKey === toKey) return [];
-  const fromPrefix = "Projects/" + safeSegment(fromKey) + "/Documents/";
+  const prefixes = [
+    "Projects/" + safeSegment(fromKey) + "/Documents/",
+    "Projects/" + safeSegment(fromKey) + "/Updates/",
+  ];
   const candidates = new Set<string>();
-  const listed = await listR2Objects(fromPrefix);
-  for (const item of listed) {
-    candidates.add(item.key);
+  for (const prefix of prefixes) {
+    const listed = await listR2Objects(prefix);
+    for (const item of listed) {
+      candidates.add(item.key);
+    }
   }
   for (const key of storageKeys) {
     const normalized = r2ObjectKey(key);
-    if (normalized.startsWith(fromPrefix)) {
+    if (prefixes.some((p) => normalized.startsWith(p))) {
       candidates.add(normalized);
     }
   }
