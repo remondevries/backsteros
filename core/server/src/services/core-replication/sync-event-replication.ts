@@ -4,8 +4,6 @@ import { db } from "../../db/index.js";
 import {
   coreSyncEventReplicationState,
   mutationReceipts,
-  projects,
-  tasks,
 } from "../../db/schema.js";
 import {
   SYNC_ENTITIES,
@@ -291,69 +289,87 @@ function parseSyncOperation(value: string): SyncOperation | null {
     : null;
 }
 
-async function readLocalEntityUpdatedAt(
+export async function readLocalEntityUpdatedAt(
   workspaceId: string,
   entity: SyncEntity,
   entityId: string,
-  executor: DbExecutor,
+  executor: SqlExecutor,
 ): Promise<Date | null> {
-  if (entity === "project") {
-    const [row] = await executor
-      .select({ updatedAt: projects.updatedAt })
-      .from(projects)
-      .where(
-        and(eq(projects.workspaceId, workspaceId), eq(projects.id, entityId)),
-      )
-      .limit(1);
-    return row?.updatedAt ?? null;
-  }
-  if (entity === "task") {
-    const [row] = await executor
-      .select({ updatedAt: tasks.updatedAt })
-      .from(tasks)
-      .where(and(eq(tasks.workspaceId, workspaceId), eq(tasks.id, entityId)))
-      .limit(1);
-    return row?.updatedAt ?? null;
-  }
-  return null;
+  const target = await peerTimestampTarget(entity, executor);
+  if (!target) return null;
+  const key = target.byWorkspace ? workspaceId : entityId;
+  const rows = (await executor.execute(
+    sql`SELECT updated_at FROM ${sql.identifier(target.table)} WHERE workspace_id = ${workspaceId} AND ${sql.identifier(target.keyColumn)} = ${key} LIMIT 1`,
+  )) as unknown as { updated_at: Date | string | null }[];
+  const raw = rows[0]?.updated_at;
+  return raw == null ? null : new Date(raw);
 }
 
 /**
  * After peer apply, force the row time back to the event's updated_at for
- * entities that still stamp `now` inside their service writers (OS-49).
- * Projects/tasks already preserve via WriteOptions; this is belt-and-suspenders.
+ * entities that stamp `now` inside their service writers (OS-49).
  */
-async function stampPeerEntityUpdatedAt(
+export async function stampPeerEntityUpdatedAt(
   workspaceId: string,
   entity: SyncEntity,
   entityId: string,
   updatedAt: Date,
-  executor: DbExecutor,
+  executor: SqlExecutor,
 ): Promise<void> {
-  if (entity === "project") {
-    await executor
-      .update(projects)
-      .set({ updatedAt })
-      .where(
-        and(eq(projects.workspaceId, workspaceId), eq(projects.id, entityId)),
-      );
-    return;
-  }
-  if (entity === "task") {
-    await executor
-      .update(tasks)
-      .set({ updatedAt })
-      .where(and(eq(tasks.workspaceId, workspaceId), eq(tasks.id, entityId)));
-  }
+  const target = await peerTimestampTarget(entity, executor);
+  if (!target) return;
+  const key = target.byWorkspace ? workspaceId : entityId;
+  await executor.execute(
+    sql`UPDATE ${sql.identifier(target.table)} SET updated_at = ${updatedAt.toISOString()}::timestamptz WHERE workspace_id = ${workspaceId} AND ${sql.identifier(target.keyColumn)} = ${key}`,
+  );
 }
 
 /** The entity's own table among its replication tables (meeting → meetings). */
-function primaryTableForEntity(entity: string): string | null {
+export function primaryTableForEntity(entity: string): string | null {
   const plural = entity.endsWith("y")
-    ? `${entity.slice(0, -1)}ies`
-    : `${entity}s`;
+    ? entity.slice(0, -1) + "ies"
+    : entity + "s";
   const tables = replicatedTablesForEntity(entity) as readonly string[];
-  return tables.find((table) => table === plural || table === entity) ?? null;
+  return (
+    tables.find((table) => table === plural || table === entity) ??
+    // api_key → api_keys, space_site_key → space_site_keys
+    tables.find((table) => table === entity + "s") ??
+    null
+  );
+}
+
+type PeerTimestampTarget = {
+  table: string;
+  keyColumn: "id" | "workspace_id";
+  byWorkspace: boolean;
+};
+
+const peerTimestampTargets = new Map<string, PeerTimestampTarget | null>();
+
+/** Resolve the timestamped primary row; entities without updated_at are unchanged. */
+export async function peerTimestampTarget(
+  entity: string,
+  executor: Pick<typeof db, "execute">,
+): Promise<PeerTimestampTarget | null> {
+  const table = primaryTableForEntity(entity);
+  if (!table) return null;
+  if (peerTimestampTargets.has(entity)) {
+    return peerTimestampTargets.get(entity) ?? null;
+  }
+  const rows = (await executor.execute(
+    sql`SELECT column_name FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = ${table} AND column_name IN ('id', 'workspace_id', 'updated_at')`,
+  )) as unknown as { column_name: string }[];
+  const columns = new Set(rows.map((row) => row.column_name));
+  let target: PeerTimestampTarget | null = null;
+  if (columns.has("workspace_id") && columns.has("updated_at")) {
+    if (columns.has("id")) {
+      target = { table, keyColumn: "id", byWorkspace: false };
+    } else if (entity === "workspace_setting") {
+      target = { table, keyColumn: "workspace_id", byWorkspace: true };
+    }
+  }
+  peerTimestampTargets.set(entity, target);
+  return target;
 }
 
 const softDeleteTables = new Map<string, boolean>();
@@ -509,16 +525,28 @@ export async function applyPeerSyncEvent(
       }
     }
 
-    await applySyncChange(workspaceId, change, tx, {
+    const applied = await applySyncChange(workspaceId, change, tx, {
       peerReplay: { updatedAt: eventUpdatedAt },
     });
 
     // Belt-and-suspenders for writers that still stamp now (e.g. tasks).
-    if (operation !== "delete") {
+    // Preserve the event time on soft-deleted rows too. An email snapshot can
+    // resolve to an existing thread by inbox/thread key.
+    if (operation !== "delete" || (applied !== null && applied !== undefined)) {
+      let stampedId = event.entityId;
+      if (
+        entity === "email_thread" &&
+        applied !== null &&
+        typeof applied === "object" &&
+        "id" in applied &&
+        typeof applied.id === "string"
+      ) {
+        stampedId = applied.id;
+      }
       await stampPeerEntityUpdatedAt(
         workspaceId,
         entity,
-        event.entityId,
+        stampedId,
         eventUpdatedAt,
         tx,
       );

@@ -14,6 +14,11 @@ import {
   resolvePeerEventUpdatedAt,
   shouldSkipPeerEventAsStale,
 } from "../services/core-replication/peer-sync-event-apply.js";
+import {
+  peerTimestampTarget,
+  readLocalEntityUpdatedAt,
+} from "../services/core-replication/sync-event-replication.js";
+import { SYNC_ENTITIES } from "../lib/sync-constants.js";
 
 type FeedEvent = {
   cursor: number;
@@ -242,9 +247,16 @@ async function main() {
       break;
     }
     if (!page.events.length) break;
+    const until = process.env.DRY_RUN_UNTIL
+      ? Number(process.env.DRY_RUN_UNTIL)
+      : Number.POSITIVE_INFINITY;
     for (const ev of page.events) {
       events.push(ev);
       after = ev.cursor;
+    }
+    if (after >= until) {
+      events.splice(0, events.length, ...events.filter((ev) => ev.cursor <= until));
+      break;
     }
     if (!page.has_more) break;
   }
@@ -288,6 +300,48 @@ async function main() {
       });
     }
   }
+
+  // workspace_settings has one row per workspace and no id column.
+  for (const ev of events) {
+    if (ev.entity !== "workspace_setting") continue;
+    const key = "workspace_setting:" + ev.entity_id;
+    if (initialStates.has(key)) continue;
+    const row = await db.execute(
+      sql`SELECT updated_at FROM workspace_settings WHERE workspace_id = ${workspaceId} LIMIT 1`,
+    ) as unknown as { updated_at: Date | string | null }[];
+    if (row[0]) {
+      initialStates.set(key, {
+        status: "present_active",
+        updatedAt: row[0].updated_at ? new Date(row[0].updated_at) : null,
+        deletedAt: null,
+      });
+    }
+  }
+
+  const timestampChecks = new Set<string>();
+  for (const entity of entitiesSeen) {
+    if (await peerTimestampTarget(entity, db)) timestampChecks.add(entity);
+  }
+
+  // Check the actual replay helper against the snapshot before simulating.
+  const verifiedEntities = new Set<string>();
+  for (const ev of events) {
+    if (verifiedEntities.has(ev.entity)) continue;
+    if (!(SYNC_ENTITIES as readonly string[]).includes(ev.entity)) continue;
+    const initial = initialStates.get(ev.entity + ":" + ev.entity_id);
+    if (!initial) continue;
+    const actual = await readLocalEntityUpdatedAt(
+      workspaceId,
+      ev.entity as (typeof SYNC_ENTITIES)[number],
+      ev.entity_id,
+      db,
+    );
+    if ((actual?.getTime() ?? null) !== (initial.updatedAt?.getTime() ?? null)) {
+      throw new Error("Dry-run timestamp mismatch for " + ev.entity + " " + ev.entity_id);
+    }
+    verifiedEntities.add(ev.entity);
+  }
+  console.log("Verified live timestamp reader for: " + [...verifiedEntities].join(", "));
 
   // Deep copy into simulated states
   const simStates = new Map<string, RowState>();
@@ -343,6 +397,8 @@ async function main() {
   } | null = null;
 
   const emailValidationFailures: { cursor: number; entityId: string; error: string }[] = [];
+  const eventDecisions = new Map<number, string>();
+  const staleDeletes = new Map<string, { entity: string; entityId: string; cursor: number }>();
 
   for (const ev of events) {
     const stats = getStats(ev.entity);
@@ -394,13 +450,21 @@ async function main() {
       deletedAt: null,
     };
 
-    // 2. Stale check (applyPeerSyncEvent currently checks project & task only)
-    const staleCheckedByCode = ev.entity === "project" || ev.entity === "task";
+    // 2. Stale check, using the same entity mapping as applyPeerSyncEvent.
+    eventDecisions.set(ev.cursor, "other");
+    const staleCheckedByCode = timestampChecks.has(ev.entity);
     if (
       staleCheckedByCode &&
       shouldSkipPeerEventAsStale(eventUpdatedAt, current.updatedAt)
     ) {
       stats.skippedStale++;
+      eventDecisions.set(ev.cursor, "stale");
+      if (ev.operation === "delete" || isSoftDeletePayload(payload)) {
+        staleDeletes.set(
+          key,
+          { entity: ev.entity, entityId: ev.entity_id, cursor: ev.cursor },
+        );
+      }
       continue;
     }
     if (
@@ -422,6 +486,7 @@ async function main() {
         current.deletedAt.getTime() > eventUpdatedAt.getTime()
       ) {
         stats.keptDeleted++;
+        eventDecisions.set(ev.cursor, "keptDeleted");
         continue;
       }
       revivedThisEvent = true;
@@ -607,6 +672,59 @@ async function main() {
       }
     }
   }
+
+  // Compare with the previous dry run's definition of net stale overwrites.
+  const seenForComparison = new Set(receiptRows.map((r) => r.mutation_id));
+  const previousScope = new Set([
+    "document", "letter", "financial_transaction", "email_thread",
+    "crm_activity", "contact", "meeting",
+  ]);
+  const lastUpserts = new Map<string, FeedEvent>();
+  for (const ev of events) {
+    if (seenForComparison.has(ev.mutation_id)) continue;
+    seenForComparison.add(ev.mutation_id);
+    if (ev.operation !== "delete" && previousScope.has(ev.entity)) {
+      lastUpserts.set(ev.entity + ":" + ev.entity_id, ev);
+    }
+  }
+  const comparison: Record<string, { rows: number; stale: number; keptDeleted: number; other: number }> = {};
+  for (const [key, ev] of lastUpserts) {
+    const local = initialStates.get(key)?.updatedAt;
+    const at = resolvePeerEventUpdatedAt({
+      payload: ev.payload ?? {},
+      createdAt: new Date(ev.created_at),
+    });
+    if (!local || local.getTime() <= at.getTime()) continue;
+    const c = comparison[ev.entity] ?? { rows: 0, stale: 0, keptDeleted: 0, other: 0 };
+    c.rows++;
+    const decision = eventDecisions.get(ev.cursor);
+    if (decision === "stale") c.stale++;
+    else if (decision === "keptDeleted") c.keptDeleted++;
+    else c.other++;
+    comparison[ev.entity] = c;
+  }
+  console.log("\n=== PREVIOUS NET STALE OVERWRITES (final queued upsert older than initial local row) ===");
+  console.log(JSON.stringify(comparison));
+
+  let totalStale = 0;
+  let remainingOverwrites = 0;
+  for (const s of statsByEntity.values()) {
+    totalStale += s.skippedStale;
+    remainingOverwrites += s.wouldOverwriteNewerLocal;
+  }
+  console.log("Total stale skipped: " + totalStale);
+  console.log("Older events not skipped by timestamp check: " + remainingOverwrites);
+  let recreated = 0;
+  for (const list of netRecreatedByEntity.values()) recreated += list.length;
+  console.log("Total net recreated/revived: " + recreated);
+
+  console.log("\n=== STALE DELETES WHOSE ROW REMAINS ACTIVE ===");
+  const remainingStaleDeletes: Record<string, string[]> = {};
+  for (const [key, d] of staleDeletes) {
+    if (simStates.get(key)?.status !== "present_active") continue;
+    (remainingStaleDeletes[d.entity] ??= []).push(d.entityId + "@" + d.cursor);
+  }
+  console.log(JSON.stringify(remainingStaleDeletes));
 
   // Confirm DB cursor was NOT modified
   const afterState = (await db.execute(
