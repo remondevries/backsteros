@@ -114,6 +114,8 @@ export {
   powerSyncCredentialsSchema,
   powerSyncWriteSchema,
   okSchema,
+  normalizeDateOnlyToIsoUtc,
+  isoDateInputSchema,
 } from "./schemas/common.js";
 export type {
   ApiKey,

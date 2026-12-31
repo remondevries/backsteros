@@ -905,6 +905,42 @@ export const isoDateSchema = z.string().datetime();
 
 export const nullableIsoDateSchema = isoDateSchema.nullable();
 
+const DATE_ONLY_YMD_RE = /^\d{4}-\d{2}-\d{2}$/;
+
+/**
+ * Normalize a calendar date-only string (`YYYY-MM-DD`) to noon UTC
+ * (`YYYY-MM-DDT12:00:00.000Z`). Invalid calendar dates (e.g. `2026-02-30`) are
+ * returned unchanged so `z.string().datetime()` rejects them.
+ */
+export function normalizeDateOnlyToIsoUtc(value: unknown): unknown {
+  if (typeof value !== "string") return value;
+  const trimmed = value.trim();
+  if (!DATE_ONLY_YMD_RE.test(trimmed)) return value;
+  const [yearStr, monthStr, dayStr] = trimmed.split("-");
+  const year = Number(yearStr);
+  const month = Number(monthStr);
+  const day = Number(dayStr);
+  const check = new Date(Date.UTC(year, month - 1, day, 12, 0, 0, 0));
+  if (
+    check.getUTCFullYear() !== year ||
+    check.getUTCMonth() !== month - 1 ||
+    check.getUTCDate() !== day
+  ) {
+    return value;
+  }
+  return `${trimmed}T12:00:00.000Z`;
+}
+
+/**
+ * Input schema for ISO-8601 datetime fields that may arrive as calendar
+ * date-only strings (`YYYY-MM-DD`) from PowerSync clients, peer sync_events,
+ * or REST callers. Normalizes `YYYY-MM-DD` to `YYYY-MM-DDT12:00:00.000Z`.
+ */
+export const isoDateInputSchema = z.preprocess(
+  normalizeDateOnlyToIsoUtc,
+  z.string().datetime(),
+);
+
 export const idParamsSchema = z.object({
   /** Internal id or human key (task `OS-51`, project `OS`, org/contact key). */
   id: z.string(),

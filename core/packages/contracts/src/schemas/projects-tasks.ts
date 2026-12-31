@@ -9,6 +9,7 @@ import {
   projectStatusSchema,
   projectTypeSchema,
   taskStatusSchema,
+  isoDateInputSchema,
 } from "./common.js";
 import {
   nullableProjectDevelopmentSchema,
@@ -210,8 +211,8 @@ export const createProjectSchema = z.object({
   organizationId: z.string().nullable().optional(),
   areaId: z.string().nullable().optional(),
   area: z.enum(["personal", "business", "clients"]).nullable().optional(),
-  startDate: z.string().datetime().nullable().optional(),
-  dueDate: z.string().datetime().nullable().optional(),
+  startDate: isoDateInputSchema.nullable().optional(),
+  dueDate: isoDateInputSchema.nullable().optional(),
   icon: z.string().max(128).nullable().optional(),
   color: z.string().max(64).nullable().optional(),
   type: projectTypeSchema.optional(),
@@ -947,15 +948,15 @@ const createTaskFieldsSchema = z.object({
   status: taskStatusSchema.optional(),
   priority: z.number().int().min(0).max(4).optional(),
   sortOrder: z.number().int().optional(),
-  dueDate: z.string().datetime().nullable().optional(),
+  dueDate: isoDateInputSchema.nullable().optional(),
   /** End of a timed calendar block; null = all-day due date. */
-  dueEndDate: z.string().datetime().nullable().optional(),
+  dueEndDate: isoDateInputSchema.nullable().optional(),
   /**
    * Chase date for external blockers. Required when status is `waiting`
    * (create, or update that moves into / stays in waiting without an
    * existing follow-up). Prefer a comment naming who/what you wait on.
    */
-  followUpDate: z.string().datetime().nullable().optional(),
+  followUpDate: isoDateInputSchema.nullable().optional(),
   triagedAt: z.string().datetime().nullable().optional(),
   inbox: z.boolean().optional(),
   /** Mark as a client support ticket (defaults false). */

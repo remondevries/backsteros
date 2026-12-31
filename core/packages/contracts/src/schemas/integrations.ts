@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { isoDateSchema } from "./common.js";
+import {isoDateSchema, isoDateInputSchema } from "./common.js";
 export const upsertDevicePushTokenSchema = z.object({
   platform: z.enum(["ios", "android", "web", "ios_apns", "ios_apns_sandbox"]),
   token: z.string().min(1),
@@ -800,7 +800,7 @@ export const updateChatConversationInputSchema = z.object({
   organizationId: z.string().nullable().optional(),
   assigneeId: z.string().nullable().optional(),
   priority: z.number().int().min(0).max(4).optional(),
-  dueDate: z.string().datetime().nullable().optional(),
+  dueDate: isoDateInputSchema.nullable().optional(),
 });
 
 export const toggleChatTypingInputSchema = z.object({

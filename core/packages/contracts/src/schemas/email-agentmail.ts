@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { TASK_STATUSES } from "./common.js";
+import {TASK_STATUSES, isoDateInputSchema } from "./common.js";
 /** AgentMail integration (API key + inbox). */
 export const agentMailInboxSchema = z.object({
   inboxId: z.string(),
@@ -254,7 +254,7 @@ export const updateEmailThreadMetadataSchema = z.object({
   projectId: z.string().nullable().optional(),
   status: emailThreadStatusSchema.optional(),
   priority: z.number().int().min(0).max(4).optional(),
-  dueDate: z.string().datetime().nullable().optional(),
+  dueDate: isoDateInputSchema.nullable().optional(),
   /**
    * Merge map of messageId → party. Existing keys not listed are kept;
    * listed keys are replaced.
@@ -448,7 +448,7 @@ export const emailAgentCallbackTaskPayloadSchema = z.object({
   title: z.string().min(1).max(500),
   description: z.string().max(10_000).nullable().optional(),
   projectKey: z.string().min(1).max(64).nullable().optional(),
-  dueDate: z.string().datetime().nullable().optional(),
+  dueDate: isoDateInputSchema.nullable().optional(),
   /** Filled by core after create (poll response). */
   taskId: z.string().min(1).max(64).optional(),
 });

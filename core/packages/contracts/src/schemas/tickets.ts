@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { taskStatusSchema } from "./common.js";
+import {taskStatusSchema, isoDateInputSchema } from "./common.js";
 import {
   createTaskCommentSchema,
   listTasksQuerySchema,
@@ -54,9 +54,9 @@ const ticketCreateFieldsSchema = z.object({
   status: ticketStatusWriteSchema.optional(),
   priority: z.number().int().min(0).max(4).optional(),
   sortOrder: z.number().int().optional(),
-  dueDate: z.string().datetime().nullable().optional(),
-  dueEndDate: z.string().datetime().nullable().optional(),
-  followUpDate: z.string().datetime().nullable().optional(),
+  dueDate: isoDateInputSchema.nullable().optional(),
+  dueEndDate: isoDateInputSchema.nullable().optional(),
+  followUpDate: isoDateInputSchema.nullable().optional(),
   triagedAt: z.string().datetime().nullable().optional(),
   inbox: z.boolean().optional(),
   /** Always true for tickets; accepted for symmetry. */

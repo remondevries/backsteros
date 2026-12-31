@@ -1,6 +1,6 @@
 import { z } from "zod";
 
-import { isoDateSchema, nullableIsoDateSchema, taskStatusSchema } from "./common.js";
+import {isoDateSchema, nullableIsoDateSchema, taskStatusSchema, isoDateInputSchema } from "./common.js";
 export const organizationInputSchema = z.object({
   number: z.number().int().positive().nullable().optional(),
   key: z.string().min(1).max(64),
@@ -612,8 +612,8 @@ export const letterInputSchema = z.object({
   icon: z.string().max(128).nullable().optional(),
   context: z.string().max(20_000).nullable().optional(),
   status: taskStatusSchema.optional(),
-  dueDate: isoDateSchema.nullable().optional(),
-  receivedDate: isoDateSchema.nullable().optional(),
+  dueDate: isoDateInputSchema.nullable().optional(),
+  receivedDate: isoDateInputSchema.nullable().optional(),
   direction: z.enum(["incoming", "outgoing"]).optional(),
   originalFilename: z.string().max(255).optional(),
   storageKey: z.string().max(1024).optional(),
