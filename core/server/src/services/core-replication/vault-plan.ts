@@ -5,6 +5,7 @@
 import path from "node:path";
 
 import { isReplicableVaultFile } from "../../lib/project-document-files.js";
+import { isCodebaseStorageKey } from "../../lib/codebase-sync-rules.js";
 import { rewriteLegacyKnowledgeBaseStorageKey } from "../../lib/storage.js";
 
 export type VaultFileMeta = {
@@ -277,6 +278,8 @@ export function planVaultPull(
   );
   return peerFiltered
     .filter((remote) => {
+      // OS-232: Git working trees on Mac are authoritative; never pull Codebase files onto Mac.
+      if (isCodebaseStorageKey(remote.relativePath)) return false;
       const here = localByPath.get(remote.relativePath);
       if (!here) {
         const prior = prunedPrevious[remote.relativePath];
@@ -387,6 +390,8 @@ export function planVaultPullDeletes(
   const deletes: string[] = [];
   for (const [relativePath, prior] of Object.entries(prunedPrevious)) {
     if (isSkippedVaultRelativePath(relativePath)) continue;
+    // OS-232: never delete local Codebase files during vault pull.
+    if (isCodebaseStorageKey(relativePath)) continue;
     if (peerPaths.has(relativePath)) continue;
     const here = localByPath.get(relativePath);
     if (!here) continue;

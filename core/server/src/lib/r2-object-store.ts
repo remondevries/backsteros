@@ -103,6 +103,28 @@ export function isCloudR2OnlyAllVaultDataEnabled(
 }
 
 /**
+ * Mac local-core feature flag (default off, OS-232): automatically push
+ * eligible Codebase source files from Mac ~/BacksterOS/Projects/<KEY>/Codebase
+ * directly to Cloudflare R2 using the shared exclusion rules.
+ */
+export function isCodebaseR2SyncFlagEnabled(
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  const raw = env.BACKSTEROS_CODEBASE_R2_SYNC?.trim().toLowerCase();
+  return raw === "1" || raw === "true";
+}
+
+export function isLocalCodebaseR2SyncEnabled(
+  env: NodeJS.ProcessEnv = process.env,
+): boolean {
+  return (
+    env.CORE_REPLICATION_ROLE?.trim().toLowerCase() === "local" &&
+    isR2Configured(env) &&
+    isCodebaseR2SyncFlagEnabled(env)
+  );
+}
+
+/**
  * Fallback flag (default off): when set alongside R2-only mode, spool incoming
  * uploads to a temp file in os.tmpdir(), upload to R2, and delete that temp
  * file immediately after R2 confirms. Escape hatch if direct streaming misbehaves.

@@ -28,6 +28,7 @@ import { and, eq, gt, isNull } from "drizzle-orm";
 
 import { db } from "../../db/index.js";
 import { documents } from "../../db/schema.js";
+import { isCodebaseStorageKey } from "../../lib/codebase-sync-rules.js";
 import { appendOpsLog } from "../../lib/ops-log-buffer.js";
 import {
   getR2Object,
@@ -673,7 +674,11 @@ export async function applyVaultFilePut(
     );
   }
 
-  if (isR2OnlyStorageKey(relativePath)) {
+  const cloudCodebaseToR2 =
+    getCoreReplicationConfig()?.role === "cloud" &&
+    isR2Configured() &&
+    isCodebaseStorageKey(relativePath);
+  if (isR2OnlyStorageKey(relativePath) || cloudCodebaseToR2) {
     const existing = await headR2Object(r2ObjectKey(relativePath)).catch(() => null);
     if (bytes.byteLength === 0 && (existing?.size ?? 0) > 0) {
       return "skipped";
@@ -848,7 +853,11 @@ export async function applyVaultFileStream(
     throw new VaultPathError('Vault file exceeds ' + maxBytes + ' bytes');
   }
 
-  if (isR2OnlyStorageKey(relativePath)) {
+  const cloudCodebaseToR2 =
+    getCoreReplicationConfig()?.role === "cloud" &&
+    isR2Configured() &&
+    isCodebaseStorageKey(relativePath);
+  if (isR2OnlyStorageKey(relativePath) || cloudCodebaseToR2) {
     const existing = await headR2Object(r2ObjectKey(relativePath)).catch(() => null);
     if (input.expectedSize === 0 && (existing?.size ?? 0) > 0) {
       await input.stream?.cancel().catch(() => {});
@@ -1011,7 +1020,7 @@ export async function applyVaultFileDelete(
   // removes the R2 object via deleteObject.
   if (
     getCoreReplicationConfig()?.role === "cloud" &&
-    isR2OnlyStorageKey(relativePath)
+    (isR2OnlyStorageKey(relativePath) || isCodebaseStorageKey(relativePath))
   ) {
     recentR2VaultWrites.delete(relativePath);
     return "skipped";

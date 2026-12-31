@@ -35,6 +35,7 @@ import type {
   ReplicationSyncStateResponse,
 } from "./types.js";
 import { pullPeerSyncEvents } from "./sync-event-replication.js";
+import { syncCodebaseToR2 } from "./codebase-r2-sync.js";
 import { syncVaultWithPeer } from "./vault-replication.js";
 import { checkPeerBuildVersion } from "./peer-version.js";
 
@@ -518,6 +519,13 @@ export async function runCoreReplicationTick(
       throw new Error(`core replication failed on vault: ${message}`, {
         cause: error,
       });
+    }
+    try {
+      await syncCodebaseToR2();
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error);
+      appendOpsLog("error", "codebase-r2-sync failed", message);
+      console.error("codebase-r2-sync failed", error);
     }
   }
 }
