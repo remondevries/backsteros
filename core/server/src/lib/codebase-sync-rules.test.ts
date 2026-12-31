@@ -204,11 +204,18 @@ describe("Codebase-to-R2 shared exclusion rules & automated sync (OS-232)", () =
     assert.equal(checkCodebasePathRules("Projects/OS/Codebase/a\\b.ts").allowed, false);
     assert.equal(checkCodebasePathRules("Projects/OS/Codebase/../escape.ts").allowed, false);
 
-    // Rule 9: all 19 held checksum-mismatch paths blocked
-    assert.equal(HELD_CODEBASE_CHECKSUM_MISMATCH_PATHS.size, 19);
-    for (const held of HELD_CODEBASE_CHECKSUM_MISMATCH_PATHS) {
-      const r = checkCodebasePathRules(held);
-      assert.equal(r.allowed, false, `expected held path blocked: ${held}`);
+    // Rule 9: previously held paths released; manual holds remain supported
+    assert.equal(HELD_CODEBASE_CHECKSUM_MISMATCH_PATHS.size, 0);
+    const previouslyHeld = "Projects/PAM/Codebase/README.md";
+    assert.equal(checkCodebasePathRules(previouslyHeld).allowed, true);
+    const manualHolds = HELD_CODEBASE_CHECKSUM_MISMATCH_PATHS as Set<string>;
+    try {
+      manualHolds.add(previouslyHeld);
+      const r = checkCodebasePathRules(previouslyHeld);
+      assert.equal(r.allowed, false);
+      if (!r.allowed) assert.equal(r.rule, "rule9_held_mismatch");
+    } finally {
+      manualHolds.delete(previouslyHeld);
     }
   });
 
@@ -307,4 +314,45 @@ describe("Codebase-to-R2 shared exclusion rules & automated sync (OS-232)", () =
     );
     assert.equal(pullDeletes.length, 0);
   });
+  it("applies nested .gitignore rules relative to the directory in non-Git folders", async () => {
+    const vault = await mkdtemp(path.join(os.tmpdir(), "codebase-nested-ignore-"));
+    try {
+      const base = path.join(vault, "Projects", "TST", "Codebase");
+      const files: Record<string, string> = {
+        ".gitignore": "root-only.txt",
+        "root-only.txt": "ignored",
+        "gen/schemas/root.json": "allowed",
+        "local.txt": "allowed",
+        "src-tauri/.gitignore": ["/gen/schemas", "local.txt", "*.tmp", "!keep.tmp"].join(String.fromCharCode(10)),
+        "src-tauri/gen/schemas/schema.json": "ignored",
+        "src-tauri/local.txt": "ignored",
+        "src-tauri/nested/local.txt": "ignored",
+        "src-tauri/drop.tmp": "ignored",
+        "src-tauri/keep.tmp": "allowed",
+        "src-tauri/nested/drop.tmp": "ignored",
+        "src-tauri/source.ts": "allowed",
+        "other/drop.tmp": "allowed",
+      };
+      for (const [rel, content] of Object.entries(files)) {
+        const target = path.join(base, rel);
+        await mkdir(path.dirname(target), { recursive: true });
+        await writeFile(target, content);
+      }
+      const eligible = (await listEligibleCodebaseFiles(vault, "TST"))
+        .map((f) => f.relativePath.slice("Projects/TST/Codebase/".length))
+        .sort();
+      assert.deepEqual(eligible, [
+        ".gitignore",
+        "gen/schemas/root.json",
+        "local.txt",
+        "other/drop.tmp",
+        "src-tauri/.gitignore",
+        "src-tauri/keep.tmp",
+        "src-tauri/source.ts",
+      ]);
+    } finally {
+      await rm(vault, { recursive: true, force: true });
+    }
+  });
+
 });

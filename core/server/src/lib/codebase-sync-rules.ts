@@ -12,7 +12,7 @@
  *    quoted credential assignments, plus archive inspection) — run only on files being pushed
  * 7. Temporary imports (tmp-import/) and database dumps
  * 8. Non-regular files (symlinks/special), invalid UTF-8 / ambiguous paths (backslash/NUL)
- * 9. Held checksum-mismatch paths from OS-231 (left unchanged pending Remon's decision)
+ * 9. Held checksum-mismatch paths (left unchanged pending a manual decision)
  */
 
 import { execFile } from "node:child_process";
@@ -130,29 +130,9 @@ const SOURCE_CODE_EXTENSIONS: ReadonlySet<string> = new Set([
   "zsh",
 ]);
 
-/** Rule 9: the 19 checksum-mismatch paths from OS-231 held until Remon decides. */
+/** Rule 9: paths held back from Codebase sync pending a manual decision. */
 export const HELD_CODEBASE_CHECKSUM_MISMATCH_PATHS: ReadonlySet<string> =
-  new Set([
-    "Projects/BOM/Codebase/README.md",
-    "Projects/KF/Codebase/docs/hetzner-kifungo.md",
-    "Projects/KF/Codebase/wp-content/plugins/admin-dashboard/AGENTS.md",
-    "Projects/KO/Codebase/AGENTS.md",
-    "Projects/KO/Codebase/README.md",
-    "Projects/LDP/Codebase/AGENTS.md",
-    "Projects/LDP/Codebase/docs/status-probes.md",
-    "Projects/LDP/Codebase/monitoring/README.md",
-    "Projects/PAM/Codebase/README.md",
-    "Projects/PAM/Codebase/wp-content/plugins/admin-dashboard/AGENTS.md",
-    "Projects/PAM/Codebase/wp-content/plugins/amazon-s3-and-cloudfront-pro/vendor/Aws3/CHANGELOG.md",
-    "Projects/PAM/Codebase/wp-content/plugins/amazon-s3-and-cloudfront-pro/vendor/Gcp/brick/math/CHANGELOG.md",
-    "Projects/PAM/Codebase/wp-content/plugins/amazon-s3-and-cloudfront-pro/vendor/Gcp/firebase/php-jwt/CHANGELOG.md",
-    "Projects/PAM/Codebase/wp-content/plugins/amazon-s3-and-cloudfront-pro/vendor/Gcp/google/gax/CHANGELOG.md",
-    "Projects/PAM/Codebase/wp-content/plugins/amazon-s3-and-cloudfront-pro/vendor/Gcp/guzzlehttp/guzzle/CHANGELOG.md",
-    "Projects/PAM/Codebase/wp-content/plugins/amazon-s3-and-cloudfront-pro/vendor/Gcp/guzzlehttp/guzzle/UPGRADING.md",
-    "Projects/PAM/Codebase/wp-content/plugins/amazon-s3-and-cloudfront-pro/vendor/Gcp/guzzlehttp/promises/CHANGELOG.md",
-    "Projects/PAM/Codebase/wp-content/plugins/amazon-s3-and-cloudfront-pro/vendor/Gcp/guzzlehttp/psr7/CHANGELOG.md",
-    "Projects/PAM/Codebase/wp-content/plugins/amazon-s3-and-cloudfront-pro/vendor/Gcp/monolog/monolog/CHANGELOG.md",
-  ]);
+  new Set<string>();
 
 export type PathExclusionResult =
   | { allowed: true }
@@ -696,12 +676,23 @@ function compileGitignoreLine(
 function isIgnoredByRules(
   relPosix: string,
   isDir: boolean,
-  rules: ReadonlyArray<{ negated: boolean; dirOnly: boolean; re: RegExp }>,
+  rules: ReadonlyArray<{
+    negated: boolean;
+    dirOnly: boolean;
+    re: RegExp;
+    baseDir?: string;
+  }>,
 ): boolean {
   let ignored = false;
   for (const r of rules) {
     if (r.dirOnly && !isDir) continue;
-    if (r.re.test(relPosix)) {
+    let candidate = relPosix;
+    if (r.baseDir) {
+      const prefix = r.baseDir + "/";
+      if (!relPosix.startsWith(prefix)) continue;
+      candidate = relPosix.slice(prefix.length);
+    }
+    if (r.re.test(candidate)) {
       ignored = !r.negated;
     }
   }
@@ -803,7 +794,12 @@ export async function listEligibleCodebaseFiles(
     const walkNonGit = async (
       dirAbs: string,
       relDir: string,
-      inheritedRules: ReadonlyArray<{ negated: boolean; dirOnly: boolean; re: RegExp }>,
+      inheritedRules: ReadonlyArray<{
+        negated: boolean;
+        dirOnly: boolean;
+        re: RegExp;
+        baseDir?: string;
+      }>,
     ): Promise<void> => {
       if (repoSet.has(dirAbs)) return; // Handled by git ls-files above
       let rules = [...inheritedRules];
@@ -813,7 +809,7 @@ export async function listEligibleCodebaseFiles(
       if (giText) {
         for (const line of giText.split(/\r?\n/)) {
           const compiled = compileGitignoreLine(line);
-          if (compiled) rules.push(compiled);
+          if (compiled) rules.push({ ...compiled, baseDir: relDir });
         }
       }
       let entries;
