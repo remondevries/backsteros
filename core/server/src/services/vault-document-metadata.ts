@@ -356,6 +356,37 @@ export async function pullVaultMarkdownFromPeer(
 }
 
 /**
+ * Cloud-side guard against bounce-back pulls (OS-230 incident).
+ *
+ * When cloud serves an R2-only file to the Mac, the Mac writes it locally and
+ * heals metadata, which nudges cloud with that storage key. Cloud's nudge
+ * handler then pulled the file back from the Mac through the replication write
+ * path. Skip that pull when cloud already holds the object in R2 and the DB
+ * size agrees with R2: the Mac cannot have anything newer that cloud lacks
+ * unless the sizes differ. Real Mac edits still arrive through the Mac's own
+ * vault push (PUT /vault/stream or /vault/file).
+ */
+export async function cloudShouldSkipPeerVaultPull(
+  relativePath: string,
+): Promise<boolean> {
+  const config = getCoreReplicationConfig();
+  if (!config || config.role !== "cloud") return false;
+  const storageKey = relativePath.trim().replace(/\\/g, "/");
+  if (!storageKey || !isR2OnlyStorageKey(storageKey)) return false;
+  const head = await headR2Object(r2ObjectKey(storageKey)).catch(() => null);
+  if (!head || head.size == null || head.size <= 0) return false;
+  const [row] = await db
+    .select({ byteSize: documents.byteSize })
+    .from(documents)
+    .where(
+      and(eq(documents.storageKey, storageKey), isNull(documents.deletedAt)),
+    )
+    .limit(1);
+  if (row && row.byteSize > 0 && row.byteSize !== head.size) return false;
+  return true;
+}
+
+/**
  * Scan document rows vs vault files; pull from peer when local body is missing
  * or empty but metadata or peer manifest says there should be content.
  */

@@ -14,6 +14,7 @@ import {
   putR2ObjectStream,
   RangeNotSatisfiableError,
 } from "./r2-object-store.js";
+import { cloudShouldSkipPeerVaultPull } from "../services/vault-document-metadata.js";
 import {
   deleteObject,
   evictLocalObject,
@@ -650,6 +651,125 @@ describe("R2-only binary project documents", () => {
       assert.equal(await readFile(path.join(vRoot, "Projects/OS/Documents/ok.pdf"), "utf8"), "exact-match");
     } finally {
       await rm(vRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("incident fix (a): manifest merge never overrides an existing disk entry's mtime or size", () => {
+    const disk = [
+      { relativePath: "Projects/OS/Documents/on-disk.pdf", size: 100, mtimeMs: 1000 },
+      { relativePath: "Projects/OS/Documents/size-differs.pdf", size: 100, mtimeMs: 1000 },
+    ];
+    const merged = mergeR2OnlyDocumentsIntoManifest(disk, [
+      { storageKey: "Projects/OS/Documents/on-disk.pdf", byteSize: 100, updatedAtMs: 9000 },
+      { storageKey: "Projects/OS/Documents/size-differs.pdf", byteSize: 250, updatedAtMs: 9000 },
+      { storageKey: "Projects/OS/Documents/r2-only.pdf", byteSize: 42, updatedAtMs: 5000 },
+    ]);
+    const byPath = new Map(merged.map((f) => [f.relativePath, f]));
+    assert.deepEqual(byPath.get("Projects/OS/Documents/on-disk.pdf"), disk[0]);
+    assert.deepEqual(byPath.get("Projects/OS/Documents/size-differs.pdf"), disk[1]);
+    assert.deepEqual(byPath.get("Projects/OS/Documents/r2-only.pdf"), {
+      relativePath: "Projects/OS/Documents/r2-only.pdf",
+      size: 42,
+      mtimeMs: 5000,
+    });
+  });
+
+  it("incident fix (b): writes, replication pushes and moves never unlink an existing cloud disk copy", async () => {
+    const seed = async (key: string, body: string) => {
+      const abs = path.join(vaultRoot, key);
+      await mkdir(path.dirname(abs), { recursive: true });
+      await writeFile(abs, body);
+      return abs;
+    };
+
+    const putKey = "Projects/OS/Documents/keep-put.pdf";
+    const putAbs = await seed(putKey, "old-put");
+    await putObject(putKey, "new-put", "application/pdf", vaultRoot);
+    assert.equal(await fileExists(putAbs), true, "putObject must keep disk copy");
+    assert.equal(await readFile(putAbs, "utf8"), "old-put");
+
+    const streamKey = "Projects/OS/Documents/keep-stream.pdf";
+    const streamAbs = await seed(streamKey, "old-stream");
+    await putObjectStream(streamKey, Readable.from([Buffer.from("new-stream")]), "application/pdf", 1024 * 1024);
+    assert.equal(await fileExists(streamAbs), true, "putObjectStream must keep disk copy");
+
+    process.env.BACKSTEROS_R2_UPLOAD_TEMP_SPOOL = "1";
+    const spoolKey = "Projects/OS/Documents/keep-spool.pdf";
+    const spoolAbs = await seed(spoolKey, "old-spool");
+    await putObjectStream(spoolKey, Readable.from([Buffer.from("new-spool")]), "application/pdf", 1024 * 1024);
+    assert.equal(await fileExists(spoolAbs), true, "temp-spool fallback must keep disk copy");
+    process.env.BACKSTEROS_R2_UPLOAD_TEMP_SPOOL = "0";
+
+    const pushKey = "Projects/OS/Documents/keep-push.pdf";
+    const pushAbs = await seed(pushKey, "old-push");
+    const pushed = Buffer.from("mac-push-bytes");
+    await applyVaultFilePut(vaultRoot, {
+      path: pushKey,
+      mtimeMs: Date.now() + 60_000,
+      contentBase64: pushed.toString("base64"),
+    });
+    assert.equal(await fileExists(pushAbs), true, "replication base64 push must keep disk copy");
+
+    const streamPushKey = "Projects/OS/Documents/keep-stream-push.pdf";
+    const streamPushAbs = await seed(streamPushKey, "old-stream-push");
+    await applyVaultFileStream(vaultRoot, {
+      path: streamPushKey,
+      mtimeMs: Date.now() + 60_000,
+      stream: Readable.toWeb(Readable.from([Buffer.from("mac-stream-push")])) as ReadableStream<Uint8Array>,
+    });
+    assert.equal(await fileExists(streamPushAbs), true, "replication stream push must keep disk copy");
+
+    const moveFrom = "Projects/OS/Documents/keep-move.pdf";
+    const moveAbs = await seed(moveFrom, "move-bytes");
+    await putObject(moveFrom, "move-bytes", "application/pdf", vaultRoot);
+    await writeFile(moveAbs, "move-bytes");
+    await moveObject(moveFrom, "Projects/OS/Documents/keep-move-renamed.pdf", vaultRoot);
+    assert.equal(await fileExists(moveAbs), true, "moveObject must not unlink the source disk copy");
+
+    // Explicit eviction stays available as a separate, manual-only function.
+    assert.equal(await evictLocalObject(putKey, vaultRoot), true);
+    assert.equal(await fileExists(putAbs), false);
+    assert.equal(mock.objects.has(putKey), true);
+  });
+
+  it("incident fix (b): replication DELETE on cloud does not unlink an R2-only disk copy", async () => {
+    const key = "Projects/OS/Documents/keep-delete.pdf";
+    const abs = path.join(vaultRoot, key);
+    await mkdir(path.dirname(abs), { recursive: true });
+    await writeFile(abs, "disk-copy");
+    await putObject(key, "disk-copy", "application/pdf", vaultRoot);
+    process.env.CORE_REPLICATION_PEER_URL = "http://127.0.0.1:9";
+    process.env.CORE_REPLICATION_SECRET = "test-secret";
+    try {
+      const result = await applyVaultFileDelete(vaultRoot, key);
+      assert.equal(result, "skipped");
+      assert.equal(await fileExists(abs), true);
+      assert.equal(mock.objects.has(key), true);
+    } finally {
+      delete process.env.CORE_REPLICATION_PEER_URL;
+      delete process.env.CORE_REPLICATION_SECRET;
+    }
+  });
+
+  it("incident fix (c): cloud skips bounce-back peer pulls for R2-only files it already holds", async () => {
+    const key = "Projects/OS/Documents/bounce.pdf";
+    process.env.CORE_REPLICATION_PEER_URL = "http://127.0.0.1:9";
+    process.env.CORE_REPLICATION_SECRET = "test-secret";
+    try {
+      // Not in R2 -> nothing to protect, pull allowed.
+      assert.equal(await cloudShouldSkipPeerVaultPull(key), false);
+      await putObject(key, "bounce-bytes", "application/pdf", vaultRoot);
+      // In R2 and no DB row -> skip the bounce-back pull.
+      assert.equal(await cloudShouldSkipPeerVaultPull(key), true);
+      // Non-binary / out-of-scope paths are never skipped.
+      assert.equal(await cloudShouldSkipPeerVaultPull("Projects/OS/Documents/notes.md"), false);
+      // Local role never skips.
+      process.env.CORE_REPLICATION_ROLE = "local";
+      assert.equal(await cloudShouldSkipPeerVaultPull(key), false);
+    } finally {
+      process.env.CORE_REPLICATION_ROLE = "cloud";
+      delete process.env.CORE_REPLICATION_PEER_URL;
+      delete process.env.CORE_REPLICATION_SECRET;
     }
   });
 });

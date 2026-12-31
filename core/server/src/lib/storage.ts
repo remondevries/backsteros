@@ -1230,7 +1230,6 @@ export async function putObject(
     typeof body === "string" ? Buffer.from(body, "utf8") : Buffer.from(body);
   if (isR2OnlyStorageKey(key)) {
     await putR2Object(r2ObjectKey(key), bytes, contentType);
-    await unlinkLocalBestEffort(key, settingsVaultPath);
     return {
       etag: documentContentEtag(bytes),
       byteSize: bytes.byteLength,
@@ -1273,7 +1272,6 @@ export async function putObjectStream(
           stored.byteSize,
           contentType,
         );
-        await unlinkLocalBestEffort(key);
         return {
           etag: stored.checksum.slice(0, 32),
           byteSize: stored.byteSize,
@@ -1289,7 +1287,6 @@ export async function putObjectStream(
       contentType,
       { maxBytes, rejectEmpty: true },
     );
-    await unlinkLocalBestEffort(key);
     return {
       etag: stored.etag,
       byteSize: stored.byteSize,
@@ -1661,7 +1658,6 @@ export async function moveObject(
     const copied = await copyR2Object(fromR2, toR2);
     if (copied) {
       if (fromR2 !== toR2) await deleteR2Object(fromR2);
-      await unlinkLocalBestEffort(fromKey, settingsVaultPath);
       return;
     }
     const fromAbsolute = await absolutePathForKey(fromKey, settingsVaultPath);
@@ -1682,7 +1678,6 @@ export async function moveObject(
       info.size,
       contentTypeForDocumentPath(toKey),
     );
-    await unlinkLocalBestEffort(fromKey, settingsVaultPath);
     return;
   }
   const fromAbsolute = await absolutePathForKey(fromKey, settingsVaultPath);

@@ -16,6 +16,7 @@ import {
 } from "../../lib/chat-events.js";
 import { appendOpsLog } from "../../lib/ops-log-buffer.js";
 import {
+  cloudShouldSkipPeerVaultPull,
   pullVaultMarkdownFromPeer,
   syncDocumentMetadataFromStorageKey,
 } from "../vault-document-metadata.js";
@@ -218,7 +219,11 @@ export async function handleReplicationNudge(
   const storageKey = input.storageKey?.trim().replace(/\\/g, "/") || null;
   const operation = input.operation === "delete" ? "delete" : "upsert";
 
-  if (storageKey && operation !== "delete") {
+  if (
+    storageKey &&
+    operation !== "delete" &&
+    !(await cloudShouldSkipPeerVaultPull(storageKey))
+  ) {
     const pulled = await pullVaultMarkdownFromPeer(storageKey);
     if (pulled) {
       await syncDocumentMetadataFromStorageKey(input.workspaceId, storageKey);

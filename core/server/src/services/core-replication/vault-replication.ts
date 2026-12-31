@@ -40,7 +40,6 @@ import {
   putR2ObjectStream,
 } from "../../lib/r2-object-store.js";
 import {
-  evictLocalObject,
   getVaultPathCache,
   isBinaryProjectDocumentStorageKey,
   isR2OnlyStorageKey,
@@ -335,15 +334,15 @@ export function mergeR2OnlyDocumentsIntoManifest(
     if (!isBinaryProjectDocumentStorageKey(normalized)) continue;
     if (!isReplicableVaultFile(normalized)) continue;
     if (doc.byteSize <= 0) continue;
-    const existing = byPath.get(normalized);
-    const mtimeMs = Math.trunc(doc.updatedAtMs);
-    if (!existing || mtimeMs > existing.mtimeMs || existing.size !== doc.byteSize) {
-      byPath.set(normalized, {
-        relativePath: normalized,
-        size: doc.byteSize,
-        mtimeMs,
-      });
-    }
+    // Only add files that are absent from the cloud disk listing. An existing
+    // disk entry keeps its own size and mtimeMs: overriding it with
+    // documents.updated_at made the Mac re-pull unchanged files (OS-230 incident).
+    if (byPath.has(normalized)) continue;
+    byPath.set(normalized, {
+      relativePath: normalized,
+      size: doc.byteSize,
+      mtimeMs: Math.trunc(doc.updatedAtMs),
+    });
   }
   return Array.from(byPath.values()).sort((a, b) =>
     a.relativePath.localeCompare(b.relativePath),
@@ -581,7 +580,6 @@ export async function applyVaultFilePut(
       bytes,
       contentTypeForDocumentPath(relativePath),
     );
-    await evictLocalObject(relativePath, vaultRoot).catch(() => {});
     markVaultMarkdownDirty(relativePath);
     return "applied";
   }
@@ -736,8 +734,7 @@ export async function applyVaultFileStream(
           },
         );
       }
-      await evictLocalObject(relativePath, vaultRoot).catch(() => {});
-      markVaultMarkdownDirty(relativePath);
+        markVaultMarkdownDirty(relativePath);
       return "applied";
     } catch (error) {
       if (error instanceof StreamFileError && error.code === "payload_too_large") {
@@ -836,6 +833,17 @@ export async function applyVaultFileDelete(
   relativePathRaw: string,
 ): Promise<"applied" | "skipped"> {
   const relativePath = normalizeVaultMarkdownPath(relativePathRaw);
+  // On cloud in R2-only mode, a peer DELETE must never remove a cloud disk
+  // copy. The Mac sends DELETE for R2-only files it has not cached locally
+  // (they were listed in its manifest, then it never pulled them), which is
+  // not a user deletion. Real deletions go through the documents API, which
+  // removes the R2 object via deleteObject.
+  if (
+    getCoreReplicationConfig()?.role === "cloud" &&
+    isR2OnlyStorageKey(relativePath)
+  ) {
+    return "skipped";
+  }
   const absolute = resolveSafeVaultAbsolute(vaultRoot, relativePath);
   try {
     await rm(absolute, { force: true });
