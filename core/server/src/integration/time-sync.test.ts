@@ -139,6 +139,42 @@ test("linked projects send new time once and follow edits and deletes", async (c
   assert.equal(kimai.state.posts, 1);
 });
 
+test("an end in the future waits, and an edit skips the retry delay", async (context) => {
+  const { workspaceId, projectId, add, link } = await seed(context);
+  const kimai = fakeKimai();
+  const push = () => pushPendingTimeEntries(workspaceId, kimai.fetchImpl);
+  await link();
+  const minutesAgo = (minutes: number) =>
+    new Date(Date.now() - minutes * 60_000).toISOString();
+
+  const entry = await add(minutesAgo(40), minutesAgo(33));
+  assert.ok(entry);
+  assert.deepEqual(await push(), { sent: 1, failed: 0 });
+  const sentEnd = kimai.sheets.get(1)?.end;
+
+  // Made longer than the time that has passed: not sent, and not a failure.
+  const edit = (durationSeconds: number) =>
+    timeEntryService.updateTimeEntry(workspaceId, entry.id, { durationSeconds });
+  await edit(61 * 60);
+  assert.deepEqual(await push(), { sent: 0, failed: 0 });
+  assert.equal(kimai.sheets.get(1)?.end, sentEnd);
+  assert.deepEqual(await getProjectTimeSyncStatus(workspaceId, projectId), {
+    sent: 1,
+    waiting: 1,
+    lastError: null,
+  });
+
+  await edit(20 * 60);
+  kimai.state.status = 400;
+  assert.deepEqual(await push(), { sent: 0, failed: 1 });
+  kimai.state.status = 0;
+  assert.deepEqual(await push(), { sent: 0, failed: 0 });
+  await edit(30 * 60);
+  assert.deepEqual(await push(), { sent: 1, failed: 0 });
+  assert.notEqual(kimai.sheets.get(1)?.end, sentEnd);
+  assert.equal(kimai.state.posts, 1);
+});
+
 test("a lost answer does not create the entry twice, and errors are kept", async (context) => {
   const { workspaceId, projectId, add, link } = await seed(context);
   const kimai = fakeKimai();

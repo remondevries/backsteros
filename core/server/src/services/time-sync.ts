@@ -5,7 +5,7 @@
  * `time_entry_syncs` remembers the outside id and which version of the entry
  * was sent; anything newer is sent again as an update.
  */
-import { and, eq, gte, inArray, isNotNull, isNull, lte, or, sql } from "drizzle-orm";
+import { and, eq, gt, gte, inArray, isNotNull, isNull, or, sql } from "drizzle-orm";
 
 import type { ProjectTimeSyncStatus } from "@backsteros/contracts";
 
@@ -66,6 +66,22 @@ const removedAfterSending = and(
 
 const pending = or(removedAfterSending, and(linkedEntry, notSentYet));
 
+/**
+ * Kimai refuses an end time in the future, which an edited entry can have.
+ * Waiting until it has passed keeps that from counting as a failure.
+ */
+const endHasPassed = or(
+  isNotNull(timeEntries.deletedAt),
+  sql`${timeEntries.startedAt} + ${timeEntries.durationSeconds} * interval '1 second' <= now()`,
+);
+
+/** The retry delay belongs to the version that failed; an edit goes out at once. */
+const mayTryNow = or(
+  isNull(timeEntrySyncs.nextAttemptAt),
+  sql`${timeEntrySyncs.nextAttemptAt} <= now()`,
+  gt(timeEntries.updatedAt, timeEntrySyncs.updatedAt),
+);
+
 function pendingEntries(workspaceId?: string) {
   return db
     .select({ entry: timeEntries, project: projects, sync: timeEntrySyncs })
@@ -75,10 +91,8 @@ function pendingEntries(workspaceId?: string) {
     .where(
       and(
         pending,
-        or(
-          isNull(timeEntrySyncs.nextAttemptAt),
-          lte(timeEntrySyncs.nextAttemptAt, new Date()),
-        ),
+        endHasPassed,
+        mayTryNow,
         ...(workspaceId ? [eq(timeEntries.workspaceId, workspaceId)] : []),
       ),
     )
