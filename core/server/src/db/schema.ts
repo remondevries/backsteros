@@ -3890,6 +3890,10 @@ export const chatMessages = pgTable(
     content: text("content").notNull().default(""),
     contentType: text("content_type"),
     senderName: text("sender_name"),
+    /** Assignee when a reply was sent; visitors see this person as the sender. */
+    senderContactId: text("sender_contact_id").references(() => contacts.id, {
+      onDelete: "set null",
+    }),
     private: boolean("private").notNull().default(false),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()

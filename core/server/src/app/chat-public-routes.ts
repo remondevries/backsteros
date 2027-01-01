@@ -7,6 +7,7 @@ import {
   readChatAssigneePhotoToken,
 } from "../lib/chat-assignee-photo-token.js";
 import {
+  type ChatPerson,
   parseChatAssigneeRequest,
   resolveChatAssignee,
 } from "../services/chat-public-assignee.js";
@@ -52,22 +53,39 @@ export function registerChatPublicRoutes(
         503,
       );
     }
-    if (!result.assignee) return c.json({ assignee: null });
 
     const secret = getAvatarUrlSigningSecret();
-    // A path, not a URL: PUBLIC_API_URL is a private address on cloud-core. The
-    // caller resolves it against the host it used for this request.
-    const avatarPath =
-      result.assignee.hasPhoto && secret
-        ? `/api/v1/public/chat/assignee-photo/${createChatAssigneePhotoToken(
-            {
-              workspaceId: result.workspaceId,
-              contactId: result.assignee.contactId,
-            },
-            secret,
-          )}`
-        : null;
-    return c.json({ assignee: { name: result.assignee.name, avatarPath } });
+    // Only a name and photo leave core, never the contact id.
+    const toPublic = (person: ChatPerson) => ({
+      name: person.name,
+      // A path, not a URL: PUBLIC_API_URL is a private address on cloud-core.
+      // The caller resolves it against the host it used for this request.
+      avatarPath:
+        person.hasPhoto && secret
+          ? `/api/v1/public/chat/assignee-photo/${createChatAssigneePhotoToken(
+              { workspaceId: result.workspaceId, contactId: person.contactId },
+              secret,
+            )}`
+          : null,
+    });
+
+    // `replies` maps Chatwoot message ids to an index in `people`.
+    const indexByContact = new Map<string, number>();
+    const people: ReturnType<typeof toPublic>[] = [];
+    const replies: Record<string, number> = {};
+    for (const { messageId, person } of result.senders) {
+      let index = indexByContact.get(person.contactId);
+      if (index === undefined) {
+        index = people.push(toPublic(person)) - 1;
+        indexByContact.set(person.contactId, index);
+      }
+      replies[messageId] = index;
+    }
+    return c.json({
+      assignee: result.assignee ? toPublic(result.assignee) : null,
+      people,
+      replies,
+    });
   });
 
   app.get("/api/v1/public/chat/assignee-photo/:token", async (c) => {
@@ -77,11 +95,13 @@ export function registerChatPublicRoutes(
       : null;
     if (!payload) return c.json(notFound("Photo"), 404);
 
-    const photo = await deps.getAvatar(
-      payload.workspaceId,
-      "avatar_portal",
-      payload.contactId,
-    );
+    // Chat is the only public place that may fall back to the personal contact
+    // photo (owner's decision, Jan 2027). Everywhere else clients see only the
+    // portal photo.
+    const { workspaceId, contactId } = payload;
+    const photo =
+      (await deps.getAvatar(workspaceId, "avatar_portal", contactId)) ??
+      (await deps.getAvatar(workspaceId, "contact", contactId));
     if (!photo) return c.json(notFound("Photo"), 404);
 
     const remaining = Math.max(0, payload.exp - Math.floor(Date.now() / 1000));

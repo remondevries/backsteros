@@ -1,10 +1,11 @@
 import { createHash } from "node:crypto";
 
-import { and, eq, isNull } from "drizzle-orm";
+import { and, desc, eq, isNull } from "drizzle-orm";
 
 import { db } from "../db/index.js";
 import {
   chatConversations,
+  chatMessages,
   contacts,
   workspaceIntegrationSecrets,
 } from "../db/schema.js";
@@ -22,22 +23,34 @@ export type ChatAssigneeRequest = {
   conversationId: number;
 };
 
+export type ChatPerson = { contactId: string; name: string; hasPhoto: boolean };
+
+export type ChatReplySender = { messageId: string; person: ChatPerson };
+
 export type ChatAssigneeCandidate = {
   workspaceId: string;
+  /** BacksterOS id of the conversation row. */
+  conversationRowId: string;
   /** Chatwoot numeric inbox id. */
   inboxId: string | null;
   chatwootBaseUrl: string | null;
-  assignee: { contactId: string; name: string; hasPhoto: boolean } | null;
+  assignee: ChatPerson | null;
 };
 
 export type ChatAssigneeResult =
-  | { kind: "ok"; workspaceId: string; assignee: ChatAssigneeCandidate["assignee"] }
+  | {
+      kind: "ok";
+      workspaceId: string;
+      assignee: ChatPerson | null;
+      senders: ChatReplySender[];
+    }
   | { kind: "not_found" }
   | { kind: "rate_limited"; retryAfterSec: number }
   | { kind: "unavailable" };
 
 export type ChatAssigneeDeps = {
   findCandidates: (conversationId: number) => Promise<ChatAssigneeCandidate[]>;
+  listSenders: (candidate: ChatAssigneeCandidate) => Promise<ChatReplySender[]>;
   fetch: typeof fetch;
   now: () => number;
 };
@@ -87,11 +100,13 @@ async function findCandidates(
   const rows = await db
     .select({
       workspaceId: chatConversations.workspaceId,
+      conversationRowId: chatConversations.id,
       inboxId: chatConversations.inboxId,
       chatwootBaseUrl: workspaceIntegrationSecrets.chatwootBaseUrl,
       contactId: contacts.id,
       name: contacts.name,
       portalAvatarStorageKey: contacts.portalAvatarStorageKey,
+      avatarStorageKey: contacts.avatarStorageKey,
     })
     .from(chatConversations)
     .innerJoin(
@@ -115,6 +130,7 @@ async function findCandidates(
     .limit(5);
   return rows.map((row) => ({
     workspaceId: row.workspaceId,
+    conversationRowId: row.conversationRowId,
     inboxId: row.inboxId,
     chatwootBaseUrl: row.chatwootBaseUrl,
     assignee:
@@ -122,14 +138,61 @@ async function findCandidates(
         ? {
             contactId: row.contactId,
             name: row.name.trim(),
-            hasPhoto: Boolean(row.portalAvatarStorageKey),
+            hasPhoto: Boolean(
+              row.portalAvatarStorageKey || row.avatarStorageKey,
+            ),
           }
         : null,
   }));
 }
 
+/** Replies that were sent while someone was assigned, newest first. */
+async function listSenders(
+  candidate: ChatAssigneeCandidate,
+): Promise<ChatReplySender[]> {
+  const rows = await db
+    .select({
+      messageId: chatMessages.externalId,
+      contactId: contacts.id,
+      name: contacts.name,
+      portalAvatarStorageKey: contacts.portalAvatarStorageKey,
+      avatarStorageKey: contacts.avatarStorageKey,
+    })
+    .from(chatMessages)
+    .innerJoin(
+      contacts,
+      and(
+        eq(contacts.id, chatMessages.senderContactId),
+        eq(contacts.workspaceId, chatMessages.workspaceId),
+        isNull(contacts.deletedAt),
+      ),
+    )
+    .where(
+      and(
+        eq(chatMessages.workspaceId, candidate.workspaceId),
+        eq(chatMessages.conversationId, candidate.conversationRowId),
+        eq(chatMessages.direction, "outgoing"),
+        // Private notes are internal; never reveal that one exists.
+        eq(chatMessages.private, false),
+      ),
+    )
+    .orderBy(desc(chatMessages.createdAt))
+    .limit(200);
+  return rows
+    .filter((row) => row.name.trim())
+    .map((row) => ({
+      messageId: row.messageId,
+      person: {
+        contactId: row.contactId,
+        name: row.name.trim(),
+        hasPhoto: Boolean(row.portalAvatarStorageKey || row.avatarStorageKey),
+      },
+    }));
+}
+
 const defaultDeps: ChatAssigneeDeps = {
   findCandidates,
+  listSenders,
   fetch: (...args) => fetch(...args),
   now: () => Date.now(),
 };
@@ -220,6 +283,7 @@ export async function resolveChatAssignee(
       kind: "ok",
       workspaceId: candidate.workspaceId,
       assignee: candidate.assignee,
+      senders: await deps.listSenders(candidate),
     };
   }
   return { kind: unavailable ? "unavailable" : "not_found" };

@@ -15,6 +15,7 @@ import {
   workspaceIntegrationSecrets,
   workspaces,
 } from "../db/schema.js";
+import { createChatMessage, upsertMessageFromChatwoot } from "../services/chat-service.js";
 
 const id = (prefix: string) => `${prefix}-${randomUUID()}`;
 const INBOX = "inboxIdentifier0000000001";
@@ -32,7 +33,22 @@ test("public chat assignee: real query, login exemption and ownership", async (c
   const number = 900_000_000 + Math.floor(Math.random() * 1_000_000);
 
   // Chatwoot double: only this key owns the conversation.
+  const reply = `${number}1`;
   const chatwoot = createServer((req, res) => {
+    if (req.method === "POST" && req.url?.endsWith(`/conversations/${number}/messages`)) {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(
+        JSON.stringify({
+          id: Number(reply),
+          conversation_id: number,
+          content: "hi",
+          message_type: 1,
+          created_at: Math.floor(Date.now() / 1000),
+          sender: { name: "API account" },
+        }),
+      );
+      return;
+    }
     const owned =
       req.url ===
       `/public/api/v1/inboxes/${INBOX}/contacts/${contactKey}/conversations/${number}`;
@@ -63,6 +79,8 @@ test("public chat assignee: real query, login exemption and ownership", async (c
   await db.insert(workspaceIntegrationSecrets).values({
     workspaceId,
     chatwootBaseUrl: `http://127.0.0.1:${port}`,
+    chatwootAccountId: "1",
+    chatwootApiAccessToken: "token",
   });
   await db.insert(contacts).values({
     id: contactId,
@@ -92,16 +110,44 @@ test("public chat assignee: real query, login exemption and ownership", async (c
   const assign = (values: { assigneeId: string | null }) =>
     db.update(chatConversations).set(values).where(eq(chatConversations.id, conversationId));
 
-  assert.deepEqual(await ask(contactKey), { status: 200, cors: "*", body: { assignee: null } });
+  assert.deepEqual(await ask(contactKey), { status: 200, cors: "*", body: { assignee: null, people: [], replies: {} } });
 
   await assign({ assigneeId: contactId });
-  assert.deepEqual((await ask(contactKey)).body, {
-    assignee: { name: "Alex Doe", avatarPath: null },
-  });
+  const assigned = (await ask(contactKey)).body as { assignee: unknown };
+  assert.deepEqual(assigned.assignee, { name: "Alex Doe", avatarPath: null });
   assert.equal((await ask(randomUUID())).status, 404);
 
+  // A personal photo alone is enough for a photo link, without exposing the id.
+  process.env.AVATAR_URL_SIGNING_SECRET ??= "integration-secret";
+  await db.update(contacts).set({ avatarStorageKey: "x" }).where(eq(contacts.id, contactId));
+  const withPhoto = (await ask(contactKey)).body as { assignee: { avatarPath: string } };
+  assert.match(withPhoto.assignee.avatarPath, /^\/api\/v1\/public\/chat\/assignee-photo\//);
+  assert.ok(!withPhoto.assignee.avatarPath.includes(contactId));
+
+  // Replies keep the person assigned when they were sent, also after a later sync.
+  const summary = (id: string, isPrivate = false) => ({
+    id,
+    conversationId: String(number),
+    content: "hi",
+    contentType: "text",
+    messageType: "outgoing" as const,
+    private: isPrivate,
+    senderName: "API account",
+    createdAt: new Date().toISOString(),
+  });
+  const note = `${number}2`;
+  const options = { senderContactId: contactId };
+  await createChatMessage(workspaceId, conversationId, { content: "hi", private: false });
+  await upsertMessageFromChatwoot(workspaceId, conversationId, summary(reply));
+  await upsertMessageFromChatwoot(workspaceId, conversationId, summary(note, true), options);
+  await assign({ assigneeId: null });
+  const afterwards = (await ask(contactKey)).body as Record<string, unknown>;
+  assert.equal(afterwards.assignee, null);
+  assert.deepEqual(afterwards.replies, { [reply]: 0 });
+  await assign({ assigneeId: contactId });
+
   await db.update(contacts).set({ deletedAt: new Date() }).where(eq(contacts.id, contactId));
-  assert.deepEqual((await ask(contactKey)).body, { assignee: null });
+  assert.deepEqual((await ask(contactKey)).body, { assignee: null, people: [], replies: {} });
 
   // The exemption covers only the visitor routes.
   assert.equal((await app.request("/api/v1/chat/conversations")).status, 401);

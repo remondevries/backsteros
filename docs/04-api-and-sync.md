@@ -328,10 +328,11 @@ proves ownership with their Chatwoot contact key, which core checks with Chatwoo
 
 | Route | Returns |
 | --- | --- |
-| `POST /api/v1/public/chat/assignee` | `{ assignee: { name, avatarPath } \| null }` |
-| `GET /api/v1/public/chat/assignee-photo/:token` | Portal photo, encrypted link valid for at most 1 hour |
+| `POST /api/v1/public/chat/assignee` | `{ assignee: { name, avatarPath } \| null, people: [{ name, avatarPath }], replies: { [messageId]: index in people } }` |
+| `GET /api/v1/public/chat/assignee-photo/:token` | Portal photo, else the personal contact photo (allowed in chat only); encrypted link valid for at most 1 hour |
 
 - Body (JSON, sent as `text/plain` to avoid a CORS preflight): `{ inbox, contactKey, conversationId }`.
+- `replies` names the assignee at the moment each reply was sent (`chat_messages.sender_contact_id`). Replies without one keep the Chatwoot sender.
 - A wrong key and an unknown chat both return the same 404. Never add ids, email or phone to the response.
 - Limits: 30 requests/min per chat, 120 ownership checks/min to Chatwoot, and a separate `public-chat` bucket on the agents door.
 - `avatarPath` is relative to the host the caller used. Photos need `AVATAR_URL_SIGNING_SECRET`; without it the widget shows initials.

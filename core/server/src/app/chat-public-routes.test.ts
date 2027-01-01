@@ -32,6 +32,7 @@ function setup(options: { assignee?: Candidate["assignee"]; inboxId?: number; do
       options.assignee === undefined
         ? { contactId: "contact-secret-id", name: "Alex Doe", hasPhoto: true }
         : options.assignee,
+    senders: [] as import("../services/chat-public-assignee.js").ChatReplySender[],
   };
   const app = new Hono();
   registerChatPublicRoutes(app, {
@@ -39,8 +40,9 @@ function setup(options: { assignee?: Candidate["assignee"]; inboxId?: number; do
       service.resolveChatAssignee(request, {
         findCandidates: async (id) =>
           id === 7 || id === 8
-            ? [{ workspaceId: "ws-secret", inboxId: "3", chatwootBaseUrl: "https://cw.test/", assignee: state.assignee }]
+            ? [{ workspaceId: "ws-secret", conversationRowId: "row", inboxId: "3", chatwootBaseUrl: "https://cw.test/", assignee: state.assignee }]
             : [],
+        listSenders: async () => state.senders,
         fetch: (async (input: unknown) => {
           const url = String(input);
           chatwootCalls.push(url);
@@ -115,9 +117,9 @@ test("same chat number in a different Chatwoot inbox is refused", async () => {
 test("assignment changes show on the next check without asking Chatwoot again", async () => {
   const { ask, chatwootCalls, state } = setup({ assignee: null });
   const body = { inbox: INBOX, contactKey: OWNER, conversationId: 7 };
-  assert.deepEqual(await (await ask(body)).json(), { assignee: null });
+  assert.deepEqual(await (await ask(body)).json(), { assignee: null, people: [], replies: {} });
   state.assignee = { contactId: "c2", name: "Sam", hasPhoto: false };
-  assert.deepEqual(await (await ask(body)).json(), { assignee: { name: "Sam", avatarPath: null } });
+  assert.deepEqual(await (await ask(body)).json(), { assignee: { name: "Sam", avatarPath: null }, people: [], replies: {} });
   assert.equal(chatwootCalls.length, 1);
 });
 
@@ -156,4 +158,42 @@ test("photo links expire, stay stable between checks, and cannot be altered", as
   assert.equal(readChatAssigneePhotoToken(raw.toString("base64url"), "s", now), null);
   assert.doesNotMatch(Buffer.from(token, "base64url").toString("latin1"), /contact-secret/);
   assert.equal((await setup().app.request("/api/v1/public/chat/assignee-photo/garbage")).status, 404);
+});
+
+test("the personal photo is used only when there is no portal photo", async () => {
+  const ask = async (available: string[]) => {
+    const asked: string[] = [];
+    const app = new Hono();
+    registerChatPublicRoutes(app, {
+      resolveChatAssignee: service.resolveChatAssignee,
+      getAvatar: (async (_ws: string, type: string) => {
+        asked.push(type);
+        return available.includes(type)
+          ? { row: { contentType: "image/png" }, bytes: Buffer.from([0x89, 0x50, 0x4e, 0x47]) }
+          : null;
+      }) as never,
+    });
+    const token = createChatAssigneePhotoToken({ workspaceId: "ws", contactId: "c" }, "test-secret");
+    const res = await app.request(`/api/v1/public/chat/assignee-photo/${token}`);
+    return { status: res.status, asked };
+  };
+  assert.deepEqual(await ask(["avatar_portal", "contact"]), { status: 200, asked: ["avatar_portal"] });
+  assert.deepEqual(await ask(["contact"]), { status: 200, asked: ["avatar_portal", "contact"] });
+  assert.equal((await ask([])).status, 404);
+});
+
+test("replies list who sent them, once per person and without ids", async () => {
+  const { ask, state } = setup({ assignee: null });
+  const alex = { contactId: "contact-secret-id", name: "Alex Doe", hasPhoto: true };
+  const sam = { contactId: "other-secret-id", name: "Sam", hasPhoto: false };
+  state.senders = [
+    { messageId: "12", person: sam },
+    { messageId: "11", person: alex },
+    { messageId: "10", person: alex },
+  ];
+  const text = await (await ask({ inbox: INBOX, contactKey: OWNER, conversationId: 7 })).text();
+  assert.doesNotMatch(text, /secret/);
+  const body = JSON.parse(text);
+  assert.deepEqual(body.people.map((p: { name: string }) => p.name), ["Sam", "Alex Doe"]);
+  assert.deepEqual(body.replies, { 12: 0, 11: 1, 10: 1 });
 });

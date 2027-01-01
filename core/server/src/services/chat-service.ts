@@ -390,7 +390,13 @@ export async function upsertMessageFromChatwoot(
   workspaceId: string,
   conversationId: string,
   summary: ChatwootMessageSummary,
+  /** Omit when unknown (webhook, sync), so a stored sender is kept. */
+  options?: { senderContactId?: string | null },
 ): Promise<{ message: DbChatMessage; created: boolean }> {
+  const sender =
+    options?.senderContactId === undefined
+      ? {}
+      : { senderContactId: options.senderContactId };
   const [existing] = await db
     .select()
     .from(chatMessages)
@@ -415,6 +421,7 @@ export async function upsertMessageFromChatwoot(
         contentType: summary.contentType,
         direction,
         senderName: summary.senderName,
+        ...sender,
         private: summary.private,
         updatedAt: new Date(),
       })
@@ -436,6 +443,7 @@ export async function upsertMessageFromChatwoot(
       content: summary.content,
       contentType: summary.contentType,
       senderName: summary.senderName,
+      ...sender,
       private: summary.private,
       createdAt: Number.isNaN(createdAt.getTime()) ? new Date() : createdAt,
       updatedAt: new Date(),
@@ -540,6 +548,7 @@ export type CreateChatMessageDeps = {
   ) => Promise<{
     id: string;
     externalId: string;
+    assigneeId?: string | null;
   } | null>;
   upsertMessageFromChatwoot: typeof upsertMessageFromChatwoot;
   touchConversation: (
@@ -561,6 +570,7 @@ const defaultCreateChatMessageDeps: CreateChatMessageDeps = {
       .select({
         id: chatConversations.id,
         externalId: chatConversations.externalId,
+        assigneeId: chatConversations.assigneeId,
       })
       .from(chatConversations)
       .where(
@@ -613,6 +623,7 @@ export async function createChatMessage(
     workspaceId,
     conversation.id,
     remote,
+    { senderContactId: conversation.assigneeId ?? null },
   );
   await deps.touchConversation(conversation.id, {
     lastMessagePreview: remote.content.slice(0, 280),
