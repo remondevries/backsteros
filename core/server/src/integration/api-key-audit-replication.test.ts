@@ -8,12 +8,17 @@ import { db, sqlClient } from "../db/index.js";
 import {
   apiKeyAuditLogs,
   apiKeys,
+  replicationDeadLetters,
   users,
   workspaces,
 } from "../db/schema.js";
-import { applyRemoteChanges } from "../services/core-replication/apply.js";
+import {
+  applyRemoteChanges,
+  applyReplicationRow,
+} from "../services/core-replication/apply.js";
 import { countLocalChangesSince } from "../services/core-replication/fetch.js";
 import { REPLICATED_TABLES } from "../services/core-replication/constants.js";
+import { retryReplicationDeadLetterById } from "../services/core-replication/dead-letters.js";
 import { getTableSpec } from "../services/core-replication/tables.js";
 
 const id = (prefix: string) => `${prefix}-${randomUUID()}`;
@@ -153,6 +158,40 @@ test("api_key_audit_logs waits for missing api_key (dead letter, no nulled FK)",
   assert.equal(lagging.skipped, 0);
   assert.equal(lagging.failed.length, 1);
   assert.match(lagging.failed[0]!.message, /not present yet/);
+
+  // Cloud refuses keys made on a local core, so there the row is not waited for
+  // and retrying its earlier failure closes it.
+  const [letter] = await db
+    .select()
+    .from(replicationDeadLetters)
+    .where(eq(replicationDeadLetters.rowId, auditId));
+  assert.ok(letter);
+  context.after(() =>
+    db.delete(replicationDeadLetters).where(eq(replicationDeadLetters.rowId, auditId)),
+  );
+  const cloudEnv = {
+    CORE_REPLICATION_ROLE: "cloud",
+    CORE_REPLICATION_PEER_URL: "http://127.0.0.1:9",
+    CORE_REPLICATION_SECRET: "test-secret",
+  };
+  const before = Object.keys(cloudEnv).map((name) => [name, process.env[name]] as const);
+  Object.assign(process.env, cloudEnv);
+  try {
+    const onCloud = await applyRemoteChanges("api_key_audit_logs", [
+      { table: "api_key_audit_logs", row },
+    ]);
+    assert.equal(onCloud.skipped, 1);
+    assert.equal(onCloud.failed.length, 0);
+    assert.deepEqual(
+      await retryReplicationDeadLetterById(letter.id, applyReplicationRow),
+      { status: "resolved" },
+    );
+  } finally {
+    for (const [name, value] of before) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
 
   const [absent] = await db
     .select()

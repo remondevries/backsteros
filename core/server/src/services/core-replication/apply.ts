@@ -999,9 +999,12 @@ async function applyEntityCounterRow(
  * If `api_key_id` is set but the key row is not local yet, throw so the page
  * records a dead letter and retries later — do not insert with a nulled FK
  * (that permanently loses the link once the cursor advances).
+ * On cloud the key is never late: keys made on a local core are refused there
+ * (see applyApiKeyRow), so their log rows are skipped instead of retried.
  */
 async function applyApiKeyAuditLogRow(
   row: ReplicationRow,
+  localRole: CoreReplicationRole,
 ): Promise<"applied" | "skipped"> {
   if (!(await tableExists("api_key_audit_logs"))) {
     return "skipped";
@@ -1029,6 +1032,9 @@ async function applyApiKeyAuditLogRow(
       .from(apiKeys)
       .where(eq(apiKeys.id, apiKeyId))
       .limit(1);
+    if (localRole === "cloud" && shouldSkipUnknownCloudApiKeyFromLocal(key)) {
+      return "skipped";
+    }
     if (!key) {
       throw new Error(
         `api_key_audit_logs ${id}: api_key_id ${apiKeyId} not present yet`,
@@ -1433,7 +1439,7 @@ export async function applyReplicationRow(
     case "api_keys":
       return applyApiKeyRow(row, localRole);
     case "api_key_audit_logs":
-      return applyApiKeyAuditLogRow(row);
+      return applyApiKeyAuditLogRow(row, localRole);
     case "workspace_integration_secrets":
       return applyIntegrationSecretsRow(spec, row, localRole);
     default: {
