@@ -7,6 +7,7 @@ import {
   maxCursor,
   toIso,
 } from "./cursor-order.js";
+import { createTableExistsCache } from "./table-exists-cache.js";
 
 export type ReplicationCursorDirection = "pull" | "push";
 export { compareCursor, maxCursor, toIso };
@@ -25,7 +26,7 @@ type CursorRow = {
   row_id: string;
 };
 
-export async function tableExists(tableName: string): Promise<boolean> {
+export const tableExists = createTableExistsCache(async (tableName) => {
   const rows = await sqlClient<{ exists: boolean }[]>`
     SELECT EXISTS (
       SELECT 1
@@ -35,7 +36,7 @@ export async function tableExists(tableName: string): Promise<boolean> {
     ) AS exists
   `;
   return Boolean(rows[0]?.exists);
-}
+});
 
 /**
  * Array columns of a public table → element type (`allowed_domains` → `text`).
