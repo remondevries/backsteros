@@ -147,6 +147,8 @@ export const workspaceIntegrationSecrets = pgTable(
     /** BinaryCocoa time tracking (Kimai): server origin and personal API token. */
     binarycocoaBaseUrl: text("binarycocoa_base_url"),
     binarycocoaApiToken: text("binarycocoa_api_token"),
+    /** Activity for calendar events without a label of their own. */
+    binarycocoaMeetingActivityId: text("binarycocoa_meeting_activity_id"),
     /** Chatwoot (website chat) — agent inbox for Communication → Chat. */
     chatwootBaseUrl: text("chatwoot_base_url"),
     chatwootAccountId: text("chatwoot_account_id"),
@@ -2041,6 +2043,23 @@ export const timeEntrySyncs = pgTable(
     index("time_entry_syncs_project_idx").on(table.workspaceId, table.projectId),
   ],
 );
+
+/**
+ * The time entry of a calendar event on a project, and the event values it was
+ * last set to. Empty times: the event does not count. Written by cloud-core only.
+ */
+export const meetingTimeEntries = pgTable("meeting_time_entries", {
+  meetingId: text("meeting_id").primaryKey(),
+  workspaceId: text("workspace_id")
+    .notNull()
+    .references(() => workspaces.id, { onDelete: "cascade" }),
+  timeEntryId: text("time_entry_id").notNull(),
+  projectId: text("project_id"),
+  startAt: timestamp("start_at", { withTimezone: true }),
+  endAt: timestamp("end_at", { withTimezone: true }),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
 
 /**
  * Durable auto-review webhook outbox (OS-92). Twin-replicated between cores;

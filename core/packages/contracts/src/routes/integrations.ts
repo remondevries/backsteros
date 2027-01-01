@@ -339,7 +339,7 @@ export const integrationsRoutes: AppRouter = c.router({
       401: errorSchema,
       403: errorSchema,
     },
-    summary: "Update BinaryCocoa (Kimai) server URL and API token",
+    summary: "Update BinaryCocoa (Kimai) server URL, API token and event activity",
   },
   testBinarycocoaConnection: {
     method: "GET",

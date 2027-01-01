@@ -62,6 +62,7 @@ test("BinaryCocoa settings save the connection and never return the token", asyn
     apiTokenConfigured: false,
     apiTokenPreview: null,
     connected: false,
+    meetingActivityId: null,
   });
 
   const saved = await send("", {
@@ -74,6 +75,7 @@ test("BinaryCocoa settings save the connection and never return the token", asyn
     apiTokenConfigured: true,
     apiTokenPreview: "••••…2345",
     connected: true,
+    meetingActivityId: null,
   });
 
   const refused = await send("", { baseUrl: "http://time.example.com" });

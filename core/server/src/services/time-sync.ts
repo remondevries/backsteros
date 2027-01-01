@@ -24,7 +24,10 @@ import {
   KimaiClient,
   type KimaiTimesheetInput,
 } from "../lib/kimai-client.js";
-import { getBinarycocoaCredentials } from "./binarycocoa-settings.js";
+import {
+  getBinarycocoaCredentials,
+  getBinarycocoaSettings,
+} from "./binarycocoa-settings.js";
 import { createPeriodicSync } from "./integration-sync/periodic-sync.js";
 import { normalizeTaskLabelIds } from "./task-labels.js";
 
@@ -64,7 +67,23 @@ const removedAfterSending = and(
   isNotNull(timeEntrySyncs.externalId),
 );
 
-const pending = or(removedAfterSending, and(linkedEntry, notSentYet));
+/**
+ * Moved to a project that sends nothing: the hours leave the old one. Turning
+ * time sync off on a project moves no entries, so what was sent stays there.
+ */
+const movedAfterSending = and(
+  isNull(timeEntries.deletedAt),
+  isNotNull(timeEntrySyncs.externalId),
+  isNotNull(projects.id),
+  isNull(projects.timeSyncProvider),
+  sql`${timeEntrySyncs.projectId} <> ${timeEntries.projectId}`,
+);
+
+const pending = or(
+  removedAfterSending,
+  movedAfterSending,
+  and(linkedEntry, notSentYet),
+);
 
 /**
  * Kimai refuses an end time in the future, which an edited entry can have.
@@ -132,7 +151,8 @@ class NoActivityError extends Error {}
 
 /**
  * The activity linked to the entry's work: the first label of the task or
- * meeting that has one, itself or on a parent label, else the project's.
+ * meeting that has one, itself or on a parent label. Then the activity set for
+ * calendar events, and last the project's labels.
  */
 async function resolveActivityId({ entry, project }: PendingEntry): Promise<number> {
   let ownLabelIds: string[] = [];
@@ -160,15 +180,25 @@ async function resolveActivityId({ entry, project }: PendingEntry): Promise<numb
         )
     ).map((label) => [label.id, label]),
   );
-  for (const labelId of [...ownLabelIds, ...normalizeTaskLabelIds(project?.labelIds)]) {
-    const seen = new Set<string>();
-    let label = labels.get(labelId);
-    while (label && !seen.has(label.id)) {
-      if (label.activityId) return Number(label.activityId);
-      seen.add(label.id);
-      label = label.parentId ? labels.get(label.parentId) : undefined;
+  const activityOf = (labelIds: string[]): string | null => {
+    for (const labelId of labelIds) {
+      const seen = new Set<string>();
+      let label = labels.get(labelId);
+      while (label && !seen.has(label.id)) {
+        if (label.activityId) return label.activityId;
+        seen.add(label.id);
+        label = label.parentId ? labels.get(label.parentId) : undefined;
+      }
     }
-  }
+    return null;
+  };
+  const activityId =
+    activityOf(ownLabelIds) ??
+    (entry.entityType === "meeting"
+      ? (await getBinarycocoaSettings(entry.workspaceId)).meetingActivityId
+      : null) ??
+    activityOf(normalizeTaskLabelIds(project?.labelIds));
+  if (activityId) return Number(activityId);
   const own = ownLabelIds.map((id) => labels.get(id)?.name).find(Boolean);
   throw new NoActivityError(
     own
@@ -205,7 +235,7 @@ async function sendEntry(client: KimaiClient, item: PendingEntry): Promise<void>
     lastError: null,
   };
 
-  if (entry.deletedAt) {
+  if (entry.deletedAt || !project?.timeSyncProvider) {
     if (sync?.externalId) await client.deleteTimesheet(sync.externalId);
     await remember(item, { ...done, externalId: null });
     return;

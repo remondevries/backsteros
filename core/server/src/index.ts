@@ -23,6 +23,7 @@ import { startBunqPaymentSweeper } from "./services/bunq-payment-proposals.js";
 import { startFirmChatHandoffSweeper } from "./services/firm-chat-handoffs.js";
 import { startBunqTransactionSyncScheduler } from "./services/finance/bunq-transaction-sync-scheduler.js";
 import { startMoneybirdTransactionSyncScheduler } from "./services/finance/moneybird-transaction-sync-scheduler.js";
+import { meetingTimeSync } from "./services/meeting-time-entries.js";
 import { timeEntryPush } from "./services/time-sync.js";
 import { startGoogleCalendarSyncScheduler } from "./services/google-calendar-sync-scheduler.js";
 import { startSyncEventsRetentionPruner } from "./services/sync/sync-events-retention.js";
@@ -128,6 +129,7 @@ serve(
       });
     startMoneybirdTransactionSyncScheduler();
     startGoogleCalendarSyncScheduler();
+    meetingTimeSync.start();
     timeEntryPush.start();
   },
 );

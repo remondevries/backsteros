@@ -540,6 +540,8 @@ export const binarycocoaSettingsSchema = z.object({
   apiTokenPreview: z.string().nullable(),
   /** True when both the server URL and a token are saved. */
   connected: z.boolean(),
+  /** Activity for calendar events without a label of their own. */
+  meetingActivityId: z.string().nullable(),
 });
 
 export const updateBinarycocoaSettingsSchema = z.object({
@@ -547,6 +549,8 @@ export const updateBinarycocoaSettingsSchema = z.object({
   baseUrl: z.string().optional(),
   /** Personal API token; empty string clears. Omit to leave unchanged. */
   apiToken: z.string().optional(),
+  /** Activity id for calendar events; null clears. Omit to leave unchanged. */
+  meetingActivityId: z.string().regex(/^\d{1,18}$/).nullable().optional(),
 });
 
 export const binarycocoaTestConnectionResultSchema = z.object({

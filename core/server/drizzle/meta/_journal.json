@@ -1877,6 +1877,20 @@
       "when": 1796879000000,
       "tag": "0266_chat_message_sender_contact",
       "breakpoints": true
+    },
+    {
+      "idx": 268,
+      "version": "7",
+      "when": 1796880000000,
+      "tag": "0267_meeting_time_entries",
+      "breakpoints": true
+    },
+    {
+      "idx": 269,
+      "version": "7",
+      "when": 1796881000000,
+      "tag": "0268_binarycocoa_meeting_activity",
+      "breakpoints": true
     }
   ]
 }

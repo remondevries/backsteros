@@ -514,16 +514,29 @@ Do not also post timer events for the same work. `POST
 for older clients; it starts or stops the task's one running entry. A stop with
 nothing running adds no time.
 
+### Calendar events as tracked time
+
+A Google Calendar event whose meeting has a project gets one time entry
+(`entityType: meeting`) once it is over. Cloud-core compares events and entries
+every minute: a new time or project on the event updates that same entry, and
+deleting the event, declining it or clearing its project removes it. An entry
+adjusted or deleted by hand stays that way until the event itself changes.
+All-day events, and events with time already tracked on them, are skipped.
+Events that ended before 1 January 2027 have `source: import` and are never sent
+to an outside tracker.
+
 ### Time sync (BinaryCocoa / Kimai)
 
 A project with `timeSyncProvider` and `timeSyncProjectId` set sends its finished
 time entries of a minute or longer to that tracker. The activity comes from the
-label: the first label of the task (or meeting), then of the project, that has
-`timeSyncActivityId` itself or on a parent label. Without one the entry waits.
+label: the first label of the task (or meeting) that has `timeSyncActivityId`
+itself or on a parent label. Calendar events without one use `meetingActivityId`
+from `PATCH /api/v1/settings/binarycocoa`; last come the project's labels. Without one the entry waits.
 Set it with `PATCH /api/v1/task-labels/{id}`.
 Choices come from `GET /api/v1/settings/binarycocoa/time-sync-options`; progress
 from `GET /api/v1/projects/{id}/time-sync`. Cloud-core sends once a minute;
-edits and deletes follow. Entries from before the project was linked and
+edits and deletes follow, and an entry moved to a project without time sync is
+removed there. Entries from before the project was linked and
 total corrections (`source: adjustment`) are never sent.
 
 ### Task agent factory (removed)
