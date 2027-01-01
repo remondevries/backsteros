@@ -14,7 +14,7 @@ import {
   workspaceIntegrationSecrets,
   workspaces,
 } from "../db/schema.js";
-import { updateBinarycocoaSettings } from "../services/binarycocoa-settings.js";
+import { updateGoogleCalendarSettings } from "../services/google-calendar-settings.js";
 import { syncMeetingTimeEntries } from "../services/meeting-time-entries.js";
 import * as taskLabelService from "../services/task-labels.js";
 import * as projectService from "../services/tasks-projects.js";
@@ -189,7 +189,7 @@ test("events that should not count are skipped, and copies count once", async (c
   assert.deepEqual(counted.sort(), [0, 1]);
 });
 
-test("events use the activity from settings unless they have their own label", async (context) => {
+test("events use the label from settings unless they have their own", async (context) => {
   const { workspaceId, projectId, addEvent, sync } = await seed(context);
   await db.insert(workspaceIntegrationSecrets).values({
     workspaceId,
@@ -209,8 +209,11 @@ test("events use the activity from settings unless they have their own label", a
   });
   await db.update(projects).set({ labelIds: [work] }).where(eq(projects.id, projectId));
   const activities: number[] = [];
-  const countAndSend = async (labelIds: string[], hours: number) => {
-    await addEvent(ago(hours), ago(hours - 1), { meeting: { labelIds } });
+  const countAndSend = async (labelIds: string[], hours: number, calendarId?: string) => {
+    await addEvent(ago(hours), ago(hours - 1), {
+      meeting: { labelIds },
+      event: calendarId ? { calendarId } : {},
+    });
     await sync();
     await pushPendingTimeEntries(workspaceId, (async (input: string | URL | Request, init?: RequestInit) => {
       if (String(input).endsWith("/users/me")) {
@@ -222,15 +225,44 @@ test("events use the activity from settings unless they have their own label", a
   };
 
   await countAndSend([], 2);
-  const saved = await updateBinarycocoaSettings(workspaceId, { meetingActivityId: "4" });
-  assert.equal(saved.meetingActivityId, "4");
-  assert.equal(saved.connected, true);
+  const meetingsLabel = await addLabel("Meetings", "4");
+  const saved = await updateGoogleCalendarSettings(workspaceId, { eventLabelId: meetingsLabel });
+  assert.equal(saved.eventLabelId, meetingsLabel);
   await countAndSend([], 4);
   await countAndSend([design], 6);
   assert.deepEqual(activities, [5, 4, 12]);
 
-  const cleared = await updateBinarycocoaSettings(workspaceId, { meetingActivityId: null });
-  assert.equal(cleared.meetingActivityId, null);
+  const other = { dockOrder: [], dockHidden: ["work"] };
+  const own = { dockNames: { work: "Office" }, dockLabels: { work: design } };
+  const named = await updateGoogleCalendarSettings(workspaceId, {
+    agendaPrefs: { ...other, ...own },
+  });
+  assert.equal(named.eventLabelId, meetingsLabel);
+  // The agenda saves without names and labels; they stay until they are sent.
+  const kept = await updateGoogleCalendarSettings(workspaceId, { agendaPrefs: other });
+  assert.deepEqual(kept.agendaPrefs, { ...other, ...own });
+
+  // The label of the event's calendar goes before the general one.
+  await countAndSend([], 10, "work");
+  await countAndSend([], 12);
+  assert.deepEqual(activities.splice(3), [12, 4]);
+  const { rows } = await timeEntryService.listTimeEntries(workspaceId, {});
+  const calendarIds = await timeEntryService.meetingCalendarIds(
+    workspaceId,
+    rows.map((row) => row.entityId),
+  );
+  assert.equal([...calendarIds.values()].filter((calendarId) => calendarId === "work").length, 1);
+
+  const reset = await updateGoogleCalendarSettings(workspaceId, {
+    agendaPrefs: { ...other, dockNames: {}, dockLabels: {} },
+  });
+  assert.deepEqual(reset.agendaPrefs, other);
+
+  await assert.rejects(updateGoogleCalendarSettings(workspaceId, { eventLabelId: "unknown" }));
+  const cleared = await updateGoogleCalendarSettings(workspaceId, { eventLabelId: null });
+  assert.equal(cleared.eventLabelId, null);
+  await countAndSend([], 8);
+  assert.deepEqual(activities, [5, 4, 12, 5]);
 });
 
 test("the outside entry follows by its id, and older events are never sent", async (context) => {

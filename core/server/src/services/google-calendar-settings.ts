@@ -48,6 +48,7 @@ import { softDeleteMeetingCrmActivities } from "./crm-activities.js";
 import type { DbExecutor } from "./crm-domain/shared.js";
 import { previewCursorApiKey } from "./cursor-settings.js";
 import { createSyncGate } from "./integration-sync/sync-gate.js";
+import { assertTaskLabelIds } from "./task-labels.js";
 
 export {
   googleCalendarWebhookUrl,
@@ -89,6 +90,8 @@ type AgendaPrefs = {
   dockOrder: string[];
   dockHidden: string[];
   dockColors?: Record<string, string>;
+  dockNames?: Record<string, string>;
+  dockLabels?: Record<string, string>;
 };
 
 type SecretRow = {
@@ -100,6 +103,7 @@ type SecretRow = {
   googleCalendarAccountEmail: string | null;
   googleCalendarSelectedCalendarIds: string[] | null;
   googleCalendarAgendaPrefs: AgendaPrefs | Record<string, unknown> | null;
+  googleCalendarEventLabelId: string | null;
   googleCalendarLastSyncedAt: Date | null;
   googleCalendarWatchChannels: GoogleCalendarWatchChannel[] | null;
 };
@@ -155,6 +159,8 @@ async function getSecretRow(workspaceId: string): Promise<SecretRow | null> {
         workspaceIntegrationSecrets.googleCalendarSelectedCalendarIds,
       googleCalendarAgendaPrefs:
         workspaceIntegrationSecrets.googleCalendarAgendaPrefs,
+      googleCalendarEventLabelId:
+        workspaceIntegrationSecrets.googleCalendarEventLabelId,
       googleCalendarLastSyncedAt:
         workspaceIntegrationSecrets.googleCalendarLastSyncedAt,
       googleCalendarWatchChannels:
@@ -212,6 +218,20 @@ function selectedCalendarIds(row: SecretRow | null): string[] {
 
 const HEX_COLOR_RE = /^#[0-9A-Fa-f]{6}$/;
 
+function normalizeByCalendar(
+  raw: unknown,
+  maxLength: number,
+): Record<string, string> {
+  const values: Record<string, string> = {};
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return values;
+  for (const [key, entry] of Object.entries(raw)) {
+    const id = key.trim();
+    const value = typeof entry === "string" ? entry.trim().slice(0, maxLength) : "";
+    if (id && id.length <= 200 && value) values[id] = value;
+  }
+  return values;
+}
+
 function normalizeAgendaPrefs(raw: unknown): AgendaPrefs {
   const source =
     raw && typeof raw === "object" && !Array.isArray(raw)
@@ -244,10 +264,14 @@ function normalizeAgendaPrefs(raw: unknown): AgendaPrefs {
     if (typeof value !== "string" || !HEX_COLOR_RE.test(value)) continue;
     dockColors[id] = value;
   }
+  const dockNames = normalizeByCalendar(source.dockNames, 100);
+  const dockLabels = normalizeByCalendar(source.dockLabels, 200);
   return {
     dockOrder,
     dockHidden,
     ...(Object.keys(dockColors).length > 0 ? { dockColors } : {}),
+    ...(Object.keys(dockNames).length > 0 ? { dockNames } : {}),
+    ...(Object.keys(dockLabels).length > 0 ? { dockLabels } : {}),
   };
 }
 
@@ -274,6 +298,7 @@ export async function getGoogleCalendarSettings(
     accountEmail: row?.googleCalendarAccountEmail?.trim() || null,
     selectedCalendarIds: selectedCalendarIds(row),
     agendaPrefs: normalizeAgendaPrefs(row?.googleCalendarAgendaPrefs),
+    eventLabelId: row?.googleCalendarEventLabelId ?? null,
     lastSyncedAt: row?.googleCalendarLastSyncedAt?.toISOString() ?? null,
     oauthRedirectUri: resolveGoogleCalendarOAuthRedirectUri(requestOrigin),
     pushEnabled: Boolean(webhookUrl && activeChannels.length > 0),
@@ -320,7 +345,15 @@ export async function updateGoogleCalendarSettings(
     nextSelected = patch.selectedCalendarIds.map((id) => id.trim()).filter(Boolean);
   }
   if (patch.agendaPrefs !== undefined) {
-    nextAgendaPrefs = normalizeAgendaPrefs(patch.agendaPrefs);
+    // The agenda saves without names and labels: keep the ones from settings.
+    nextAgendaPrefs = normalizeAgendaPrefs({
+      ...patch.agendaPrefs,
+      dockNames: patch.agendaPrefs.dockNames ?? nextAgendaPrefs.dockNames,
+      dockLabels: patch.agendaPrefs.dockLabels ?? nextAgendaPrefs.dockLabels,
+    });
+  }
+  if (patch.eventLabelId) {
+    await assertTaskLabelIds(workspaceId, [patch.eventLabelId]);
   }
 
   if (clearTokens && !nextRefresh) {
@@ -345,6 +378,7 @@ export async function updateGoogleCalendarSettings(
         : (current?.googleCalendarAccountEmail ?? null),
       googleCalendarSelectedCalendarIds: nextSelected,
       googleCalendarAgendaPrefs: nextAgendaPrefs,
+      googleCalendarEventLabelId: patch.eventLabelId ?? null,
       googleCalendarWatchChannels:
         clearTokens && !nextRefresh
           ? []
@@ -372,6 +406,9 @@ export async function updateGoogleCalendarSettings(
         googleCalendarSelectedCalendarIds: nextSelected,
         ...(agendaPrefsPatched
           ? { googleCalendarAgendaPrefs: nextAgendaPrefs }
+          : {}),
+        ...(patch.eventLabelId !== undefined
+          ? { googleCalendarEventLabelId: patch.eventLabelId }
           : {}),
         updatedAt: new Date(),
       },

@@ -683,13 +683,20 @@ export function registerSettingsRoutes(app: Hono) {
       );
     }
     const origin = new URL(c.req.url).origin;
-    return c.json(
-      await googleCalendarSettingsService.updateGoogleCalendarSettings(
-        auth.workspaceId,
-        parsed.data,
-        origin,
-      ),
-    );
+    try {
+      return c.json(
+        await googleCalendarSettingsService.updateGoogleCalendarSettings(
+          auth.workspaceId,
+          parsed.data,
+          origin,
+        ),
+      );
+    } catch (error) {
+      if (error instanceof Error && error.message === "TASK_LABEL_NOT_FOUND") {
+        return c.json({ error: "Label not found", code: "bad_request" }, 400);
+      }
+      throw error;
+    }
   });
   app.get("/api/v1/settings/google-calendar/test", async (c) => {
     const auth = getAuth(c);

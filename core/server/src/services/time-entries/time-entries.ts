@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gte, isNull, lte, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, isNull, lte, sql } from "drizzle-orm";
 
 import {
   OPEN_RUNNING_TIMER_WITHOUT_ENTRY_GRACE_MS,
@@ -8,6 +8,7 @@ import {
 import { db } from "../../db/index.js";
 import {
   documents,
+  externalCalendarEvents,
   meetings,
   tasks,
   timeEntries,
@@ -337,6 +338,23 @@ export async function listTimeEntries(
       ? encodeCursor(last.startedAt, last.id)
       : null;
   return { rows: page, nextCursor };
+}
+
+/** The Google calendar of each meeting's event, by meeting id. */
+export async function meetingCalendarIds(
+  workspaceId: string,
+  meetingIds: string[],
+): Promise<Map<string, string>> {
+  if (meetingIds.length === 0) return new Map();
+  const rows = await db
+    .select({ id: meetings.id, calendarId: externalCalendarEvents.calendarId })
+    .from(meetings)
+    .innerJoin(
+      externalCalendarEvents,
+      eq(externalCalendarEvents.id, meetings.externalCalendarEventId),
+    )
+    .where(and(eq(meetings.workspaceId, workspaceId), inArray(meetings.id, meetingIds)));
+  return new Map(rows.map((row) => [row.id, row.calendarId]));
 }
 
 export async function startOpenTimeEntry(

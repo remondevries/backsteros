@@ -540,8 +540,6 @@ export const binarycocoaSettingsSchema = z.object({
   apiTokenPreview: z.string().nullable(),
   /** True when both the server URL and a token are saved. */
   connected: z.boolean(),
-  /** Activity for calendar events without a label of their own. */
-  meetingActivityId: z.string().nullable(),
 });
 
 export const updateBinarycocoaSettingsSchema = z.object({
@@ -549,8 +547,6 @@ export const updateBinarycocoaSettingsSchema = z.object({
   baseUrl: z.string().optional(),
   /** Personal API token; empty string clears. Omit to leave unchanged. */
   apiToken: z.string().optional(),
-  /** Activity id for calendar events; null clears. Omit to leave unchanged. */
-  meetingActivityId: z.string().regex(/^\d{1,18}$/).nullable().optional(),
 });
 
 export const binarycocoaTestConnectionResultSchema = z.object({
@@ -834,6 +830,14 @@ export const googleCalendarAgendaPrefsSchema = z.object({
       z.string().regex(/^#[0-9A-Fa-f]{6}$/),
     )
     .optional(),
+  /** Own names by calendar id. Left out of an update: the saved names stay. */
+  dockNames: z
+    .record(z.string().min(1).max(200), z.string().trim().min(1).max(100))
+    .optional(),
+  /** Event label by calendar id; goes before `eventLabelId`. Kept when left out. */
+  dockLabels: z
+    .record(z.string().min(1).max(200), z.string().min(1).max(200))
+    .optional(),
 });
 
 /** Google Calendar integration (OAuth + read-only event sync — ADR-037). */
@@ -846,6 +850,8 @@ export const googleCalendarSettingsSchema = z.object({
   selectedCalendarIds: z.array(z.string()),
   /** Firm dock order / hidden / colors (always normalized on GET). */
   agendaPrefs: googleCalendarAgendaPrefsSchema,
+  /** Label for the tracked time of events without a label of their own. */
+  eventLabelId: z.string().nullable(),
   lastSyncedAt: z.string().datetime().nullable(),
   /** Redirect URI to register on the Google Cloud OAuth client. */
   oauthRedirectUri: z.string(),
@@ -867,6 +873,8 @@ export const updateGoogleCalendarSettingsSchema = z.object({
   selectedCalendarIds: z.array(z.string().min(1).max(200)).max(50).optional(),
   /** Replace-merge Firm agenda dock prefs when sent. */
   agendaPrefs: googleCalendarAgendaPrefsSchema.optional(),
+  /** Label for events without one of their own; null clears. */
+  eventLabelId: z.string().min(1).max(200).nullable().optional(),
 });
 
 export const googleCalendarTestConnectionResultSchema = z.object({

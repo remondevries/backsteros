@@ -84,8 +84,15 @@ export function registerTimeEntryRoutes(app: Hono) {
       auth.workspaceId,
       parsed.data,
     );
+    const calendarIds = await timeEntryService.meetingCalendarIds(
+      auth.workspaceId,
+      rows.filter((row) => row.entityType === "meeting").map((row) => row.entityId),
+    );
     return c.json({
-      entries: rows.map(timeEntryService.toTimeEntry),
+      entries: rows.map((row) => ({
+        ...timeEntryService.toTimeEntry(row),
+        calendarId: calendarIds.get(row.entityId),
+      })),
       nextCursor,
     });
   });

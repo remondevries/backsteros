@@ -147,8 +147,6 @@ export const workspaceIntegrationSecrets = pgTable(
     /** BinaryCocoa time tracking (Kimai): server origin and personal API token. */
     binarycocoaBaseUrl: text("binarycocoa_base_url"),
     binarycocoaApiToken: text("binarycocoa_api_token"),
-    /** Activity for calendar events without a label of their own. */
-    binarycocoaMeetingActivityId: text("binarycocoa_meeting_activity_id"),
     /** Chatwoot (website chat) — agent inbox for Communication → Chat. */
     chatwootBaseUrl: text("chatwoot_base_url"),
     chatwootAccountId: text("chatwoot_account_id"),
@@ -224,15 +222,19 @@ export const workspaceIntegrationSecrets = pgTable(
       .$type<string[]>()
       .notNull()
       .default(sql`'[]'::jsonb`),
-    /** Firm agenda dock prefs (order / hidden / colors) — UI only. */
+    /** Firm agenda dock prefs (order / hidden / colors / names) and event labels per calendar. */
     googleCalendarAgendaPrefs: jsonb("google_calendar_agenda_prefs")
       .$type<{
         dockOrder?: string[];
         dockHidden?: string[];
         dockColors?: Record<string, string>;
+        dockNames?: Record<string, string>;
+        dockLabels?: Record<string, string>;
       }>()
       .notNull()
       .default(sql`'{}'::jsonb`),
+    /** Label (`task_labels.id`) for events without one of their own. */
+    googleCalendarEventLabelId: text("google_calendar_event_label_id"),
     googleCalendarLastSyncedAt: timestamp("google_calendar_last_synced_at", {
       withTimezone: true,
     }),

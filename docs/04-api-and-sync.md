@@ -530,8 +530,10 @@ to an outside tracker.
 A project with `timeSyncProvider` and `timeSyncProjectId` set sends its finished
 time entries of a minute or longer to that tracker. The activity comes from the
 label: the first label of the task (or meeting) that has `timeSyncActivityId`
-itself or on a parent label. Calendar events without one use `meetingActivityId`
-from `PATCH /api/v1/settings/binarycocoa`; last come the project's labels. Without one the entry waits.
+itself or on a parent label. Calendar events without one use the
+label of their calendar (`agendaPrefs.dockLabels`), then the general one
+(`eventLabelId`), both set with `PATCH /api/v1/settings/google-calendar`; last
+come the project's labels. Without one the entry waits.
 Set it with `PATCH /api/v1/task-labels/{id}`.
 Choices come from `GET /api/v1/settings/binarycocoa/time-sync-options`; progress
 from `GET /api/v1/projects/{id}/time-sync`. Cloud-core sends once a minute;

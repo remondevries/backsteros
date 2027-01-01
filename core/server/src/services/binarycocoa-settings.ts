@@ -27,7 +27,6 @@ async function readConnection(workspaceId: string) {
     .select({
       baseUrl: workspaceIntegrationSecrets.binarycocoaBaseUrl,
       apiToken: workspaceIntegrationSecrets.binarycocoaApiToken,
-      meetingActivityId: workspaceIntegrationSecrets.binarycocoaMeetingActivityId,
     })
     .from(workspaceIntegrationSecrets)
     .where(eq(workspaceIntegrationSecrets.workspaceId, workspaceId))
@@ -35,7 +34,6 @@ async function readConnection(workspaceId: string) {
   return {
     baseUrl: row?.baseUrl ?? null,
     apiToken: row?.apiToken ?? null,
-    meetingActivityId: row?.meetingActivityId ?? null,
   };
 }
 
@@ -50,13 +48,12 @@ export async function getBinarycocoaCredentials(
 export async function getBinarycocoaSettings(
   workspaceId: string,
 ): Promise<BinarycocoaSettings> {
-  const { baseUrl, apiToken, meetingActivityId } = await readConnection(workspaceId);
+  const { baseUrl, apiToken } = await readConnection(workspaceId);
   return {
     baseUrl,
     apiTokenConfigured: Boolean(apiToken),
     apiTokenPreview: apiToken ? previewSecret(apiToken) : null,
     connected: Boolean(baseUrl && apiToken),
-    meetingActivityId,
   };
 }
 
@@ -67,7 +64,6 @@ export async function updateBinarycocoaSettings(
   const changes: {
     binarycocoaBaseUrl?: string | null;
     binarycocoaApiToken?: string | null;
-    binarycocoaMeetingActivityId?: string | null;
   } = {};
   if (patch.baseUrl !== undefined) {
     const baseUrl = patch.baseUrl.trim()
@@ -82,9 +78,6 @@ export async function updateBinarycocoaSettings(
   }
   if (patch.apiToken !== undefined) {
     changes.binarycocoaApiToken = patch.apiToken.trim() || null;
-  }
-  if (patch.meetingActivityId !== undefined) {
-    changes.binarycocoaMeetingActivityId = patch.meetingActivityId;
   }
 
   if (Object.keys(changes).length > 0) {

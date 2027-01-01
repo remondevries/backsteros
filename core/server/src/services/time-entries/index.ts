@@ -11,6 +11,7 @@ export {
   findOpenTimeEntry,
   getTimeEntry,
   listTimeEntries,
+  meetingCalendarIds,
   resolveEntityContext,
   resolveOpenEntrySessionSeconds,
   sessionShareFromEntityTotal,

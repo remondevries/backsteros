@@ -31,6 +31,8 @@ export const timeEntrySchema = z.object({
   projectId: z.string().nullable(),
   organizationId: z.string().nullable(),
   labelIds: z.array(z.string()).default([]),
+  /** List only: the Google calendar of a meeting's event. */
+  calendarId: z.string().optional(),
   legacyStartActivityId: z.string().nullable().optional(),
   createdAt: isoDateSchema,
   updatedAt: isoDateSchema,

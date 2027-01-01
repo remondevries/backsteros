@@ -18,18 +18,17 @@ import {
   tasks,
   timeEntries,
   timeEntrySyncs,
+  workspaceIntegrationSecrets,
 } from "../db/schema.js";
 import {
   KimaiApiError,
   KimaiClient,
   type KimaiTimesheetInput,
 } from "../lib/kimai-client.js";
-import {
-  getBinarycocoaCredentials,
-  getBinarycocoaSettings,
-} from "./binarycocoa-settings.js";
+import { getBinarycocoaCredentials } from "./binarycocoa-settings.js";
 import { createPeriodicSync } from "./integration-sync/periodic-sync.js";
 import { normalizeTaskLabelIds } from "./task-labels.js";
+import { meetingCalendarIds } from "./time-entries/index.js";
 
 const PROVIDER = "binarycocoa";
 /** Kimai counts in minutes; anything shorter is an accidental click. */
@@ -149,10 +148,25 @@ async function describeEntry({ entry, project }: PendingEntry): Promise<string> 
 
 class NoActivityError extends Error {}
 
+/** Labels for an event without one of its own: its calendar's, then the general one. */
+async function eventLabelIds(workspaceId: string, meetingId: string): Promise<string[]> {
+  const [row] = await db
+    .select({
+      prefs: workspaceIntegrationSecrets.googleCalendarAgendaPrefs,
+      labelId: workspaceIntegrationSecrets.googleCalendarEventLabelId,
+    })
+    .from(workspaceIntegrationSecrets)
+    .where(eq(workspaceIntegrationSecrets.workspaceId, workspaceId))
+    .limit(1);
+  const calendarId = (await meetingCalendarIds(workspaceId, [meetingId])).get(meetingId);
+  const calendarLabelId = calendarId ? row?.prefs?.dockLabels?.[calendarId] : null;
+  return [calendarLabelId, row?.labelId].filter((id) => id != null);
+}
+
 /**
  * The activity linked to the entry's work: the first label of the task or
- * meeting that has one, itself or on a parent label. Then the activity set for
- * calendar events, and last the project's labels.
+ * meeting that has one, itself or on a parent label. Then the labels set
+ * for its calendar and for all events, and last the project's labels.
  */
 async function resolveActivityId({ entry, project }: PendingEntry): Promise<number> {
   let ownLabelIds: string[] = [];
@@ -195,7 +209,7 @@ async function resolveActivityId({ entry, project }: PendingEntry): Promise<numb
   const activityId =
     activityOf(ownLabelIds) ??
     (entry.entityType === "meeting"
-      ? (await getBinarycocoaSettings(entry.workspaceId)).meetingActivityId
+      ? activityOf(await eventLabelIds(entry.workspaceId, entry.entityId))
       : null) ??
     activityOf(normalizeTaskLabelIds(project?.labelIds));
   if (activityId) return Number(activityId);
