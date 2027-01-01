@@ -467,11 +467,19 @@ Tracked time is stored only in `time_entries`. The `timer_started` and
 shows up there by itself and follows later edits and deletes.
 
 ```
+GET    /api/v1/time-entries       → list time entries
+GET    /api/v1/time-entries/summary → summarize time entries
 POST   /api/v1/time-entries       → add time afterwards, or start a timer
 PATCH  /api/v1/time-entries/{id}
 POST   /api/v1/time-entries/{id}/stop
 DELETE /api/v1/time-entries/{id}
 ```
+
+List and summary filters: taskId, entityType, entityId, projectId,
+actorContactId, from and to (startedAt, inclusive ISO datetimes).
+taskId, projectId and actorContactId accept internal ids or human keys;
+entityId also accepts task keys. Filters combine with AND. Lists also accept
+openOnly=true (alias open=true), limit (1–200) and cursor; summaries accept groupBy.
 
 To record work that is already done, send one entry with its real times:
 

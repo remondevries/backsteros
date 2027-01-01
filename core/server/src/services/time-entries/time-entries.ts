@@ -14,6 +14,11 @@ import {
 } from "../../db/schema.js";
 import { newId } from "../../lib/crypto.js";
 import {
+  resolveContactRef,
+  resolveProjectRef,
+  resolveTaskRef,
+} from "../../lib/entity-refs.js";
+import {
   assertTaskLabelIds,
   normalizeTaskLabelIds,
   touchTaskLabelsUsed,
@@ -253,17 +258,44 @@ function decodeCursor(
   }
 }
 
+/** Resolve documented human keys; keep unresolved refs so historical ids still match. */
+async function resolveTimeEntryFilterRefs<
+  T extends ListTimeEntriesQuery | TimeEntrySummaryQuery,
+>(workspaceId: string, query: T, executor: DbExecutor): Promise<T> {
+  const resolved = { ...query };
+  const [taskId, projectId, actorContactId, entityId] = await Promise.all([
+    query.taskId ? resolveTaskRef(workspaceId, query.taskId, executor) : null,
+    query.projectId ? resolveProjectRef(workspaceId, query.projectId, executor) : null,
+    query.actorContactId
+      ? resolveContactRef(workspaceId, query.actorContactId, executor)
+      : null,
+    query.entityId && (!query.entityType || query.entityType === "task")
+      ? resolveTaskRef(workspaceId, query.entityId, executor)
+      : null,
+  ]);
+  if (taskId) resolved.taskId = taskId;
+  if (projectId) resolved.projectId = projectId;
+  if (actorContactId) resolved.actorContactId = actorContactId;
+  if (entityId) resolved.entityId = entityId;
+  return resolved;
+}
+
 export async function listTimeEntries(
   workspaceId: string,
-  query: ListTimeEntriesQuery = {},
+  inputQuery: ListTimeEntriesQuery = {},
   executor: DbExecutor = db,
 ): Promise<{ rows: TimeEntryRow[]; nextCursor: string | null }> {
+  const query = await resolveTimeEntryFilterRefs(workspaceId, inputQuery, executor);
   const limit = Math.min(200, Math.max(1, query.limit ?? 50));
   const cursor = decodeCursor(query.cursor);
   const conditions = [
     eq(timeEntries.workspaceId, workspaceId),
     isNull(timeEntries.deletedAt),
   ];
+  if (query.taskId) {
+    conditions.push(eq(timeEntries.entityType, "task"));
+    conditions.push(eq(timeEntries.entityId, query.taskId));
+  }
   if (query.entityType) {
     conditions.push(eq(timeEntries.entityType, query.entityType));
   }
@@ -1015,7 +1047,7 @@ async function trimEntityDurationToTotal(
 
 export async function summarizeTimeEntries(
   workspaceId: string,
-  query: TimeEntrySummaryQuery,
+  inputQuery: TimeEntrySummaryQuery,
   executor: DbExecutor = db,
 ): Promise<{
   groupBy: TimeEntrySummaryQuery["groupBy"];
@@ -1027,11 +1059,16 @@ export async function summarizeTimeEntries(
     entryCount: number;
   }>;
 }> {
+  const query = await resolveTimeEntryFilterRefs(workspaceId, inputQuery, executor);
   const groupBy = query.groupBy ?? "day";
   const conditions = [
     eq(timeEntries.workspaceId, workspaceId),
     isNull(timeEntries.deletedAt),
   ];
+  if (query.taskId) {
+    conditions.push(eq(timeEntries.entityType, "task"));
+    conditions.push(eq(timeEntries.entityId, query.taskId));
+  }
   if (query.entityType) {
     conditions.push(eq(timeEntries.entityType, query.entityType));
   }

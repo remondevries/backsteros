@@ -755,3 +755,79 @@ test("OS-234: every stop path saves elapsed time and attributes unassigned agent
     assert.equal(task?.trackedDurationSeconds, expected, mode);
   }
 });
+
+test("OS-235: time-entry lists and summaries honor task and combined filters", async () => {
+  const { workspaceId, taskId, secret, app } = await seed();
+  const project = (await db.select().from(projects).where(eq(projects.workspaceId, workspaceId)))[0]!;
+  const otherTaskId = id("task");
+  await db.insert(tasks).values({
+    id: otherTaskId,
+    workspaceId,
+    projectId: project.id,
+    number: 2,
+    title: "Other task",
+    status: "backlog",
+    priority: 0,
+    sortOrder: 0,
+  });
+  const contactId = id("contact");
+  await db.insert(contacts).values({
+    id: contactId,
+    workspaceId,
+    key: id("contact-key"),
+    name: "Filter contact",
+    firstName: "Filter",
+  });
+  const contact = (await db.select().from(contacts).where(eq(contacts.id, contactId)))[0]!;
+
+  const base = { workspaceId, entityType: "task", entityId: taskId, projectId: project.id, durationSeconds: 60, source: "manual" };
+  const first = id("entry");
+  const second = id("entry");
+  const other = id("entry");
+  const deleted = id("entry");
+  const document = id("entry");
+  await db.insert(timeEntries).values([
+    { ...base, id: first, actorContactId: contactId, startedAt: new Date("2027-01-01T08:00:00Z"), endedAt: new Date("2027-01-01T08:01:00Z") },
+    { ...base, id: second, durationSeconds: 0, startedAt: new Date("2027-01-01T09:00:00Z"), endedAt: null },
+    { ...base, id: other, entityId: otherTaskId, projectId: null, startedAt: new Date("2027-01-01T10:00:00Z"), endedAt: new Date("2027-01-01T10:01:00Z") },
+    { ...base, id: deleted, startedAt: new Date("2027-01-01T11:00:00Z"), endedAt: new Date("2027-01-01T11:01:00Z"), deletedAt: new Date() },
+    { ...base, id: document, entityType: "document", projectId: null, startedAt: new Date("2027-01-01T12:00:00Z"), endedAt: new Date("2027-01-01T12:01:00Z") },
+  ]);
+
+  const list = async (params: Record<string, string>) => {
+    const res = await json(app, "/api/v1/time-entries?" + new URLSearchParams(params).toString(), secret);
+    assert.equal(res.status, 200, JSON.stringify(res.body));
+    const body = res.body as { entries: { id: string }[]; nextCursor: string | null };
+    return { ids: body.entries.map((entry) => entry.id), nextCursor: body.nextCursor };
+  };
+
+  assert.deepEqual((await list({ taskId })).ids, [second, first]);
+  const taskKey = project.key + "-1";
+  assert.deepEqual((await list({ taskId: taskKey })).ids, [second, first]);
+  assert.deepEqual((await list({ taskId: otherTaskId })).ids, [other]);
+  assert.deepEqual((await list({ taskId: "unknown-task" })).ids, []);
+  assert.deepEqual((await list({ taskId, entityType: "meeting" })).ids, []);
+  assert.deepEqual((await list({ taskId, entityId: otherTaskId })).ids, []);
+  assert.deepEqual((await list({ taskId, openOnly: "true" })).ids, [second]);
+  assert.deepEqual((await list({ taskId, open: "true" })).ids, [second]);
+  assert.deepEqual((await list({ projectId: project.key })).ids, [second, first]);
+  assert.deepEqual((await list({ projectId: project.id })).ids, [second, first]);
+  assert.deepEqual((await list({ actorContactId: contact.key })).ids, [first]);
+  assert.deepEqual((await list({ entityType: "task", entityId: taskKey })).ids, [second, first]);
+  assert.deepEqual(
+    (await list({ taskId, from: "2027-01-01T07:59:00Z", to: "2027-01-01T08:01:00Z" })).ids,
+    [first],
+  );
+
+  const page = await list({ taskId, limit: "1" });
+  assert.deepEqual(page.ids, [second]);
+  assert.ok(page.nextCursor);
+  const next = await list({ taskId, limit: "1", cursor: page.nextCursor });
+  assert.deepEqual(next.ids, [first]);
+  assert.equal(next.nextCursor, null);
+
+  const summary = await json(app, "/api/v1/time-entries/summary?" + new URLSearchParams({ taskId: taskKey, groupBy: "entity" }).toString(), secret);
+  assert.equal(summary.status, 200, JSON.stringify(summary.body));
+  assert.equal((summary.body as { totalDurationSeconds: number }).totalDurationSeconds, 60);
+  assert.equal((await json(app, "/api/v1/time-entries?taskId=", secret)).status, 400);
+});

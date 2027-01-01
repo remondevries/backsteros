@@ -44,6 +44,8 @@ const openQueryFlag = z
   .transform((value) => (value == null ? undefined : value === "true"));
 
 export const listTimeEntriesQuerySchema = z.object({
+  /** Task internal id or human key, e.g. OS-234. */
+  taskId: z.string().trim().min(1).optional(),
   entityType: timeEntryEntityTypeSchema.optional(),
   entityId: z.string().min(1).optional(),
   projectId: z.string().min(1).optional(),
@@ -146,6 +148,8 @@ export type TimeEntrySummaryGroupBy = z.infer<
 >;
 
 export const timeEntrySummaryQuerySchema = z.object({
+  /** Task internal id or human key, e.g. OS-234. */
+  taskId: z.string().trim().min(1).optional(),
   groupBy: timeEntrySummaryGroupBySchema.default("day"),
   entityType: timeEntryEntityTypeSchema.optional(),
   entityId: z.string().min(1).optional(),
