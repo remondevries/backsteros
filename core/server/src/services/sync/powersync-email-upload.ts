@@ -15,6 +15,8 @@ export const EMAIL_THREAD_CLIENT_WRITABLE_KEYS = [
   "project_id",
   "contact_id",
   "organization_id",
+  "label_ids",
+  "related_contact_ids",
 ] as const;
 
 const EMAIL_THREAD_CLIENT_WRITABLE = new Set<string>([
@@ -25,6 +27,8 @@ const EMAIL_THREAD_CLIENT_WRITABLE = new Set<string>([
   "projectId",
   "contactId",
   "organizationId",
+  "labelIds",
+  "relatedContactIds",
 ]);
 
 export type PowerSyncBatchEntry = {

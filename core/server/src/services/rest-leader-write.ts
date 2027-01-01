@@ -258,7 +258,12 @@ export function buildEmailThreadRestPayload(
 ): Record<string, unknown> {
   const payload = {
     ...restFieldsToSyncPayload(threadId, body, {
-      jsonStringify: ["message_parties", "message_party"],
+      jsonStringify: [
+        "message_parties",
+        "message_party",
+        "label_ids",
+        "related_contact_ids",
+      ],
     }),
     inbox_id: inboxId,
     thread_key: threadKey,

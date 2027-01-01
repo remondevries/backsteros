@@ -13,9 +13,11 @@ describe("sanitizePowerSyncEmailUpload", () => {
       "assignee_id",
       "contact_id",
       "due_date",
+      "label_ids",
       "organization_id",
       "priority",
       "project_id",
+      "related_contact_ids",
       "status",
     ]);
   });

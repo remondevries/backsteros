@@ -1140,7 +1140,12 @@ export async function applySyncChange(
         return emailThreadSnapshot(existing);
       }
       let payload = camelizePayload(change.payload, emailThreadKeys);
-      for (const key of ["messageParties", "messageParty"] as const) {
+      for (const key of [
+        "messageParties",
+        "messageParty",
+        "labelIds",
+        "relatedContactIds",
+      ] as const) {
         const raw = payload[key];
         if (typeof raw === "string") {
           try {
@@ -1172,6 +1177,8 @@ export async function applySyncChange(
           projectId: payload.projectId,
           contactId: payload.contactId,
           organizationId: payload.organizationId,
+          labelIds: payload.labelIds,
+          relatedContactIds: payload.relatedContactIds,
           ...(ack
             ? { acknowledgeInboxUpdate: true, inboxUpdatedAt: null }
             : {}),

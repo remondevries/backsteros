@@ -393,6 +393,9 @@ const email_threads = new Table(
     assignee_id: column.text,
     project_id: column.text,
     message_parties: column.text,
+    label_ids: column.text,
+    /** Null = never chosen; fall back to message_parties. */
+    related_contact_ids: column.text,
     status: column.text,
     priority: column.integer,
     due_date: column.text,

@@ -50,6 +50,8 @@ function emailThreadPatchAffectsList(patch: EmailThreadMetadataPatch): boolean {
     patch.organizationId !== undefined ||
     patch.contactId !== undefined ||
     patch.projectId !== undefined ||
+    patch.labelIds !== undefined ||
+    patch.relatedContactIds !== undefined ||
     patch.dueDate !== undefined ||
     patch.inboxUpdatedAt !== undefined
   );
@@ -58,6 +60,15 @@ import {
   getContactById,
   getOrganizationById,
 } from "./crm-domain.js";
+import {
+  assertTaskLabelIds,
+  normalizeTaskLabelIds,
+  touchTaskLabelsUsed,
+} from "./task-labels.js";
+import {
+  assertRelatedContactIds,
+  normalizeRelatedContactIds,
+} from "./tasks-projects/shared.js";
 
 type DbExecutor = Pick<typeof db, "select" | "insert" | "update" | "delete">;
 
@@ -90,6 +101,9 @@ export type EmailThreadListMeta = {
   projectId: string | null;
   projectName: string | null;
   projectKey: string | null;
+  labelIds: string[];
+  /** Null when never chosen; use partyContactIds. */
+  relatedContactIds: string[] | null;
   /** Distinct contact ids from per-message parties (for multi-party list avatars). */
   partyContactIds: string[];
 };
@@ -292,6 +306,10 @@ export async function toEmailThreadMetadata(
     projectName: project?.name ?? null,
     projectKey: project?.key ?? null,
     messageParties: row.messageParties ?? {},
+    labelIds: normalizeTaskLabelIds(row.labelIds),
+    relatedContactIds: row.relatedContactIds
+      ? normalizeRelatedContactIds(row.relatedContactIds)
+      : null,
     status: row.status as EmailThreadMetadata["status"],
     priority: row.priority ?? 0,
     dueDate: row.dueDate ? row.dueDate.toISOString() : null,
@@ -587,6 +605,8 @@ export async function listEmailThreadListMetaMap(
       assigneeId: emailThreads.assigneeId,
       projectId: emailThreads.projectId,
       messageParties: emailThreads.messageParties,
+      labelIds: emailThreads.labelIds,
+      relatedContactIds: emailThreads.relatedContactIds,
     })
     .from(emailThreads)
     .where(eq(emailThreads.workspaceId, workspaceId));
@@ -698,6 +718,10 @@ export async function listEmailThreadListMetaMap(
       projectId: row.projectId ?? null,
       projectName: project?.name ?? null,
       projectKey: project?.key ?? null,
+      labelIds: normalizeTaskLabelIds(row.labelIds),
+      relatedContactIds: row.relatedContactIds
+        ? normalizeRelatedContactIds(row.relatedContactIds)
+        : null,
       partyContactIds: uniquePartyContactIdsFromMap(
         row.messageParties as
           | Record<string, { contactId?: string | null }>
@@ -765,6 +789,17 @@ export async function updateEmailThreadMetadata(
   ) {
     throw new Error("PROJECT_NOT_FOUND");
   }
+  const labelIds =
+    input.labelIds === undefined
+      ? undefined
+      : normalizeTaskLabelIds(input.labelIds);
+  if (labelIds) await assertTaskLabelIds(workspaceId, labelIds, executor);
+  const relatedContactIds = input.relatedContactIds
+    ? normalizeRelatedContactIds(input.relatedContactIds)
+    : input.relatedContactIds;
+  if (relatedContactIds) {
+    await assertRelatedContactIds(workspaceId, relatedContactIds, executor);
+  }
 
   const existing = await getEmailThreadRow(
     workspaceId,
@@ -801,6 +836,8 @@ export async function updateEmailThreadMetadata(
     contactId: input.contactId === undefined ? undefined : input.contactId,
     assigneeId: input.assigneeId === undefined ? undefined : input.assigneeId,
     projectId: input.projectId === undefined ? undefined : input.projectId,
+    labelIds,
+    relatedContactIds,
     ...(nextMessageParties !== undefined
       ? { messageParties: nextMessageParties }
       : {}),
@@ -852,6 +889,15 @@ export async function updateEmailThreadMetadata(
     updatedAt: now,
   };
 
+  if (labelIds) {
+    const before = new Set(normalizeTaskLabelIds(existing?.labelIds));
+    await touchTaskLabelsUsed(
+      workspaceId,
+      labelIds.filter((labelId) => !before.has(labelId)),
+      executor,
+    );
+  }
+
   if (existing) {
     const [row] = await executor
       .update(emailThreads)
@@ -894,6 +940,8 @@ export async function updateEmailThreadMetadata(
       assigneeId: input.assigneeId ?? null,
       projectId: input.projectId ?? null,
       messageParties: nextMessageParties ?? {},
+      labelIds: labelIds ?? [],
+      relatedContactIds: relatedContactIds ?? null,
       lastProcessedInboundMessageId:
         input.lastProcessedInboundMessageId === undefined
           ? null

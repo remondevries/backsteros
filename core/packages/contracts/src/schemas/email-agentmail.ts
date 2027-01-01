@@ -196,6 +196,10 @@ export const agentMailMessageSchema = z.object({
    * for multi-party avatar stacks on Communication list cards.
    */
   partyContactIds: z.array(z.string()).optional(),
+  /** Workspace task label ids. */
+  labelIds: z.array(z.string()).optional(),
+  /** Chosen Related contacts; omitted when never chosen (use partyContactIds). */
+  relatedContactIds: z.array(z.string()).optional(),
   assigneeId: z.string().nullable().optional(),
   assigneeName: z.string().nullable().optional(),
   projectId: z.string().nullable().optional(),
@@ -238,6 +242,10 @@ export const emailThreadMetadataSchema = z.object({
   projectKey: z.string().nullable().optional(),
   /** Per AgentMail messageId → contact/org for that message. */
   messageParties: emailThreadMessagePartiesSchema.optional(),
+  /** Workspace task label ids. */
+  labelIds: z.array(z.string()).default([]),
+  /** Chosen Related contacts; null when never chosen. */
+  relatedContactIds: z.array(z.string()).nullable().default(null),
   status: emailThreadStatusSchema,
   priority: z.number().int().min(0).max(4),
   dueDate: z.string().datetime().nullable(),
@@ -252,6 +260,13 @@ export const updateEmailThreadMetadataSchema = z.object({
   contactId: z.string().nullable().optional(),
   assigneeId: z.string().nullable().optional(),
   projectId: z.string().nullable().optional(),
+  labelIds: z.array(z.string().min(1).max(64)).max(32).optional(),
+  /** Null goes back to the contacts on the messages. */
+  relatedContactIds: z
+    .array(z.string().min(1).max(64))
+    .max(64)
+    .nullable()
+    .optional(),
   status: emailThreadStatusSchema.optional(),
   priority: z.number().int().min(0).max(4).optional(),
   dueDate: isoDateInputSchema.nullable().optional(),

@@ -3233,6 +3233,13 @@ export const emailThreads = pgTable(
       .$type<Record<string, EmailThreadMessageParty>>()
       .notNull()
       .default(sql`'{}'::jsonb`),
+    /** Workspace task label ids (`task_labels.id`). Same catalog as tasks. */
+    labelIds: jsonb("label_ids")
+      .$type<string[]>()
+      .notNull()
+      .default(sql`'[]'::jsonb`),
+    /** Contacts chosen as Related. Null = never chosen; use message parties. */
+    relatedContactIds: jsonb("related_contact_ids").$type<string[]>(),
     status: text("status").notNull().default("backlog"),
     priority: integer("priority").notNull().default(0),
     dueDate: timestamp("due_date", { withTimezone: true }),

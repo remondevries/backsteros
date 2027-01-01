@@ -508,6 +508,8 @@ export const emailThreadKeys = {
   project_id: "projectId",
   message_parties: "messageParties",
   message_party: "messageParty",
+  label_ids: "labelIds",
+  related_contact_ids: "relatedContactIds",
   status: "status",
   priority: "priority",
   due_date: "dueDate",

@@ -452,6 +452,10 @@ export function emailThreadSnapshot(row: typeof emailThreads.$inferSelect) {
     assignee_id: row.assigneeId,
     project_id: row.projectId,
     message_parties: row.messageParties ?? {},
+    label_ids: JSON.stringify(row.labelIds ?? []),
+    related_contact_ids: row.relatedContactIds
+      ? JSON.stringify(row.relatedContactIds)
+      : null,
     status: row.status,
     priority: row.priority,
     due_date: row.dueDate?.toISOString() ?? null,

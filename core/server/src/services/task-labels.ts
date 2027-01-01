@@ -2,6 +2,7 @@ import { and, asc, eq, inArray, isNull, ne, sql } from "drizzle-orm";
 
 import { db } from "../db/index.js";
 import {
+  emailThreads,
   meetings,
   projects,
   taskLabels,
@@ -481,6 +482,30 @@ async function stripLabelFromTimeEntries(
   }
 }
 
+async function stripLabelFromEmailThreads(
+  workspaceId: string,
+  labelId: string,
+  executor: DbExecutor,
+) {
+  const rows = await executor
+    .select({ id: emailThreads.id, labelIds: emailThreads.labelIds })
+    .from(emailThreads)
+    .where(
+      and(
+        eq(emailThreads.workspaceId, workspaceId),
+        sql`jsonb_exists(${emailThreads.labelIds}, ${labelId})`,
+      ),
+    );
+  const now = new Date();
+  for (const row of rows) {
+    const next = normalizeTaskLabelIds(row.labelIds).filter((id) => id !== labelId);
+    await executor
+      .update(emailThreads)
+      .set({ labelIds: next, updatedAt: now })
+      .where(eq(emailThreads.id, row.id));
+  }
+}
+
 export async function deleteTaskLabel(
   workspaceId: string,
   id: string,
@@ -504,6 +529,7 @@ export async function deleteTaskLabel(
   await stripLabelFromProjects(workspaceId, id, executor);
   await stripLabelFromMeetings(workspaceId, id, executor);
   await stripLabelFromTimeEntries(workspaceId, id, executor);
+  await stripLabelFromEmailThreads(workspaceId, id, executor);
   const [row] = await executor
     .update(taskLabels)
     .set({ deletedAt: now, updatedAt: now })

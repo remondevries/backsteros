@@ -449,6 +449,8 @@ async function listAgentMailMessagesFresh(
       contactId: stored?.contactId ?? null,
       contactName: stored?.contactName ?? null,
       partyContactIds: stored?.partyContactIds ?? undefined,
+      labelIds: stored?.labelIds ?? [],
+      relatedContactIds: stored?.relatedContactIds ?? undefined,
       assigneeId: stored?.assigneeId ?? null,
       assigneeName: stored?.assigneeName ?? null,
       projectId: stored?.projectId ?? null,
