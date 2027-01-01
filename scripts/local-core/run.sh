@@ -143,7 +143,9 @@ wait_for_docker() {
 
 ensure_compose() {
   local_core_ensure_compose
-  repair_powersync_if_needed
+  if local_core_powersync_enabled; then
+    repair_powersync_if_needed
+  fi
 }
 
 ensure_compose_dns_aliases() {

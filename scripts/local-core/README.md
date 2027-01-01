@@ -13,6 +13,10 @@ kickstarts the LaunchAgent — it never nohup's an unsupervised API. Do not dupl
 resolution in Rust beyond calling `ensure-once.sh`. Compose defaults to project
 `backsteros-worktree`; live scripts export `BACKSTEROS_COMPOSE_PROJECT=backsteros`.
 
+Only Postgres is started by default. Local PowerSync + Mongo are opt-in with
+`BACKSTEROS_LOCAL_POWERSYNC=1` in `local-core.env`; see
+[`deploy/powersync/README.md`](../../deploy/powersync/README.md) first.
+
 ## Build vs runtime
 
 | Path | Role |

@@ -20,7 +20,7 @@
     "typecheck": "pnpm --filter @backsteros/contracts build && pnpm --filter @backsteros/api-client build && pnpm --filter @backsteros/powersync-schema build && pnpm -r --if-present typecheck",
     "test": "pnpm -r --if-present test",
     "test:integration": "pnpm --filter @backsteros/server test:integration",
-    "db:up": "BACKSTEROS_COMPOSE_PROJECT=backsteros COMPOSE_PROJECT_NAME=backsteros docker compose up -d",
+    "db:up": "BACKSTEROS_COMPOSE_PROJECT=backsteros COMPOSE_PROJECT_NAME=backsteros docker compose up -d postgres",
     "db:down": "bash scripts/db-down.sh",
     "db:migrate": "pnpm --filter @backsteros/server db:migrate",
     "db:powersync-setup": "pnpm --filter @backsteros/server db:powersync-setup",

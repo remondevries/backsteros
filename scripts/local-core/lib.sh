@@ -180,6 +180,27 @@ local_core_load_postgres_password() {
   return 1
 }
 
+# Local PowerSync + Mongo are opt-in: BACKSTEROS_LOCAL_POWERSYNC=1 in the
+# environment or local-core.env. Firm and the product shells sync against cloud
+# PowerSync, so by default only Postgres is started.
+local_core_powersync_enabled() {
+  local value="${BACKSTEROS_LOCAL_POWERSYNC:-}"
+  if [[ -z "${value}" && -n "${ENV_FILE:-}" && -f "${ENV_FILE}" ]]; then
+    value="$(awk -F= '
+      $1=="BACKSTEROS_LOCAL_POWERSYNC" { v=substr($0, index($0,"=")+1) }
+      END { gsub(/^[[:space:]"]+|[[:space:]"]+$/, "", v); printf "%s", v }
+    ' "${ENV_FILE}")"
+  fi
+  [[ "${value}" == "1" || "${value}" == "true" ]]
+}
+
+local_core_start_existing_containers() {
+  docker start backsteros-postgres >/dev/null 2>&1 || true
+  if local_core_powersync_enabled; then
+    docker start backsteros-powersync-mongo backsteros-powersync >/dev/null 2>&1 || true
+  fi
+}
+
 local_core_ensure_compose() {
   local_core_wait_for_docker
   local compose_root
@@ -190,7 +211,7 @@ local_core_ensure_compose() {
     # Do not `compose up` the live stack from this path: a compose spec change
     # (bind address / password) would recreate Postgres. Start existing
     # containers only. Remon applies OS-80 recreate steps from the task comment.
-    docker start backsteros-postgres backsteros-powersync-mongo backsteros-powersync >/dev/null 2>&1 || true
+    local_core_start_existing_containers
     local_core_ensure_compose_dns_aliases
     return 0
   fi
@@ -200,17 +221,17 @@ local_core_ensure_compose() {
     local_core_log "refusing to create live Postgres with the default password. Set POSTGRES_PASSWORD in local-core.env from Infisical."
     return 1
   fi
-  local_core_log "docker compose up -d postgres mongo powersync (cwd=${compose_root} project=${COMPOSE_PROJECT_NAME})"
+  local services=(postgres)
+  if local_core_powersync_enabled; then
+    services+=(mongo powersync)
+  fi
+  local_core_log "docker compose up -d ${services[*]} (cwd=${compose_root} project=${COMPOSE_PROJECT_NAME})"
   if ! (
     cd "${compose_root}"
-    docker compose up -d postgres mongo powersync
+    docker compose up -d "${services[@]}"
   ); then
     local_core_log "compose up reported an error; starting existing live containers"
-    docker start backsteros-postgres backsteros-powersync-mongo backsteros-powersync >/dev/null 2>&1 || true
-    docker network connect --alias mongo backsteros_default backsteros-powersync-mongo >/dev/null 2>&1 || true
-    docker network connect --alias mongo codebase_default backsteros-powersync-mongo >/dev/null 2>&1 || true
-    docker network connect --alias postgres backsteros_default backsteros-postgres >/dev/null 2>&1 || true
-    docker network connect --alias postgres codebase_default backsteros-postgres >/dev/null 2>&1 || true
+    local_core_start_existing_containers
   fi
   local_core_ensure_compose_dns_aliases
 }
@@ -218,8 +239,10 @@ local_core_ensure_compose() {
 local_core_ensure_compose_dns_aliases() {
   docker network connect --alias postgres backsteros_default backsteros-postgres >/dev/null 2>&1 || true
   docker network connect --alias postgres codebase_default backsteros-postgres >/dev/null 2>&1 || true
-  docker network connect --alias mongo backsteros_default backsteros-powersync-mongo >/dev/null 2>&1 || true
-  docker network connect --alias mongo codebase_default backsteros-powersync-mongo >/dev/null 2>&1 || true
+  if local_core_powersync_enabled; then
+    docker network connect --alias mongo backsteros_default backsteros-powersync-mongo >/dev/null 2>&1 || true
+    docker network connect --alias mongo codebase_default backsteros-powersync-mongo >/dev/null 2>&1 || true
+  fi
 }
 
 local_core_kickstart_launch_agent() {

@@ -99,7 +99,7 @@ Health still exposes `spacesConfigured` as “storage configured” for older cl
 | `pnpm --filter @backsteros/server db:seed` | Create bootstrap API key (dev) |
 | `pnpm db:powersync-setup` | Create/update `powersync` publication + grants (Tier A/B tables) |
 | `pnpm db:powersync-verify` | Check publication + `powersync_role` SELECT match sync tables |
-| `pnpm powersync:up` | Start PowerSync + Mongo (docker compose) |
+| `pnpm powersync:up` | Start the optional local PowerSync + Mongo (off by default, see [`deploy/powersync`](../../deploy/powersync/README.md)) |
 | `pnpm test:integration` | Starts Docker Postgres, migrates, runs API integration tests |
 
 Integration tests (one command — uses committed `integration.env` → `backsteros_test`):

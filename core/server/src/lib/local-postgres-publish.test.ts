@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { dirname, join } from "node:path";
 import { describe, it } from "node:test";
 import { fileURLToPath } from "node:url";
@@ -19,15 +20,13 @@ describe("local core Postgres publish", () => {
     assert.match(compose, /POSTGRES_PASSWORD: \$\{POSTGRES_PASSWORD:-backsteros\}/);
   });
 
-  it("starts PowerSync when live containers already exist", () => {
+  it("starts local PowerSync and Mongo only when opted in", () => {
     const here = dirname(fileURLToPath(import.meta.url));
-    const lib = readModuleSource(
-      join(here, "../../../../scripts/local-core/lib.sh"),
-      "utf8",
+    const result = spawnSync(
+      "bash",
+      [join(here, "../../../../scripts/local-core/test-powersync-opt-in.sh")],
+      { encoding: "utf8" },
     );
-    assert.match(
-      lib,
-      /docker start backsteros-postgres backsteros-powersync-mongo backsteros-powersync/,
-    );
+    assert.equal(result.status, 0, result.stderr);
   });
 });
