@@ -59,7 +59,11 @@ describe("google calendar sync wiring", () => {
     // Entity id is required for the peer to publish SSE after its pull.
     assert.match(
       src,
-      /if \(lastChangedId\) \{[\s\S]*?publishWorkspaceUpdatedFromSyncEvent[\s\S]*?notifyPeerOfEntityWrite\(\{[\s\S]*?entityId,/,
+      /async function announceCalendarChange[\s\S]*?publishWorkspaceUpdatedFromSyncEvent\([\s\S]*?notifyPeerOfEntityWrite\(\{[\s\S]*?entityId,/,
+    );
+    assert.match(
+      src,
+      /if \(lastChangedId\) await announceCalendarChange\(workspaceId, lastChangedId\)/,
     );
   });
 

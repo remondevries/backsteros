@@ -26,6 +26,7 @@ import {
   deleteConceptReplyDraftsForMessage,
   enrichDraftsForGlobalConceptLinking,
   isDraftMetadataThreadKey,
+  listDraftsPerInbox,
   loadConceptDraftForThreadAcrossInboxes,
   mergeEmailListWithVisibleDrafts,
   resolveDraftListThreadKey,
@@ -620,6 +621,11 @@ async function loadAgentMailMessageUncached(
     throw new AgentMailApiError(400, "", "AgentMail API key is not configured");
   }
   const client = new AgentMailClient({ apiKey });
+  // Needed for the concept draft below; fetched while the message loads.
+  const draftLists = listDraftsPerInbox(client, inboxIds);
+  const inboxEmailPromise = resolveInboxEmail(client, inboxId);
+  // Awaited below; a failed getMessage must not leave it unhandled.
+  inboxEmailPromise.catch(() => undefined);
   const message = await client.getMessage(inboxId, messageId);
   const threadId = message.threadId?.trim() || "";
   let threadMessages = [message];
@@ -656,44 +662,47 @@ async function loadAgentMailMessageUncached(
         .filter(Boolean),
     ),
   ];
-  const conceptDraft = await loadConceptDraftForThreadAcrossInboxes(
-    client,
-    inboxIds,
-    threadMessageIds,
-  );
-  // The concept draft may sign as a chosen team member / no footer.
-  const templates = await getEmailReplyTemplatesForInbox(
-    workspaceId,
-    conceptDraft?.inboxId ?? inboxId,
-    conceptDraft
-      ? await agentMailDraftLifecycleDeps.loadDraftSignOff(
-          workspaceId,
-          conceptDraft.draftId,
-        )
-      : null,
-  );
-  const [inboxEmail, conceptDraftFromEmail, threadMetadata, threadComments] =
-    await Promise.all([
-    resolveInboxEmail(client, inboxId),
-    conceptDraft
-      ? resolveInboxEmail(client, conceptDraft.inboxId)
-      : Promise.resolve(null),
+  const threadKey = emailThreadsService.resolveEmailThreadKey({
+    threadId: message.threadId,
+    messageId,
+  });
+  const loadConcept = async () => {
+    const conceptDraft = await loadConceptDraftForThreadAcrossInboxes(
+      client,
+      inboxIds,
+      threadMessageIds,
+      draftLists,
+    );
+    const [templates, conceptDraftFromEmail] = await Promise.all([
+      // The concept draft may sign as a chosen team member / no footer.
+      getEmailReplyTemplatesForInbox(
+        workspaceId,
+        conceptDraft?.inboxId ?? inboxId,
+        conceptDraft
+          ? await agentMailDraftLifecycleDeps.loadDraftSignOff(
+              workspaceId,
+              conceptDraft.draftId,
+            )
+          : null,
+      ),
+      conceptDraft ? resolveInboxEmail(client, conceptDraft.inboxId) : null,
+    ]);
+    return { conceptDraft, templates, conceptDraftFromEmail };
+  };
+  const [
+    { conceptDraft, templates, conceptDraftFromEmail },
+    inboxEmail,
+    threadMetadata,
+    threadComments,
+  ] = await Promise.all([
+    loadConcept(),
+    inboxEmailPromise,
     emailThreadsService.getOrCreateEmailThreadMetadata(
       workspaceId,
       inboxId,
-      emailThreadsService.resolveEmailThreadKey({
-        threadId: message.threadId,
-        messageId,
-      }),
+      threadKey,
     ),
-    emailThreadsService.listEmailThreadComments(
-      workspaceId,
-      inboxId,
-      emailThreadsService.resolveEmailThreadKey({
-        threadId: message.threadId,
-        messageId,
-      }),
-    ),
+    emailThreadsService.listEmailThreadComments(workspaceId, inboxId, threadKey),
   ]);
   return {
     ...toApiMessage(message),

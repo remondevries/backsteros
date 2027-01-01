@@ -345,15 +345,36 @@ export async function loadConceptDraftForMessageAcrossInboxes(
   return loadConceptDraftForThreadAcrossInboxes(client, inboxIds, [messageId]);
 }
 
+/** Drafts per inbox, in inbox order. An inbox that cannot be read has none. */
+export function listDraftsPerInbox(
+  client: AgentMailClient,
+  inboxIds: readonly string[],
+): Promise<{ inboxId: string; drafts: AgentMailDraftSummary[] }[]> {
+  return Promise.all(
+    inboxIds.map(async (inboxId) => ({
+      inboxId,
+      drafts: await client
+        .listDrafts(inboxId, { limit: 100 })
+        .catch((): AgentMailDraftSummary[] => []),
+    })),
+  );
+}
+
+const DRAFT_PROBE_BATCH = 5;
+
 /**
  * Find a concept-reply draft linked to any message in the thread.
  * List collapse may open the oldest message while the draft was saved against
  * another id in the same thread; AgentMail list rows also often omit link fields.
+ *
+ * Opening an email waits for this, so pass `listed` (from
+ * {@link listDraftsPerInbox}) when the lists could be fetched ahead.
  */
 export async function loadConceptDraftForThreadAcrossInboxes(
   client: AgentMailClient,
   inboxIds: readonly string[],
   threadMessageIds: readonly string[],
+  listed = listDraftsPerInbox(client, inboxIds),
 ): Promise<AgentMailDraftDetail | null> {
   const messageIds = [
     ...new Set(
@@ -374,29 +395,28 @@ export async function loadConceptDraftForThreadAcrossInboxes(
     const replyTo = draft.inReplyTo?.trim();
     return Boolean(replyTo && messageIdSet.has(replyTo));
   };
-
-  for (const inboxId of inboxIds) {
-    let drafts: AgentMailDraftSummary[];
+  const load = async (inboxId: string, draftId: string) => {
     try {
-      drafts = await client.listDrafts(inboxId, { limit: 100 });
-    } catch {
-      continue;
+      return { ...(await client.getDraft(inboxId, draftId)), inboxId };
+    } catch (error) {
+      if (isDraftNotFoundError(error)) return null;
+      throw error;
     }
+  };
 
+  const inboxes = await listed;
+  for (const { inboxId, drafts } of inboxes) {
     for (const draft of drafts) {
       if (!matchesThread(draft)) continue;
-      try {
-        const detail = await client.getDraft(inboxId, draft.draftId);
-        return { ...detail, inboxId };
-      } catch (error) {
-        if (isDraftNotFoundError(error)) continue;
-        throw error;
-      }
+      const detail = await load(inboxId, draft.draftId);
+      if (detail) return detail;
     }
+  }
 
-    // List summaries frequently omit client_id / in_reply_to — probe likely
-    // concept drafts (and recent sparse rows) for a thread match.
-    const probeCandidates = drafts
+  // List summaries frequently omit client_id / in_reply_to — probe likely
+  // concept drafts (and recent sparse rows) for a thread match.
+  const probes = inboxes.flatMap(({ inboxId, drafts }) =>
+    drafts
       .filter((draft) => {
         if (draft.clientId?.startsWith("bsh-compose-")) return false;
         if (matchesThread(draft)) return false;
@@ -404,23 +424,21 @@ export async function loadConceptDraftForThreadAcrossInboxes(
         if (isLikelyConceptDraft(draft)) return true;
         return !draft.clientId?.trim() && !draft.inReplyTo?.trim();
       })
-      .sort((left, right) => {
-        const leftAt = Date.parse(left.updatedAt) || 0;
-        const rightAt = Date.parse(right.updatedAt) || 0;
-        return rightAt - leftAt;
-      })
-      .slice(0, 25);
-
-    for (const draft of probeCandidates) {
-      try {
-        const detail = await client.getDraft(inboxId, draft.draftId);
-        if (!matchesThread(detail)) continue;
-        return { ...detail, inboxId };
-      } catch (error) {
-        if (isDraftNotFoundError(error)) continue;
-        throw error;
-      }
-    }
+      .sort(
+        (left, right) =>
+          (Date.parse(right.updatedAt) || 0) - (Date.parse(left.updatedAt) || 0),
+      )
+      .slice(0, 25)
+      .map((draft) => ({ inboxId, draftId: draft.draftId })),
+  );
+  for (let at = 0; at < probes.length; at += DRAFT_PROBE_BATCH) {
+    const details = await Promise.all(
+      probes
+        .slice(at, at + DRAFT_PROBE_BATCH)
+        .map(({ inboxId, draftId }) => load(inboxId, draftId)),
+    );
+    const match = details.find((detail) => detail && matchesThread(detail));
+    if (match) return match;
   }
 
   return null;

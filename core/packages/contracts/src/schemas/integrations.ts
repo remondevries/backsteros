@@ -1043,6 +1043,22 @@ export const googleAnalyticsOAuthStartResultSchema = z.object({
   redirectUri: z.string(),
 });
 
+export const calendarResponseStatusSchema = z.enum([
+  "needsAction",
+  "accepted",
+  "declined",
+  "tentative",
+]);
+
+export const externalCalendarAttendeeSchema = z.object({
+  email: z.string(),
+  displayName: z.string().nullable().optional(),
+  responseStatus: calendarResponseStatusSchema.nullable().optional(),
+  self: z.boolean().optional(),
+  organizer: z.boolean().optional(),
+  optional: z.boolean().optional(),
+});
+
 export const externalCalendarEventSchema = z.object({
   id: z.string(),
   provider: z.string(),
@@ -1068,6 +1084,9 @@ export const externalCalendarEventSchema = z.object({
   /** Google organizer email from raw — used to pick the home calendar vs invitee copies. */
   organizerEmail: z.string().nullable().optional(),
   organizerDisplayName: z.string().nullable().optional(),
+  attendees: z.array(externalCalendarAttendeeSchema).optional(),
+  /** The current user's answer; null when they are not a guest. */
+  selfResponseStatus: calendarResponseStatusSchema.nullable().optional(),
   /**
    * Google RRULE / EXDATE lines from the series master (resolved on GET when
    * this row is an instance).
@@ -1096,6 +1115,13 @@ export const deleteExternalCalendarEventResultSchema = z.object({
 
 const ymdSchema = z.string().regex(/^\d{4}-\d{2}-\d{2}$/);
 
+/** How far a Google recurring edit should propagate. */
+export const recurrenceUpdateScopeSchema = z.enum([
+  "this",
+  "following",
+  "series",
+]);
+
 /** Patch a synced Google (etc.) agenda block — title, schedule, description, and/or location. */
 export const updateExternalCalendarEventSchema = z
   .object({
@@ -1110,6 +1136,18 @@ export const updateExternalCalendarEventSchema = z
     description: z.string().nullable().optional(),
     /** Google event location (URL or address). Empty string or null clears. */
     location: z.string().nullable().optional(),
+    /** The current user's answer to the invitation; the organizer is told. */
+    selfResponseStatus: calendarResponseStatusSchema.optional(),
+    /**
+     * Replace RRULE on the series master (`null` clears / stops repeating).
+     * On an instance this writes the master, unless the scope is `following`.
+     */
+    recurrence: z.array(z.string().min(1)).max(20).nullable().optional(),
+    /**
+     * Recurring series scope. Ignored when the row is not a series instance.
+     * `this` = this occurrence; `series` = master; `following` = this and future (series split).
+     */
+    recurrenceUpdateScope: recurrenceUpdateScopeSchema.optional(),
   })
   .refine(
     (value) =>
@@ -1120,9 +1158,57 @@ export const updateExternalCalendarEventSchema = z
       value.endDate !== undefined ||
       value.allDay !== undefined ||
       value.description !== undefined ||
-      value.location !== undefined,
+      value.location !== undefined ||
+      value.recurrence !== undefined ||
+      value.selfResponseStatus !== undefined,
     { message: "Provide at least one field to update" },
   );
+
+/**
+ * Create a Google agenda block from Firm (insert into Google, then upsert the
+ * local external_calendar_events row). Timed XOR all-day.
+ */
+export const createExternalCalendarEventSchema = z
+  .object({
+    calendarId: z.string().trim().min(1).max(1024),
+    title: z.string().trim().min(1).max(1024),
+    startAt: isoDateSchema.optional(),
+    endAt: isoDateSchema.nullable().optional(),
+    startDate: ymdSchema.optional(),
+    endDate: ymdSchema.nullable().optional(),
+    allDay: z.boolean().optional(),
+    description: z.string().nullable().optional(),
+    location: z.string().nullable().optional(),
+    /** Google RRULE / EXDATE lines for a series master. */
+    recurrence: z.array(z.string().min(1)).max(20).optional(),
+  })
+  .superRefine((value, ctx) => {
+    const allDay = value.allDay === true;
+    if (allDay) {
+      if (!value.startDate?.trim()) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "All-day events need a start date",
+          path: ["startDate"],
+        });
+      }
+      return;
+    }
+    if (!value.startAt?.trim()) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Timed events need a startAt",
+        path: ["startAt"],
+      });
+    }
+    if (!value.endAt?.trim()) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Timed events need an endAt",
+        path: ["endAt"],
+      });
+    }
+  });
 
 /** GitHub integration (workspace PAT; optional Clerk OAuth still supported). */
 export const githubSettingsSchema = z.object({
@@ -1864,6 +1950,15 @@ export type ListExternalCalendarEventsQuery = z.infer<
 
 export type UpdateExternalCalendarEventInput = z.infer<
   typeof updateExternalCalendarEventSchema
+>;
+
+export type CalendarResponseStatus = z.infer<typeof calendarResponseStatusSchema>;
+export type ExternalCalendarAttendee = z.infer<
+  typeof externalCalendarAttendeeSchema
+>;
+export type RecurrenceUpdateScope = z.infer<typeof recurrenceUpdateScopeSchema>;
+export type CreateExternalCalendarEventInput = z.infer<
+  typeof createExternalCalendarEventSchema
 >;
 
 export type UpdateMapboxSettingsInput = z.infer<

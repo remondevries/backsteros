@@ -1,6 +1,8 @@
 import {
   getContactEmailAddresses,
   parseBareEmailAddress,
+  type CalendarResponseStatus,
+  type ExternalCalendarAttendee,
 } from "@backsteros/contracts";
 
 import type { GoogleCalendarAttendee } from "./google-calendar-client.js";
@@ -38,6 +40,52 @@ export function attendeesFromRaw(raw: unknown): GoogleCalendarAttendee[] {
     out.push({ ...(entry as GoogleCalendarAttendee), email });
   }
   return out;
+}
+
+const RESPONSE_STATUSES: readonly string[] = [
+  "needsAction",
+  "accepted",
+  "declined",
+  "tentative",
+] satisfies CalendarResponseStatus[];
+
+function responseStatusOrNull(value: unknown): CalendarResponseStatus | null {
+  return typeof value === "string" && RESPONSE_STATUSES.includes(value)
+    ? (value as CalendarResponseStatus)
+    : null;
+}
+
+/** Guests and the current user's answer from a stored Google event payload. */
+export function calendarInviteFromRaw(raw: unknown): {
+  attendees: ExternalCalendarAttendee[];
+  selfResponseStatus: CalendarResponseStatus | null;
+} {
+  const attendees = attendeesFromRaw(raw).map((attendee) => ({
+    email: attendee.email ?? "",
+    displayName: attendee.displayName?.trim() || null,
+    responseStatus: responseStatusOrNull(attendee.responseStatus),
+    ...(attendee.self ? { self: true } : {}),
+    ...(attendee.organizer ? { organizer: true } : {}),
+    ...(attendee.optional ? { optional: true } : {}),
+  }));
+  return {
+    attendees,
+    selfResponseStatus:
+      attendees.find((attendee) => attendee.self)?.responseStatus ?? null,
+  };
+}
+
+/** Copy of the guest list with the current user's answer set. */
+export function withSelfResponse(
+  attendees: readonly GoogleCalendarAttendee[],
+  responseStatus: CalendarResponseStatus,
+): GoogleCalendarAttendee[] {
+  if (!attendees.some((attendee) => attendee.self)) {
+    throw new Error("You are not invited to this event");
+  }
+  return attendees.map((attendee) =>
+    attendee.self ? { ...attendee, responseStatus } : attendee,
+  );
 }
 
 /**

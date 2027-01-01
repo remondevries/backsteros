@@ -54,6 +54,7 @@ export {
   listDocumentsQuerySchema,
   ensureMeetingForExternalCalendarEventSchema,
   listExternalCalendarEventsQuerySchema,
+  createExternalCalendarEventSchema,
   updateExternalCalendarEventSchema,
   listFinancialTransactionsQuerySchema,
   listTaskAgentPresenceQuerySchema,

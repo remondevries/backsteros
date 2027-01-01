@@ -782,6 +782,19 @@ export const integrationsRoutes: AppRouter = c.router({
     },
     summary: "List synced external calendar events for the agenda",
   },
+  createExternalCalendarEvent: {
+    method: "POST",
+    path: "/api/v1/external-calendar-events",
+    body: s.createExternalCalendarEventSchema,
+    responses: {
+      200: s.externalCalendarEventSchema,
+      400: badRequestSchema,
+      401: errorSchema,
+      403: errorSchema,
+    },
+    summary:
+      "Create a Google Calendar event and upsert the synced external_calendar_events row",
+  },
   getExternalCalendarEvent: {
     method: "GET",
     path: "/api/v1/external-calendar-events/:id",

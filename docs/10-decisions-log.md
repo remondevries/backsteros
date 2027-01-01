@@ -598,7 +598,8 @@ Boot graph, gaps, risks, and the first implementation slice: [17-desktop-without
 7. **Google is schedule SoR (overlay model):** optional 1:1 link `meetings.external_calendar_event_id`. Title/start/end/location always come from the Google event (denormalized onto the meeting on sync/ensure). Meeting patches do **not** push schedule back to Google. Backster owns enrichment only: notes, project, attendees, status, transcription, etc.
 8. **Lazy ensure (no Convert button):** `POST /api/v1/external-calendar-events/:id/ensure-meeting` gets or creates the meeting shell on first enrich. Clients should call this when the user sets a Backster-owned field — not for every Google event by default.
 9. **Backster-first → Google (optional):** `POST /api/v1/meetings/:id/sync-google-calendar` still creates a Google event for an *unlinked* Backster meeting and sets the link. Already-linked meetings are a no-op (no schedule re-push).
-10. **Out of scope:** CalDAV/ICS providers, RSVP bridging, auto-create a meeting for every remote event, portal free/busy, bidirectional schedule dual-write.
+10. **Editing from a shell (Jan 2027):** `POST /api/v1/external-calendar-events` creates an event in Google and stores it. `PATCH …/:id` also takes `selfResponseStatus` (the organizer is mailed), `recurrence` (null stops repeating) and `recurrenceUpdateScope` (`this` / `following` / `series`). A repeating event is stored as its occurrences, never as its master. Google gives moved occurrences new ids, so the linked meetings (notes, project, hours) move along to the matching occurrence.
+11. **Out of scope:** CalDAV/ICS providers, auto-create a meeting for every remote event, portal free/busy, bidirectional schedule dual-write.
 
 **Later:** ICS/CalDAV; portal free/busy; attendee-email suggestions.
 

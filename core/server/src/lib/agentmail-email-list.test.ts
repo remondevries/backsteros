@@ -296,4 +296,34 @@ describe("agentmail-email-list", () => {
     assert.equal(draft?.inReplyTo, parentId);
     assert.equal(draft?.clientId, clientId);
   });
+
+  it("finds a draft in another inbox when the list omits its link, in few rounds", async () => {
+    const summaries = Array.from({ length: 12 }, (_, index) => ({
+      draftId: `draft_${index}`,
+      updatedAt: new Date(Date.UTC(2027, 0, 1, 0, index)).toISOString(),
+    }));
+    let open = 0;
+    let most = 0;
+    const client = {
+      listDrafts: async (inboxId: string) => {
+        if (inboxId === "broken") throw new Error("unavailable");
+        return inboxId === "second" ? summaries : [];
+      },
+      getDraft: async (_inboxId: string, draftId: string) => {
+        open += 1;
+        most = Math.max(most, open);
+        await new Promise((resolve) => setTimeout(resolve, 1));
+        open -= 1;
+        return { draftId, inReplyTo: draftId === "draft_3" ? "<msg@x>" : null };
+      },
+    } as unknown as AgentMailClient;
+    const draft = await loadConceptDraftForThreadAcrossInboxes(
+      client,
+      ["broken", "first", "second"],
+      ["<msg@x>"],
+    );
+    assert.equal(draft?.draftId, "draft_3");
+    assert.equal(draft?.inboxId, "second");
+    assert.ok(most > 1 && most <= 5, `at most 5 at once, was ${most}`);
+  });
 });

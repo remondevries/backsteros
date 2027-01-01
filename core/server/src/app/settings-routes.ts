@@ -38,6 +38,7 @@ import {
   listCursorModels,
   ensureMeetingForExternalCalendarEventSchema,
   listExternalCalendarEventsQuerySchema,
+  createExternalCalendarEventSchema,
   updateExternalCalendarEventSchema,
   mapboxGeocodeQuerySchema,
   mapboxSettingsService,
@@ -1209,6 +1210,30 @@ export function registerSettingsRoutes(app: Hono) {
       ),
     });
   });
+  app.post(
+    "/api/v1/external-calendar-events",
+    zValidator("json", createExternalCalendarEventSchema),
+    async (c) => {
+      const auth = getAuth(c);
+      if (!can(auth, "tasks:write") && !can(auth, "settings:write")) {
+        return c.json(forbidden(), 403);
+      }
+      try {
+        const event =
+          await googleCalendarSettingsService.createExternalCalendarEvent(
+            auth.workspaceId,
+            c.req.valid("json"),
+          );
+        return c.json(event);
+      } catch (error) {
+        const message =
+          error instanceof GoogleCalendarApiError || error instanceof Error
+            ? error.message
+            : "Could not create external calendar event";
+        return c.json({ error: message, code: "bad_request" }, 400);
+      }
+    },
+  );
   app.get("/api/v1/external-calendar-events/:id", async (c) => {
     const auth = getAuth(c);
     if (!can(auth, "tasks:read") && !can(auth, "settings:read")) {

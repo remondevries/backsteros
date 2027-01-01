@@ -3,6 +3,8 @@ import { randomBytes } from "node:crypto";
 import { and, eq, gte, inArray, isNull, lte, or, sql } from "drizzle-orm";
 
 import type {
+  CalendarResponseStatus,
+  CreateExternalCalendarEventInput,
   ExternalCalendarEvent,
   GoogleCalendarCalendarSummary,
   GoogleCalendarOAuthStartResult,
@@ -10,6 +12,7 @@ import type {
   GoogleCalendarSyncResult,
   GoogleCalendarTestConnectionResult,
   ListExternalCalendarEventsQuery,
+  RecurrenceUpdateScope,
   UpdateGoogleCalendarSettingsInput,
 } from "@backsteros/contracts";
 import { parseBareEmailAddress } from "@backsteros/contracts";
@@ -24,8 +27,10 @@ import {
 import { newId } from "../lib/crypto.js";
 import {
   attendeesFromRaw,
+  calendarInviteFromRaw,
   mergeGoogleAttendees,
   primaryEmailForContact,
+  withSelfResponse,
 } from "../lib/google-calendar-attendees.js";
 import {
   buildGoogleAuthorizeUrl,
@@ -36,7 +41,17 @@ import {
   refreshGoogleAccessToken,
   resolveGoogleCalendarEventLocation,
   type GoogleCalendarEvent,
+  type GoogleCalendarEventDate,
 } from "../lib/google-calendar-client.js";
+import {
+  eventWallMs,
+  matchOccurrences,
+  moveSeries,
+  originalStart,
+  recurrenceAfter,
+  recurrenceLines,
+  shiftRecurrence,
+} from "../lib/google-calendar-series.js";
 
 export { mergeGoogleAttendees } from "../lib/google-calendar-attendees.js";
 import {
@@ -675,6 +690,80 @@ function mapEventTimes(event: GoogleCalendarEvent): {
   };
 }
 
+/** Store an event as Google has it, and bring its linked meeting along. */
+async function saveGoogleEvent(
+  executor: DbExecutor,
+  workspaceId: string,
+  calendarId: string,
+  event: GoogleCalendarEvent,
+): Promise<string | null> {
+  const externalId = event.id?.trim();
+  const times = mapEventTimes(event);
+  if (!externalId || event.status === "cancelled") return null;
+  if (!times.startAt) return null;
+  const id = externalCalendarEventId(
+    workspaceId,
+    GOOGLE_CALENDAR_PROVIDER,
+    calendarId,
+    externalId,
+  );
+  const values = {
+    icalUid: event.iCalUID?.trim() || null,
+    title: event.summary?.trim() || "(No title)",
+    description: event.description?.trim() || null,
+    location: resolveGoogleCalendarEventLocation(event),
+    status: event.status?.trim() || null,
+    htmlLink: event.htmlLink?.trim() || null,
+    ...times,
+    etag: event.etag?.trim() || null,
+    raw: event,
+    deletedAt: null,
+    updatedAt: new Date(),
+  };
+  await executor
+    .insert(externalCalendarEvents)
+    .values({
+      id,
+      workspaceId,
+      provider: GOOGLE_CALENDAR_PROVIDER,
+      calendarId,
+      externalId,
+      ...values,
+    })
+    .onConflictDoUpdate({ target: externalCalendarEvents.id, set: values });
+  await updateLinkedMeetingSchedule(executor, workspaceId, id, {
+    title: values.title,
+    location: values.location,
+    startAt: times.startAt,
+    endAt: times.endAt,
+  });
+  return id;
+}
+
+/** Wake open shells on this core; the peer pulls the rows and wakes its own. */
+async function announceCalendarChange(
+  workspaceId: string,
+  entityId: string,
+): Promise<void> {
+  const [{ publishWorkspaceUpdatedFromSyncEvent }, { notifyPeerOfEntityWrite }] =
+    await Promise.all([
+      import("./core-replication/sync-event-live-publish.js"),
+      import("./core-replication/nudge.js"),
+    ]);
+  publishWorkspaceUpdatedFromSyncEvent(workspaceId, {
+    entity: "meeting",
+    entityId,
+    operation: "upsert",
+    payload: {},
+  });
+  notifyPeerOfEntityWrite({
+    workspaceId,
+    entity: "meeting",
+    entityId,
+    reason: "google-calendar-sync",
+  });
+}
+
 /**
  * One Google Calendar sync per workspace at a time. A trigger that lands
  * mid-run (webhook, scheduler, Settings → Sync) queues one rerun instead of
@@ -792,58 +881,7 @@ async function syncGoogleCalendarUnlocked(
       if (etag && knownEtags.get(id) === etag) continue;
       changed += 1;
       lastChangedId = id;
-      const title = event.summary?.trim() || "(No title)";
-      const location = resolveGoogleCalendarEventLocation(event);
-      await db
-        .insert(externalCalendarEvents)
-        .values({
-          id,
-          workspaceId,
-          provider: GOOGLE_CALENDAR_PROVIDER,
-          calendarId: calendar.id,
-          externalId,
-          icalUid: event.iCalUID?.trim() || null,
-          title,
-          description: event.description?.trim() || null,
-          location,
-          status: event.status?.trim() || null,
-          htmlLink: event.htmlLink?.trim() || null,
-          startAt: times.startAt,
-          endAt: times.endAt,
-          allDay: times.allDay,
-          startDate: times.startDate,
-          endDate: times.endDate,
-          etag: event.etag?.trim() || null,
-          raw: event,
-          deletedAt: null,
-          updatedAt: new Date(),
-        })
-        .onConflictDoUpdate({
-          target: externalCalendarEvents.id,
-          set: {
-            icalUid: event.iCalUID?.trim() || null,
-            title,
-            description: event.description?.trim() || null,
-            location,
-            status: event.status?.trim() || null,
-            htmlLink: event.htmlLink?.trim() || null,
-            startAt: times.startAt,
-            endAt: times.endAt,
-            allDay: times.allDay,
-            startDate: times.startDate,
-            endDate: times.endDate,
-            etag: event.etag?.trim() || null,
-            raw: event,
-            deletedAt: null,
-            updatedAt: new Date(),
-          },
-        });
-      await updateLinkedMeetingSchedule(db, workspaceId, id, {
-        title,
-        location,
-        startAt: times.startAt,
-        endAt: times.endAt,
-      });
+      await saveGoogleEvent(db, workspaceId, calendar.id, event);
     }
   }
 
@@ -900,26 +938,7 @@ async function syncGoogleCalendarUnlocked(
   // One wake per run (not per event): open shells on this core get a
   // `meeting` update now, and the peer pulls the rows and tells its shells.
   // The entity id is what makes the peer publish SSE after its pull.
-  if (lastChangedId) {
-    const entityId = lastChangedId;
-    const [{ publishWorkspaceUpdatedFromSyncEvent }, { notifyPeerOfEntityWrite }] =
-      await Promise.all([
-        import("./core-replication/sync-event-live-publish.js"),
-        import("./core-replication/nudge.js"),
-      ]);
-    publishWorkspaceUpdatedFromSyncEvent(workspaceId, {
-      entity: "meeting",
-      entityId,
-      operation: "upsert",
-      payload: {},
-    });
-    notifyPeerOfEntityWrite({
-      workspaceId,
-      entity: "meeting",
-      entityId,
-      reason: "google-calendar-sync",
-    });
-  }
+  if (lastChangedId) await announceCalendarChange(workspaceId, lastChangedId);
 
   // Cloud only: renew watches off the request path so Sync / refresh returns
   // as soon as events are written. Local-core never creates competing channels.
@@ -1190,6 +1209,7 @@ function toExternalEvent(
   recurrence: string[] | null = recurrenceFromRaw(row.raw),
 ): ExternalCalendarEvent {
   const organizer = organizerFromRaw(row.raw);
+  const invite = calendarInviteFromRaw(row.raw);
   return {
     id: row.id,
     provider: row.provider,
@@ -1211,6 +1231,8 @@ function toExternalEvent(
     linkedMeetingId,
     organizerEmail: organizer.email,
     organizerDisplayName: organizer.displayName,
+    ...(invite.attendees.length > 0 ? { attendees: invite.attendees } : {}),
+    selfResponseStatus: invite.selfResponseStatus,
     recurrence,
   };
 }
@@ -1386,11 +1408,410 @@ export type UpdateExternalCalendarEventPatch = {
   allDay?: boolean;
   description?: string | null;
   location?: string | null;
+  selfResponseStatus?: CalendarResponseStatus;
+  /** Replaces the repeat rule of the series; null stops repeating. */
+  recurrence?: string[] | null;
+  /** How far an edit to a repeating event reaches. Defaults to `this`. */
+  recurrenceUpdateScope?: RecurrenceUpdateScope;
+};
+
+function syncWindow(...include: (Date | null)[]): {
+  timeMin: Date;
+  timeMax: Date;
+} {
+  const day = 24 * 60 * 60 * 1000;
+  const wanted = include
+    .filter((date): date is Date => date != null)
+    .map((date) => date.getTime());
+  const now = Date.now();
+  return {
+    timeMin: new Date(
+      Math.min(now - DEFAULT_SYNC_PAST_DAYS * day, ...wanted.map((ms) => ms - day)),
+    ),
+    timeMax: new Date(
+      Math.max(now + DEFAULT_SYNC_FUTURE_DAYS * day, ...wanted.map((ms) => ms + 2 * day)),
+    ),
+  };
+}
+
+/** The occurrences of a repeating event, or the event itself when it does not repeat. */
+async function listSeries(
+  client: GoogleCalendarClient,
+  calendarId: string,
+  event: GoogleCalendarEvent,
+  window: { timeMin: Date; timeMax: Date },
+): Promise<GoogleCalendarEvent[]> {
+  const eventId = event.id?.trim();
+  if (!eventId) throw new Error("Google Calendar did not return an event id.");
+  if (recurrenceLines(event.recurrence).length === 0) return [event];
+  // Google can take a moment before a new rule shows up in the list.
+  for (const waitMs of [0, 500, 1500]) {
+    if (waitMs) await new Promise((resolve) => setTimeout(resolve, waitMs));
+    const listed = await client.listEvents({
+      calendarId,
+      timeMin: window.timeMin.toISOString(),
+      timeMax: window.timeMax.toISOString(),
+    });
+    const found = listed.filter((row) => row.recurringEventId === eventId);
+    if (found.length > 0) return found;
+  }
+  throw new Error(
+    "Saved in Google Calendar. It shows up here after the next sync.",
+  );
+}
+
+async function calendarTimeZone(
+  client: GoogleCalendarClient,
+  calendarId: string,
+): Promise<string> {
+  const calendars = await client.listCalendars();
+  return (
+    calendars.find((calendar) => calendar.id === calendarId)?.timeZone?.trim() ||
+    "UTC"
+  );
+}
+
+/**
+ * Create an event in Google Calendar and store it. A repeating event is stored
+ * as its occurrences, like the sync does; the first one is returned.
+ */
+export async function createExternalCalendarEvent(
+  workspaceId: string,
+  input: CreateExternalCalendarEventInput,
+): Promise<ExternalCalendarEvent> {
+  const { calendarId } = input;
+  const recurrence = recurrenceLines(input.recurrence);
+  let start: GoogleCalendarEventDate;
+  let end: GoogleCalendarEventDate;
+  if (input.allDay) {
+    start = { date: input.startDate! };
+    end = { date: exclusiveEndDate(input.startDate!, input.endDate) };
+  } else {
+    start = { dateTime: new Date(input.startAt!).toISOString() };
+    end = { dateTime: new Date(input.endAt!).toISOString() };
+    if (end.dateTime! <= start.dateTime!) {
+      throw new Error("The end must be after the start");
+    }
+  }
+
+  const client = new GoogleCalendarClient(
+    await getGoogleCalendarAccessToken(workspaceId),
+  );
+  if (recurrence.length > 0 && !input.allDay) {
+    // Google refuses a repeating time without a zone.
+    const timeZone = await calendarTimeZone(client, calendarId);
+    start.timeZone = timeZone;
+    end.timeZone = timeZone;
+  }
+  const created = await client.createEvent({
+    calendarId,
+    summary: input.title,
+    ...(input.description?.trim() ? { description: input.description.trim() } : {}),
+    ...(input.location?.trim() ? { location: input.location.trim() } : {}),
+    start,
+    end,
+    ...(recurrence.length > 0 ? { recurrence } : {}),
+    sendUpdates: "none",
+  });
+
+  const events = await listSeries(
+    client,
+    calendarId,
+    created,
+    syncWindow(mapEventTimes(created).startAt),
+  );
+  const ids = await db.transaction(async (tx) => {
+    const saved: string[] = [];
+    for (const event of events) {
+      const id = await saveGoogleEvent(tx, workspaceId, calendarId, event);
+      if (id) saved.push(id);
+    }
+    return saved;
+  });
+  const event = ids[0] ? await getExternalCalendarEvent(workspaceId, ids[0]) : null;
+  if (!event) {
+    throw new Error("Saved in Google Calendar. It shows up here after the next sync.");
+  }
+  await announceCalendarChange(workspaceId, event.id);
+  return event;
+}
+
+/** Google's all-day end is the day after the last one. */
+function exclusiveEndDate(startDate: string, endDate?: string | null): string {
+  if (endDate && endDate > startDate) return endDate;
+  const next = new Date(`${startDate}T00:00:00.000Z`);
+  next.setUTCDate(next.getUTCDate() + 1);
+  return next.toISOString().slice(0, 10);
+}
+
+type SeriesChange = {
+  summary?: string;
+  description?: string | null;
+  location?: string;
+  schedule?: { start: GoogleCalendarEventDate; end: GoogleCalendarEventDate };
+  /** undefined: leave the rule alone; empty: stop repeating. */
+  recurrence?: string[];
 };
 
 /**
- * Patch title, schedule, description, and/or location on a synced external calendar event.
- * Writes through to Google when the row is a Google event.
+ * Edit a whole series, or split it and edit this and the following occurrences.
+ * Also makes a single event repeat.
+ */
+async function updateGoogleSeries(
+  workspaceId: string,
+  client: GoogleCalendarClient,
+  external: typeof externalCalendarEvents.$inferSelect,
+  scope: RecurrenceUpdateScope,
+  change: SeriesChange,
+): Promise<ExternalCalendarEvent | null> {
+  const { calendarId } = external;
+  const edited = external.raw as GoogleCalendarEvent;
+  const masterId = recurringEventIdFromRaw(edited) ?? external.externalId;
+  const master = await client.getEvent({ calendarId, eventId: masterId });
+  const timeZone =
+    master.start?.timeZone?.trim() ||
+    (master.start?.date && !change.schedule?.start.dateTime
+      ? "UTC"
+      : await calendarTimeZone(client, calendarId));
+  const rules = recurrenceLines(master.recurrence);
+
+  const currentStart: GoogleCalendarEventDate = external.allDay
+    ? { date: external.startDate! }
+    : { dateTime: external.startAt!.toISOString() };
+  const currentEnd: GoogleCalendarEventDate = external.allDay
+    ? { date: exclusiveEndDate(external.startDate!, external.endDate) }
+    : { dateTime: (external.endAt ?? external.startAt!).toISOString() };
+  const schedule = change.schedule;
+  const moved = schedule
+    ? moveSeries({ series: master, from: currentStart, to: schedule, timeZone })
+    : null;
+  const recurrence =
+    change.recurrence ??
+    (schedule
+      ? shiftRecurrence(rules, {
+          from: currentStart,
+          to: schedule.start,
+          timeZone,
+        })
+      : rules);
+
+  const splitStart = originalStart(edited) ?? currentStart;
+  const splitAt = new Date(splitStart.dateTime ?? `${splitStart.date}T00:00:00.000Z`);
+  const splits =
+    scope === "following" &&
+    (eventWallMs(splitStart, timeZone) ?? 0) >
+      (eventWallMs(master.start, timeZone) ?? 0);
+
+  // Read before Google changes: a sync that runs meanwhile may clear these.
+  const before = (
+    await db
+      .select()
+      .from(externalCalendarEvents)
+      .where(
+        and(
+          eq(externalCalendarEvents.workspaceId, workspaceId),
+          eq(externalCalendarEvents.provider, GOOGLE_CALENDAR_PROVIDER),
+          eq(externalCalendarEvents.calendarId, calendarId),
+          isNull(externalCalendarEvents.deletedAt),
+          or(
+            eq(externalCalendarEvents.externalId, masterId),
+            sql`${externalCalendarEvents.raw}->>'recurringEventId' = ${masterId}`,
+          ),
+        ),
+      )
+  )
+    .map((row) => ({ row, id: row.id, event: row.raw as GoogleCalendarEvent }))
+    .filter(
+      ({ event }) =>
+        !splits ||
+        (eventWallMs(originalStart(event), timeZone) ?? 0) >=
+          (eventWallMs(splitStart, timeZone) ?? 0),
+    );
+
+  const fields = {
+    ...(change.summary !== undefined ? { summary: change.summary } : {}),
+    ...(change.description !== undefined ? { description: change.description } : {}),
+    ...(change.location !== undefined ? { location: change.location } : {}),
+  };
+  let written: GoogleCalendarEvent;
+  if (splits) {
+    if (master.organizer && master.organizer.self !== true) {
+      throw new Error("Only the organizer can change this and the following events");
+    }
+    const zoned = (value: GoogleCalendarEventDate): GoogleCalendarEventDate =>
+      value.date ? { date: value.date } : { dateTime: value.dateTime, timeZone };
+    const location = resolveGoogleCalendarEventLocation(master);
+    const rest =
+      change.recurrence ??
+      (recurrence.some((line) => /;COUNT=/i.test(line))
+        ? recurrenceAfter(
+            recurrence,
+            await client.countOccurrencesBefore({
+              calendarId,
+              eventId: masterId,
+              before: splitAt,
+            }),
+          )
+        : recurrence);
+    written = await client.createEvent({
+      calendarId,
+      summary: master.summary ?? external.title,
+      ...(master.description ? { description: master.description } : {}),
+      ...(location ? { location } : {}),
+      ...fields,
+      start: zoned(schedule?.start ?? currentStart),
+      end: zoned(schedule?.end ?? currentEnd),
+      ...(rest.length > 0 ? { recurrence: rest } : {}),
+      attendees: master.attendees,
+      colorId: master.colorId,
+      transparency: master.transparency,
+      visibility: master.visibility,
+      reminders: master.reminders,
+      sendUpdates: "none",
+    });
+    try {
+      await client.patchEvent({
+        calendarId,
+        eventId: masterId,
+        recurrence: truncateRecurrenceBefore(rules, splitAt, Boolean(splitStart.date)),
+        sendUpdates: "none",
+      });
+    } catch (error) {
+      // Without this the old and the new half would both stay in the calendar.
+      if (written.id) await client.deleteEvent({ calendarId, eventId: written.id });
+      throw error;
+    }
+  } else {
+    const needsZone =
+      recurrence.length > 0 && !moved && master.start?.dateTime && !master.start.timeZone;
+    written = await client.patchEvent({
+      calendarId,
+      eventId: masterId,
+      ...fields,
+      ...(moved ? { start: moved.start, end: moved.end } : {}),
+      ...(needsZone
+        ? {
+            start: { dateTime: master.start!.dateTime, timeZone },
+            end: { dateTime: master.end?.dateTime, timeZone },
+          }
+        : {}),
+      ...(moved || change.recurrence ? { recurrence } : {}),
+      sendUpdates: "none",
+    });
+  }
+
+  const newStart = new Date(
+    schedule?.start.dateTime ??
+      (schedule?.start.date ? `${schedule.start.date}T00:00:00.000Z` : external.startAt!),
+  );
+  const window = syncWindow(newStart);
+  const after = await listSeries(client, calendarId, written, window);
+
+  const eventId = await db.transaction(async (tx) => {
+    const saved: { id: string; event: GoogleCalendarEvent }[] = [];
+    for (const event of after) {
+      const id = await saveGoogleEvent(tx, workspaceId, calendarId, event);
+      if (id) saved.push({ id, event });
+    }
+    const savedIds = new Set(saved.map(({ id }) => id));
+    const successors = matchOccurrences(before, saved, {
+      deltaMs: moved?.deltaMs ?? 0,
+      timeZone,
+    });
+    await moveMeetingsToEvents(tx, workspaceId, successors);
+    const gone = before.filter(
+      ({ id, row }) =>
+        !savedIds.has(id) &&
+        (splits ||
+          row.externalId === masterId ||
+          (row.startAt != null &&
+            row.startAt >= window.timeMin &&
+            row.startAt <= window.timeMax)),
+    );
+    if (gone.length > 0) {
+      const now = new Date();
+      await tx
+        .update(externalCalendarEvents)
+        .set({ deletedAt: now, updatedAt: now })
+        .where(
+          inArray(
+            externalCalendarEvents.id,
+            gone.map(({ id }) => id),
+          ),
+        );
+    }
+    return (
+      successors.get(external.id) ??
+      (savedIds.has(external.id) ? external.id : saved[0]?.id)
+    );
+  });
+  if (!eventId) return null;
+  await announceCalendarChange(workspaceId, eventId);
+  return getExternalCalendarEvent(workspaceId, eventId);
+}
+
+/** Notes, project and tracked hours hang on the meeting: link it to the new id. */
+async function moveMeetingsToEvents(
+  tx: DbExecutor,
+  workspaceId: string,
+  successors: ReadonlyMap<string, string>,
+): Promise<void> {
+  const moves = [...successors].filter(([from, to]) => from !== to);
+  if (moves.length === 0) return;
+  const linked = await tx
+    .select({ id: meetings.id, eventId: meetings.externalCalendarEventId })
+    .from(meetings)
+    .where(
+      and(
+        eq(meetings.workspaceId, workspaceId),
+        isNull(meetings.deletedAt),
+        inArray(meetings.externalCalendarEventId, [
+          ...new Set(moves.flat()),
+        ]),
+      ),
+    );
+  const target = new Map(moves);
+  const moving = linked.filter((row) => target.has(row.eventId!));
+  const movingIds = new Set(moving.map((row) => row.id));
+  const occupied = new Set(
+    linked.filter((row) => !movingIds.has(row.id)).map((row) => row.eventId),
+  );
+  // An event holds one meeting at most, and a day's shift makes ids overlap.
+  const free = moving.filter((row) => !occupied.has(target.get(row.eventId!)!));
+  if (free.length === 0) return;
+  await tx
+    .update(meetings)
+    .set({ externalCalendarEventId: null })
+    .where(
+      inArray(
+        meetings.id,
+        free.map((row) => row.id),
+      ),
+    );
+  for (const row of free) {
+    const eventId = target.get(row.eventId!)!;
+    await tx
+      .update(meetings)
+      .set({ externalCalendarEventId: eventId })
+      .where(eq(meetings.id, row.id));
+    const [event] = await tx
+      .select()
+      .from(externalCalendarEvents)
+      .where(eq(externalCalendarEvents.id, eventId));
+    if (event) {
+      await updateLinkedMeetingSchedule(tx, workspaceId, eventId, {
+        title: event.title,
+        location: event.location,
+        startAt: event.startAt,
+        endAt: event.endAt,
+      });
+    }
+  }
+}
+
+/**
+ * Patch a synced external calendar event: its fields, its repeat rule, or the
+ * current user's answer. Writes through to Google when the row is a Google event.
  */
 export async function updateExternalCalendarEvent(
   workspaceId: string,
@@ -1500,7 +1921,9 @@ export async function updateExternalCalendarEvent(
     !titleTouched &&
     !scheduleTouched &&
     !descriptionTouched &&
-    !locationTouched
+    !locationTouched &&
+    patch.recurrence === undefined &&
+    patch.selfResponseStatus === undefined
   ) {
     return getExternalCalendarEvent(workspaceId, external.id);
   }
@@ -1523,9 +1946,37 @@ export async function updateExternalCalendarEvent(
   ) {
     const accessToken = await getGoogleCalendarAccessToken(workspaceId);
     const client = new GoogleCalendarClient(accessToken);
+    const scope = patch.recurrenceUpdateScope ?? "this";
+    const inSeries = recurringEventIdFromRaw(external.raw) != null;
+    if (patch.recurrence !== undefined || (inSeries && scope !== "this")) {
+      return updateGoogleSeries(workspaceId, client, external, scope, {
+        ...(titleTouched ? { summary: nextTitle } : {}),
+        ...(descriptionTouched ? { description: nextDescription } : {}),
+        ...(locationTouched ? { location: nextLocation ?? "" } : {}),
+        ...(start && end ? { schedule: { start, end } } : {}),
+        ...(patch.recurrence !== undefined
+          ? { recurrence: recurrenceLines(patch.recurrence) }
+          : {}),
+      });
+    }
+    // Answer on the guest list as it is now: other guests may have answered too.
+    const invite = patch.selfResponseStatus
+      ? await client.getEvent({
+          calendarId: external.calendarId,
+          eventId: external.externalId,
+        })
+      : null;
     const patched = await client.patchEvent({
       calendarId: external.calendarId,
       eventId: external.externalId,
+      ...(invite
+        ? {
+            attendees: withSelfResponse(
+              attendeesFromRaw(invite),
+              patch.selfResponseStatus!,
+            ),
+          }
+        : {}),
       ...(titleTouched ? { summary: nextTitle } : {}),
       ...(scheduleTouched && start && end ? { start, end } : {}),
       ...(descriptionTouched
@@ -1533,7 +1984,8 @@ export async function updateExternalCalendarEvent(
         : {}),
       // Empty string clears the Google location field.
       ...(locationTouched ? { location: nextLocation ?? "" } : {}),
-      sendUpdates: "none",
+      // The organizer should hear an answer; other edits stay silent.
+      sendUpdates: invite && invite.organizer?.self !== true ? "all" : "none",
     });
     patchedRaw = patched;
     nextEtag = patched.etag?.trim() || null;
@@ -1588,6 +2040,7 @@ export async function updateExternalCalendarEvent(
       endAt: times.endAt,
     });
   });
+  await announceCalendarChange(workspaceId, external.id);
 
   return getExternalCalendarEvent(workspaceId, external.id);
 }

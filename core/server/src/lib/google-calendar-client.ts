@@ -49,6 +49,7 @@ export type GoogleCalendarListEntry = {
   primary?: boolean;
   accessRole?: string;
   selected?: boolean;
+  timeZone?: string;
 };
 
 export type GoogleCalendarEventDate = {
@@ -90,7 +91,7 @@ export type GoogleCalendarEvent = {
     entryPoints?: GoogleCalendarConferenceEntryPoint[];
   };
   creator?: { email?: string };
-  organizer?: { email?: string };
+  organizer?: { email?: string; displayName?: string; self?: boolean };
   attendees?: GoogleCalendarAttendee[];
   start?: GoogleCalendarEventDate;
   end?: GoogleCalendarEventDate;
@@ -99,6 +100,10 @@ export type GoogleCalendarEvent = {
   transparency?: string;
   visibility?: string;
   recurringEventId?: string;
+  /** On an occurrence: the start its series gave it, before any manual move. */
+  originalStartTime?: GoogleCalendarEventDate;
+  colorId?: string;
+  reminders?: unknown;
   /** RRULE / EXDATE lines on the series master. */
   recurrence?: string[];
 };
@@ -135,6 +140,18 @@ function eventWriteUrl(
   if (!sendUpdates) return base;
   const params = new URLSearchParams({ sendUpdates });
   return `${base}?${params.toString()}`;
+}
+
+/**
+ * Patch merges into the stored start/end, so a switch between timed and
+ * all-day has to clear the other form explicitly.
+ */
+function patchEventDate(
+  value: GoogleCalendarEventDate,
+): Record<string, string | null | undefined> {
+  return value.date
+    ? { date: value.date, dateTime: null, timeZone: null }
+    : { ...value, date: null };
 }
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -406,6 +423,33 @@ export class GoogleCalendarClient {
     );
   }
 
+  /** How many times a series occurs before `before`, cancelled ones included. */
+  async countOccurrencesBefore(input: {
+    calendarId: string;
+    eventId: string;
+    before: Date;
+  }): Promise<number> {
+    let count = 0;
+    let pageToken: string | undefined;
+    do {
+      const page = await this.request<{
+        items?: GoogleCalendarEvent[];
+        nextPageToken?: string;
+      }>(
+        `/calendars/${encodeURIComponent(input.calendarId)}/events/${encodeURIComponent(input.eventId)}/instances`,
+        {
+          showDeleted: "true",
+          timeMax: input.before.toISOString(),
+          maxResults: "2500",
+          pageToken,
+        },
+      );
+      count += page.items?.length ?? 0;
+      pageToken = page.nextPageToken;
+    } while (pageToken);
+    return count;
+  }
+
   /**
    * Create a timed or all-day event.
    * https://developers.google.com/calendar/api/v3/reference/events/insert
@@ -418,6 +462,12 @@ export class GoogleCalendarClient {
     start: GoogleCalendarEventDate;
     end: GoogleCalendarEventDate;
     attendees?: GoogleCalendarAttendee[];
+    /** RRULE lines for a repeating event. Timed events then need a time zone. */
+    recurrence?: string[];
+    colorId?: string;
+    transparency?: string;
+    visibility?: string;
+    reminders?: unknown;
     /** Defaults to omitting the param (Google’s default notify behavior). Use `none` to stay silent. */
     sendUpdates?: GoogleCalendarSendUpdates;
   }): Promise<GoogleCalendarEvent> {
@@ -434,6 +484,15 @@ export class GoogleCalendarClient {
     }
     if (input.attendees !== undefined) {
       body.attendees = input.attendees;
+    }
+    for (const key of [
+      "recurrence",
+      "colorId",
+      "transparency",
+      "visibility",
+      "reminders",
+    ] as const) {
+      if (input[key] !== undefined) body[key] = input[key];
     }
     const response = await fetch(
       eventWriteUrl(input.calendarId, null, input.sendUpdates),
@@ -486,8 +545,8 @@ export class GoogleCalendarClient {
       body.description = input.description ?? "";
     }
     if (input.location !== undefined) body.location = input.location;
-    if (input.start !== undefined) body.start = input.start;
-    if (input.end !== undefined) body.end = input.end;
+    if (input.start !== undefined) body.start = patchEventDate(input.start);
+    if (input.end !== undefined) body.end = patchEventDate(input.end);
     if (input.attendees !== undefined) body.attendees = input.attendees;
     if (input.recurrence !== undefined) {
       body.recurrence = input.recurrence ?? [];
