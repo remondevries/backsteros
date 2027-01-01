@@ -45,6 +45,7 @@ import {
   shouldManageGoogleCalendarWatches,
 } from "../lib/google-calendar-webhook-url.js";
 import { softDeleteMeetingCrmActivities } from "./crm-activities.js";
+import type { DbExecutor } from "./crm-domain/shared.js";
 import { previewCursorApiKey } from "./cursor-settings.js";
 import { createSyncGate } from "./integration-sync/sync-gate.js";
 
@@ -800,23 +801,12 @@ async function syncGoogleCalendarUnlocked(
             updatedAt: new Date(),
           },
         });
-      // Google owns schedule for linked Backster note shells (ADR-037).
-      await db
-        .update(meetings)
-        .set({
-          title,
-          location,
-          startAt: times.startAt,
-          endAt: times.endAt,
-          updatedAt: new Date(),
-        })
-        .where(
-          and(
-            eq(meetings.workspaceId, workspaceId),
-            eq(meetings.externalCalendarEventId, id),
-            isNull(meetings.deletedAt),
-          ),
-        );
+      await updateLinkedMeetingSchedule(db, workspaceId, id, {
+        title,
+        location,
+        startAt: times.startAt,
+        endAt: times.endAt,
+      });
     }
   }
 
@@ -1534,25 +1524,57 @@ export async function updateExternalCalendarEvent(
     }
   }
 
-  await db
-    .update(externalCalendarEvents)
-    .set({
+  // The new etag makes the next Google sync skip this event, so the linked
+  // meeting has to change here too.
+  await db.transaction(async (tx) => {
+    await tx
+      .update(externalCalendarEvents)
+      .set({
+        title: nextTitle,
+        description: nextDescription,
+        location: nextLocation,
+        allDay: times.allDay,
+        startAt: times.startAt,
+        endAt: times.endAt,
+        startDate: times.startDate,
+        endDate: times.endDate,
+        etag: nextEtag,
+        htmlLink: nextHtmlLink,
+        raw: patchedRaw,
+        updatedAt: new Date(),
+      })
+      .where(eq(externalCalendarEvents.id, external.id));
+    await updateLinkedMeetingSchedule(tx, workspaceId, external.id, {
       title: nextTitle,
-      description: nextDescription,
       location: nextLocation,
-      allDay: times.allDay,
       startAt: times.startAt,
       endAt: times.endAt,
-      startDate: times.startDate,
-      endDate: times.endDate,
-      etag: nextEtag,
-      htmlLink: nextHtmlLink,
-      raw: patchedRaw,
-      updatedAt: new Date(),
-    })
-    .where(eq(externalCalendarEvents.id, external.id));
+    });
+  });
 
   return getExternalCalendarEvent(workspaceId, external.id);
+}
+
+/** Google owns schedule for linked Backster note shells (ADR-037). */
+async function updateLinkedMeetingSchedule(
+  executor: DbExecutor,
+  workspaceId: string,
+  externalEventId: string,
+  schedule: Pick<
+    typeof meetings.$inferSelect,
+    "title" | "location" | "startAt" | "endAt"
+  >,
+): Promise<void> {
+  await executor
+    .update(meetings)
+    .set({ ...schedule, updatedAt: new Date() })
+    .where(
+      and(
+        eq(meetings.workspaceId, workspaceId),
+        eq(meetings.externalCalendarEventId, externalEventId),
+        isNull(meetings.deletedAt),
+      ),
+    );
 }
 
 type LinkedMeetingSchedule = {

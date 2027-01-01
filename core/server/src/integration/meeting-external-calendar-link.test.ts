@@ -555,3 +555,49 @@ test("ensure-meeting seriesApplyScope following skips past siblings", async () =
     await cleanup(ctx.workspaceId, ctx.userId);
   }
 });
+
+test("changing an event's time also moves its linked meeting", async () => {
+  const app = createApp();
+  const ctx = await seed();
+  try {
+    // Another provider, so the change does not go to Google.
+    await db
+      .update(externalCalendarEvents)
+      .set({ provider: "test_calendar" })
+      .where(eq(externalCalendarEvents.id, ctx.hashedId));
+    const meetingId = id("meeting");
+    await db.insert(meetings).values({
+      id: meetingId,
+      workspaceId: ctx.workspaceId,
+      title: "Neighbours over for drinks",
+      externalCalendarEventId: ctx.hashedId,
+      startAt: new Date("2026-10-17T18:00:00.000Z"),
+      endAt: new Date("2026-10-17T22:00:00.000Z"),
+    });
+
+    const changed = await json(
+      app,
+      `/api/v1/external-calendar-events/${ctx.hashedId}`,
+      ctx.secret,
+      {
+        method: "PATCH",
+        body: JSON.stringify({
+          allDay: false,
+          startAt: "2026-10-17T19:00:00.000Z",
+          endAt: "2026-10-17T20:45:00.000Z",
+        }),
+      },
+    );
+    assert.equal(changed.status, 200, JSON.stringify(changed.body));
+
+    const [meeting] = await db
+      .select()
+      .from(meetings)
+      .where(eq(meetings.id, meetingId));
+    assert.equal(meeting?.startAt?.toISOString(), "2026-10-17T19:00:00.000Z");
+    assert.equal(meeting?.endAt?.toISOString(), "2026-10-17T20:45:00.000Z");
+    assert.equal(meeting?.title, "Neighbours over for drinks");
+  } finally {
+    await cleanup(ctx.workspaceId, ctx.userId);
+  }
+});
