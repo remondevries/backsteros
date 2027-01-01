@@ -484,7 +484,11 @@ async function applyGenericRowUnchecked(
     const values = columns.map((col) => serializeBindValue(attemptRow[col]));
     const setClause = columns
       .filter((col) => !spec.pk.includes(col))
-      .map((col) => `"${col}" = EXCLUDED."${col}"`)
+      .map((col) =>
+        spec.name === "chat_messages" && col === "sender_contact_id"
+          ? `"${col}" = COALESCE(EXCLUDED."${col}", "${spec.name}"."${col}")`
+          : `"${col}" = EXCLUDED."${col}"`,
+      )
       .join(", ");
     const query = `
       INSERT INTO "${spec.name}" (${colList})
@@ -1417,6 +1421,22 @@ async function applyIntegrationSecretsRow(
   }) as Promise<"applied" | "skipped">;
 }
 
+/**
+ * Only the core that sent a chat reply knows its sender. The other core stores
+ * the same message from the Chatwoot webhook without one, often with a newer
+ * updated_at. So a known sender is taken over even when the row itself is older;
+ * the upsert never replaces a known sender with an empty one.
+ */
+async function adoptChatMessageSender(row: ReplicationRow): Promise<void> {
+  if (!row.sender_contact_id) return;
+  await sqlClient.unsafe(
+    `UPDATE chat_messages SET sender_contact_id = $1
+     WHERE workspace_id = $2 AND external_id = $3 AND sender_contact_id IS NULL
+       AND EXISTS (SELECT 1 FROM contacts WHERE id = $1)`,
+    [row.sender_contact_id, row.workspace_id, row.external_id] as never[],
+  );
+}
+
 export async function applyReplicationRow(
   table: KnownTable,
   inboundRow: ReplicationRow,
@@ -1424,6 +1444,7 @@ export async function applyReplicationRow(
   const config = getCoreReplicationConfig();
   const localRole = config?.role ?? "local";
   const row = sanitizeInboundRow(table, inboundRow);
+  if (table === "chat_messages") await adoptChatMessageSender(row);
   const spec = getTableSpec(table);
   if (!spec) {
     return "skipped";

@@ -10,11 +10,13 @@ import { createApp } from "../app.js";
 import { db, sqlClient } from "../db/index.js";
 import {
   chatConversations,
+  chatMessages,
   contacts,
   users,
   workspaceIntegrationSecrets,
   workspaces,
 } from "../db/schema.js";
+import { applyReplicationRow } from "../services/core-replication/apply.js";
 import { createChatMessage, upsertMessageFromChatwoot } from "../services/chat-service.js";
 
 const id = (prefix: string) => `${prefix}-${randomUUID()}`;
@@ -145,6 +147,34 @@ test("public chat assignee: real query, login exemption and ownership", async (c
   assert.equal(afterwards.assignee, null);
   assert.deepEqual(afterwards.replies, { [reply]: 0 });
   await assign({ assigneeId: contactId });
+
+  // The other core stores the same reply from the webhook, without a sender.
+  const stored = () =>
+    db.select().from(chatMessages).where(eq(chatMessages.externalId, reply)).then((rows) => rows[0]!);
+  const peerRow = async (sender: string | null, updatedAt: Date, content: string) => {
+    const row = await stored();
+    return applyReplicationRow("chat_messages", {
+      id: row.id,
+      workspace_id: workspaceId,
+      conversation_id: conversationId,
+      external_id: reply,
+      direction: "outgoing",
+      content,
+      private: false,
+      sender_contact_id: sender,
+      created_at: row.createdAt.toISOString(),
+      updated_at: updatedAt.toISOString(),
+    });
+  };
+  const later = new Date(Date.now() + 60_000);
+  assert.equal(await peerRow(null, later, "newer"), "applied");
+  assert.equal((await stored()).content, "newer");
+  assert.equal((await stored()).senderContactId, contactId);
+  // And the reverse: our row is newer but has no sender yet.
+  await db.update(chatMessages).set({ senderContactId: null }).where(eq(chatMessages.externalId, reply));
+  await peerRow(contactId, new Date(Date.now() - 60_000), "older");
+  assert.equal((await stored()).content, "newer");
+  assert.equal((await stored()).senderContactId, contactId);
 
   await db.update(contacts).set({ deletedAt: new Date() }).where(eq(contacts.id, contactId));
   assert.deepEqual((await ask(contactKey)).body, { assignee: null, people: [], replies: {} });
