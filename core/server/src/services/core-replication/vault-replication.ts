@@ -186,6 +186,13 @@ export function resetVaultListingStateForTests(): void {
   }
 }
 
+/** Test helper: release the recursive watcher so the process can exit. */
+export function stopVaultChangeWatcherForTests(): void {
+  vaultWatcher?.close();
+  vaultWatcher = null;
+  vaultWatcherRoot = null;
+}
+
 export function peekVaultDirtyPathsForTests(): string[] {
   return [...dirtyMarkdownPaths].sort();
 }
@@ -565,6 +572,71 @@ export async function resolveLocalMarkdownListing(
   const files = await listMarkdownFiles(vaultRoot);
   dirtyMarkdownPaths.clear();
   return { files, scanned: "full" };
+}
+
+/**
+ * Give local files the spelling the peer (or the last synced manifest) uses
+ * when the two differ only by case. On a case-insensitive disk `energy/a.pdf`
+ * lands in an existing `Energy/` folder, so a walk reports `Energy/a.pdf`;
+ * without this the synced path looks deleted and the other one looks new.
+ * Only relabels when both spellings resolve to the same file on disk.
+ */
+export async function alignVaultListingCase(
+  vaultRoot: string,
+  files: readonly VaultFileMeta[],
+  peerFiles: readonly VaultFileMeta[],
+  previous: VaultManifest,
+): Promise<VaultFileMeta[]> {
+  const peerPaths = new Set(peerFiles.map((file) => file.relativePath));
+  const peerByFold = new Map<string, string>();
+  for (const relativePath of peerPaths) {
+    peerByFold.set(relativePath.toLowerCase(), relativePath);
+  }
+  const previousByFold = new Map<string, string>();
+  for (const relativePath of Object.keys(previous)) {
+    previousByFold.set(relativePath.toLowerCase(), relativePath);
+  }
+
+  const byPath = new Map<string, VaultFileMeta>();
+  const relabelled: VaultFileMeta[] = [];
+  for (const file of files) {
+    const fold = file.relativePath.toLowerCase();
+    const known = peerPaths.has(file.relativePath)
+      ? file.relativePath
+      : (peerByFold.get(fold) ?? previousByFold.get(fold));
+    if (
+      known &&
+      known !== file.relativePath &&
+      (await isSameVaultFile(vaultRoot, known, file.relativePath))
+    ) {
+      relabelled.push({ ...file, relativePath: known });
+      continue;
+    }
+    byPath.set(file.relativePath, file);
+  }
+  if (relabelled.length === 0) return [...files];
+  // The relabelled entry carries the stat of the real on-disk name, so it
+  // replaces a manifest-derived entry for the same file.
+  for (const file of relabelled) byPath.set(file.relativePath, file);
+  return [...byPath.values()].sort((a, b) =>
+    a.relativePath.localeCompare(b.relativePath),
+  );
+}
+
+async function isSameVaultFile(
+  vaultRoot: string,
+  a: string,
+  b: string,
+): Promise<boolean> {
+  try {
+    const [infoA, infoB] = await Promise.all([
+      stat(resolveSafeVaultAbsolute(vaultRoot, a)),
+      stat(resolveSafeVaultAbsolute(vaultRoot, b)),
+    ]);
+    return infoA.dev === infoB.dev && infoA.ino === infoB.ino;
+  } catch {
+    return false;
+  }
 }
 
 export async function readVaultManifest(
@@ -1251,32 +1323,26 @@ export async function pushVaultToPeer(
 
   // After bootstrap/rsync, local may have no manifest yet. Use the peer
   // manifest as baseline so we only push real drift instead of every file.
+  // Only files that exist here: seeding a missing one would read as a local
+  // delete and be sent to the peer.
   let peerFiles: VaultFileMeta[] = options.tick?.peerFiles ?? [];
-  if (Object.keys(previous).length === 0 && peerFiles.length === 0) {
-    try {
-      peerFiles = await fetchPeerManifest(
-        config.peerUrl,
-        config.secret,
-        timeoutMs,
-      );
-      const seeded: VaultManifest = {};
-      for (const file of peerFiles) {
-        seeded[file.relativePath] = {
-          mtimeMs: file.mtimeMs,
-          size: file.size,
-        };
+  if (Object.keys(previous).length === 0) {
+    if (peerFiles.length === 0) {
+      try {
+        peerFiles = await fetchPeerManifest(
+          config.peerUrl,
+          config.secret,
+          timeoutMs,
+        );
+      } catch {
+        // Peer unreachable — fall through and page upserts from empty baseline
       }
-      previous = seeded;
-    } catch {
-      // Peer unreachable — fall through and page upserts from empty baseline
     }
-  } else if (Object.keys(previous).length === 0 && peerFiles.length > 0) {
+    const localPaths = new Set(current.map((file) => file.relativePath));
     const seeded: VaultManifest = {};
     for (const file of peerFiles) {
-      seeded[file.relativePath] = {
-        mtimeMs: file.mtimeMs,
-        size: file.size,
-      };
+      if (!localPaths.has(file.relativePath)) continue;
+      seeded[file.relativePath] = { mtimeMs: file.mtimeMs, size: file.size };
     }
     previous = seeded;
   }
@@ -1315,6 +1381,7 @@ export async function pushVaultToPeer(
 
   let upserted = 0;
   let deleted = 0;
+  let keptByPeer = 0;
   const nextManifest: VaultManifest = { ...previous };
 
   for (const file of upsertBatch) {
@@ -1411,17 +1478,31 @@ export async function pushVaultToPeer(
           `vault DELETE ${relativePath} failed (${response.status}): ${text}`,
         );
       }
+      const outcome = response.ok
+        ? ((await response.json().catch(() => null)) as {
+            result?: string;
+          } | null)
+        : null;
+      // Either way the path leaves the manifest. When the peer kept the file
+      // ("skipped": cloud never lets a peer DELETE remove an R2-only document)
+      // that makes the next tick pull it back instead of asking again forever.
       delete nextManifest[relativePath];
-      deleted += 1;
+      if (outcome?.result === "skipped") keptByPeer += 1;
+      else deleted += 1;
     } finally {
       clearTimeout(timeout);
     }
   }
 
-  // Keep peer-only files in the local manifest so pull-deletes and future
-  // LWW comparisons stay accurate after a push page.
+  // Record peer files this core also holds so pull-deletes and future LWW
+  // comparisons stay accurate after a push page. Never record one that is
+  // missing here (still waiting for a later pull page, or a refused delete):
+  // a manifest entry without a local file means "deleted locally", so the next
+  // tick would ask the peer to delete a file this core simply never had.
+  const currentPaths = new Set(current.map((file) => file.relativePath));
   for (const remote of peerFiles) {
     if (isSkippedVaultRelativePath(remote.relativePath)) continue;
+    if (!currentPaths.has(remote.relativePath)) continue;
     if (!nextManifest[remote.relativePath]) {
       nextManifest[remote.relativePath] = {
         mtimeMs: remote.mtimeMs,
@@ -1430,12 +1511,13 @@ export async function pushVaultToPeer(
     }
   }
 
-  if (upserted > 0 || deleted > 0) {
+  if (upserted > 0 || deleted > 0 || keptByPeer > 0) {
     await writeVaultManifest(vaultRoot, nextManifest);
     appendOpsLog(
       "info",
       "vault replication push",
-      `${upserted} upserted, ${deleted} deleted`,
+      `${upserted} upserted, ${deleted} deleted` +
+        (keptByPeer > 0 ? `, ${keptByPeer} kept by peer` : ""),
     );
   } else {
     const onDisk = await readVaultManifest(vaultRoot);
@@ -1503,6 +1585,13 @@ export async function syncVaultWithPeer(
     }
   }
 
+  tick.localFiles = await alignVaultListingCase(
+    vaultRoot,
+    listing.files,
+    tick.peerFiles ?? [],
+    previous,
+  );
+
   const pull = await pullVaultFromPeer({ ...options, tick });
   // Pull may have rewritten files + manifest. Fold its changes into this
   // tick's listing; re-listing from the manifest would hide local deletes
@@ -1513,7 +1602,7 @@ export async function syncVaultWithPeer(
     tick: {
       vaultRoot,
       localFiles: applyPullToVaultListing(
-        listing.files,
+        tick.localFiles,
         previous,
         previousAfterPull,
       ),
