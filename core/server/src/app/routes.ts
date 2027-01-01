@@ -9,6 +9,7 @@ import { registerCrmRoutes } from "./crm-routes.js";
 import { registerLetterRoutes } from "./letter-routes.js";
 import { registerSettingsRoutes } from "./settings-routes.js";
 import { registerEmailRoutes } from "./email-routes.js";
+import { registerChatPublicRoutes } from "./chat-public-routes.js";
 import { registerChatRoutes } from "./chat-routes.js";
 import { registerSocialRoutes } from "./social-routes.js";
 import { withAuth } from "./route-shared.js";
@@ -52,6 +53,7 @@ export function registerApiRoutes(app: Hono) {
   registerSettingsRoutes(app);
   registerEmailRoutes(app);
   registerChatRoutes(app);
+  registerChatPublicRoutes(app);
   registerAgentMessageWebhookRoutes(app);
   registerAgentRoutes(app);
   registerAgentChatRoutes(app);

@@ -62,6 +62,18 @@ export function hashBearerForRateLimit(
   return createHash("sha256").update(trimmed).digest("hex").slice(0, 32);
 }
 
+/**
+ * Website chat widgets poll without a login. They get their own bucket so busy
+ * chats cannot use up the "anon" budget that webhooks depend on.
+ */
+export function rateLimitBucket(
+  pathname: string,
+  authorization: string | null | undefined,
+): string {
+  if (pathname.startsWith("/api/v1/public/chat/")) return "public-chat";
+  return hashBearerForRateLimit(authorization);
+}
+
 export function consumeAgentsRateLimit(
   bucketKey: string,
   config: AgentsRateLimitConfig = readAgentsRateLimitConfig(),

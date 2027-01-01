@@ -6,7 +6,7 @@ import { isRouteAllowed } from "./allowlist.js";
 import type { AgentsBuild } from "./build-info.js";
 import {
   consumeAgentsRateLimit,
-  hashBearerForRateLimit,
+  rateLimitBucket,
   readAgentsRateLimitConfig,
 } from "./lib/rate-limit.js";
 
@@ -84,7 +84,7 @@ export function createApp(options: AgentsAppOptions) {
     }
 
     const rate = consumeAgentsRateLimit(
-      hashBearerForRateLimit(c.req.header("authorization")),
+      rateLimitBucket(url.pathname, c.req.header("authorization")),
       readAgentsRateLimitConfig(),
     );
     c.header("X-RateLimit-Limit", String(rate.limit));

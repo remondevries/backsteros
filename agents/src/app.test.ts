@@ -7,6 +7,7 @@ import { serve } from "@hono/node-server";
 
 import { createApp } from "./app.js";
 import {
+  rateLimitBucket,
   resetAgentsRateLimitForTests,
 } from "./lib/rate-limit.js";
 
@@ -122,4 +123,10 @@ test("node-server proxy does not crash on immutable fetch headers", async () => 
     upstream.close();
     delete process.env.AGENTS_RATE_LIMIT_ENABLED;
   }
+});
+
+test("website chat checks have their own rate limit bucket", () => {
+  assert.equal(rateLimitBucket("/api/v1/public/chat/assignee", undefined), "public-chat");
+  assert.equal(rateLimitBucket("/api/v1/webhooks/chatwoot", undefined), "anon");
+  assert.notEqual(rateLimitBucket("/api/v1/tasks", "Bearer a"), "anon");
 });

@@ -321,6 +321,21 @@ GET  /api/v1/tasks?paginated=true&status=waiting
 GET  /api/v1/tasks?paginated=true&support=true   # support tickets (same as /tickets)
 ```
 
+### Website chat assignee (public)
+
+The website chat widget asks who handles the visitor's chat. No API key: the visitor
+proves ownership with their Chatwoot contact key, which core checks with Chatwoot.
+
+| Route | Returns |
+| --- | --- |
+| `POST /api/v1/public/chat/assignee` | `{ assignee: { name, avatarPath } \| null }` |
+| `GET /api/v1/public/chat/assignee-photo/:token` | Portal photo, encrypted link valid for at most 1 hour |
+
+- Body (JSON, sent as `text/plain` to avoid a CORS preflight): `{ inbox, contactKey, conversationId }`.
+- A wrong key and an unknown chat both return the same 404. Never add ids, email or phone to the response.
+- Limits: 30 requests/min per chat, 120 ownership checks/min to Chatwoot, and a separate `public-chat` bucket on the agents door.
+- `avatarPath` is relative to the host the caller used. Photos need `AVATAR_URL_SIGNING_SECRET`; without it the widget shows initials.
+
 ### Support tickets (OS-187)
 
 Tickets are **tasks with `support: true`**, exposed as a first-class agents

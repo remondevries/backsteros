@@ -707,6 +707,8 @@ export async function withAuth(c: Context, next: Next) {
     c.req.path === "/api/v1/settings/google-analytics/oauth/callback" ||
     c.req.path === "/api/v1/webhooks/google-calendar" ||
     c.req.path.startsWith("/api/v1/public/avatars/") ||
+    // Website visitors prove chat ownership in the route.
+    c.req.path.startsWith("/api/v1/public/chat/") ||
     c.req.path.startsWith("/api/v1/public/spaces/") ||
     c.req.path.startsWith("/api/v1/public/file-task-callbacks/") ||
     c.req.path.startsWith("/api/v1/public/email-agent-callbacks/") ||
