@@ -277,7 +277,6 @@ async function writeTimerSession(
       ledger,
     );
   } else {
-    const durationSeconds = durationSecondsFromStopData(data);
     // Nothing running means the timer was already stopped (for example by a
     // status change); answer with that session instead of counting it again.
     entry =
@@ -286,7 +285,7 @@ async function writeTimerSession(
         {
           entityType: "task",
           entityId: taskId,
-          durationSeconds: durationSeconds > 0 ? durationSeconds : undefined,
+          actor: { userId: profile.userId, contactId: profile.contactId },
         },
         ledger,
       )) ??
@@ -893,29 +892,28 @@ export async function updateTaskTimerSessionActor(
     : null;
 }
 
-function durationSecondsFromStopData(data: unknown): number {
-  if (!data || typeof data !== "object" || Array.isArray(data)) return 0;
-  const value = (data as { durationSeconds?: unknown }).durationSeconds;
-  if (typeof value !== "number" || !Number.isFinite(value)) return 0;
-  return Math.max(0, Math.round(value));
-}
-
 /**
  * Start a timer session when status enters `in_progress`, attributed to the
- * assignee contact (not the agent/user who flipped the status).
+ * Falls back to the acting user or agent when there is no assignee.
  */
 export async function autoStartTaskTimerOnStatus(
   workspaceId: string,
   taskId: string,
   assigneeId: string | null | undefined,
   executor: DbExecutor = db,
+  actor?: TaskWriteActor | null,
 ): Promise<void> {
+  let timerActor = timerActorFromAssignee(assigneeId);
+  if (actor) {
+    const assigned = await resolveActorProfile(workspaceId, timerActor, executor);
+    if (!assigned.userId && !assigned.contactId) timerActor = actor;
+  }
   await createClientTaskActivity(
     workspaceId,
     taskId,
     "timer_started",
     {},
-    timerActorFromAssignee(assigneeId),
+    timerActor,
     executor,
   );
 }
@@ -929,11 +927,23 @@ export async function autoStopTaskTimerOnStatus(
   taskId: string,
   executor: DbExecutor = db,
   now: Date = new Date(),
+  actor?: TaskWriteActor | null,
 ): Promise<{ trackedDurationSeconds: number | null } | null> {
   const ledger = executor as unknown as timeEntryService.DbExecutor;
+  const profile = actor
+    ? await resolveActorProfile(workspaceId, actor, executor)
+    : null;
   const stopped = await timeEntryService.stopOpenTimeEntry(
     workspaceId,
-    { entityType: "task", entityId: taskId, endedAt: now, now },
+    {
+      entityType: "task",
+      entityId: taskId,
+      endedAt: now,
+      now,
+      actor: profile
+        ? { userId: profile.userId, contactId: profile.contactId }
+        : null,
+    },
     ledger,
   );
   if (!stopped) return null;

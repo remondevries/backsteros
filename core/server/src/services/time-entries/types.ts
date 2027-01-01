@@ -56,9 +56,12 @@ export type CheckpointOpenTimeEntryInput = {
 export type StopOpenTimeEntryInput = {
   entityType: TimeEntryEntityType;
   entityId: string;
+  entryId?: string;
   endedAt?: Date;
+  /** Accepted for older clients; the server derives the duration from timestamps. */
   durationSeconds?: number;
   now?: Date;
+  actor?: TimeEntryActor | null;
 };
 
 export type ApplyEntityTrackedDurationInput = {

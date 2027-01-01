@@ -8,6 +8,7 @@ import { createApp } from "../app.js";
 import { db, sqlClient } from "../db/index.js";
 import {
   apiKeys,
+  contacts,
   projects,
   taskActivities,
   tasks,
@@ -17,6 +18,7 @@ import {
 } from "../db/schema.js";
 import { apiKeyLookupPrefix, hashApiKey } from "../lib/crypto.js";
 import * as timeEntryService from "../services/time-entries/index.js";
+import { applySyncChange } from "../services/sync/apply-sync-change.js";
 import { autoStopTaskTimerOnStatus } from "../services/task-activities.js";
 
 process.env.BACKSTEROS_INTEGRATION_TEST = "1";
@@ -98,6 +100,14 @@ async function seed() {
   return { workspaceId, taskId, secret, app: createApp() };
 }
 
+async function ageTimer(workspaceId: string, entryId: string, seconds: number) {
+  const startedAt = new Date(Date.now() - seconds * 1000);
+  await db
+    .update(timeEntries)
+    .set({ startedAt, updatedAt: startedAt })
+    .where(and(eq(timeEntries.workspaceId, workspaceId), eq(timeEntries.id, entryId)));
+}
+
 test("ledger start/checkpoint/stop keeps task cache = SUM(time_entries)", async () => {
   const { workspaceId, taskId, secret, app } = await seed();
 
@@ -135,6 +145,7 @@ test("ledger start/checkpoint/stop keeps task cache = SUM(time_entries)", async 
   assert.equal(afterCheckpoint, 120);
   assert.equal(taskAfterCheckpoint?.trackedDurationSeconds, 120);
 
+  await ageTimer(workspaceId, started!.id, 150);
   const stopped = await json(
     app,
     `/api/v1/time-entries/${started!.id}/stop`,
@@ -284,7 +295,7 @@ test("list ?open=true aliases openOnly and returns only open rows", async () => 
   assert.equal(entries![0]!.endedAt, null);
 });
 
-test("autoStop on multi-day stale open records checkpointed duration not wall", async () => {
+test("autoStop on multi-day stale open records elapsed wall time", async () => {
   const { workspaceId, taskId } = await seed();
 
   const started = await timeEntryService.startOpenTimeEntry(workspaceId, {
@@ -329,17 +340,17 @@ test("autoStop on multi-day stale open records checkpointed duration not wall", 
     )
     .limit(1);
   assert.ok(closed?.endedAt);
-  assert.equal(closed!.durationSeconds, 5034);
+  assert.equal(closed!.durationSeconds, Math.round((stopAt.getTime() - closed!.startedAt.getTime()) / 1000));
 
   const sum = await timeEntryService.sumEntityDurationSeconds(
     workspaceId,
     "task",
     taskId,
   );
-  assert.equal(sum, 5034);
+  assert.equal(sum, Math.round((stopAt.getTime() - closed!.startedAt.getTime()) / 1000));
 });
 
-test("autoStop on actively checkpointed entry adds only since last checkpoint", async () => {
+test("autoStop on actively checkpointed entry records elapsed wall time", async () => {
   const { workspaceId, taskId } = await seed();
 
   const started = await timeEntryService.startOpenTimeEntry(workspaceId, {
@@ -354,6 +365,7 @@ test("autoStop on actively checkpointed entry adds only since last checkpoint", 
     .update(timeEntries)
     .set({
       durationSeconds: 100,
+      startedAt: new Date(checkpointAt.getTime() - 100_000),
       updatedAt: checkpointAt,
     })
     .where(
@@ -390,6 +402,7 @@ test("late checkpoint after stop does not change the stopped row", async () => {
   });
   assert.ok(started);
 
+  await ageTimer(workspaceId, started!.id, 42);
   const stopped = await json(
     app,
     `/api/v1/time-entries/${started!.id}/stop`,
@@ -551,6 +564,9 @@ test("timer events from older clients write one time entry and no activity rows"
 
   assert.equal((await post({ type: "timer_started" })).status, 201);
   assert.equal((await post({ type: "timer_started" })).status, 201);
+  const timer = await timeEntryService.findOpenTimeEntry(workspaceId, "task", taskId);
+  assert.ok(timer);
+  await ageTimer(workspaceId, timer.id, 120);
   assert.equal((await post(stop)).status, 201);
   // A second stop finds nothing running and must not count again.
   assert.equal((await post(stop)).status, 201);
@@ -637,4 +653,105 @@ test("the activity feed pages through timers and other events in order", async (
     seen.map((row) => row.createdAt),
     seen.map((row) => row.createdAt).sort().reverse(),
   );
+});
+
+test("OS-234: every stop path saves elapsed time and attributes unassigned agent timers", async () => {
+  const modes = ["rest", "patch", "activity", "status", "powersync-activity", "powersync-status"] as const;
+  for (const mode of modes) {
+    const { workspaceId, taskId, secret, app } = await seed();
+    const contactId = id("contact");
+    await db.insert(contacts).values({
+      id: contactId,
+      workspaceId,
+      key: id("agent"),
+      name: "Timer agent",
+      firstName: "Timer",
+    });
+    const [workspace] = await db.select().from(workspaces).where(eq(workspaces.id, workspaceId));
+    await db.update(apiKeys).set({ contactId }).where(eq(apiKeys.workspaceId, workspaceId));
+
+    await db.update(tasks).set({ status: "backlog" }).where(eq(tasks.id, taskId));
+    const start = await json(app, "/api/v1/tasks/" + taskId, secret, {
+      method: "PATCH",
+      body: JSON.stringify({ status: "in_progress" }),
+    });
+    assert.equal(start.status, 200, JSON.stringify(start.body));
+    const open = await timeEntryService.findOpenTimeEntry(workspaceId, "task", taskId);
+    assert.ok(open, mode);
+    assert.equal(open.actorContactId, contactId, mode);
+    assert.equal(open.actorUserId, null, mode);
+
+    const startedAt = new Date(Date.now() - 435_000);
+    await db.update(timeEntries)
+      .set({ startedAt, updatedAt: startedAt, durationSeconds: 0, actorUserId: null, actorContactId: null })
+      .where(eq(timeEntries.id, open.id));
+
+    if (mode === "rest") {
+      const res = await json(app, "/api/v1/time-entries/" + open.id + "/stop", secret, {
+        method: "POST",
+        body: JSON.stringify({ durationSeconds: 0 }),
+      });
+      assert.equal(res.status, 200, JSON.stringify(res.body));
+    } else if (mode === "patch") {
+      const res = await json(app, "/api/v1/time-entries/" + open.id, secret, {
+        method: "PATCH",
+        body: JSON.stringify({
+          endedAt: new Date(startedAt.getTime() + 435_400).toISOString(),
+          durationSeconds: 0,
+        }),
+      });
+      assert.equal(res.status, 200, JSON.stringify(res.body));
+    } else if (mode === "activity") {
+      const res = await json(app, "/api/v1/tasks/" + taskId + "/activities", secret, {
+        method: "POST",
+        body: JSON.stringify({ type: "timer_stopped", data: { durationSeconds: 0 } }),
+      });
+      assert.equal(res.status, 201, JSON.stringify(res.body));
+    } else if (mode === "status") {
+      const res = await json(app, "/api/v1/tasks/" + taskId, secret, {
+        method: "PATCH",
+        body: JSON.stringify({ status: "completed" }),
+      });
+      assert.equal(res.status, 200, JSON.stringify(res.body));
+    } else if (mode === "powersync-activity") {
+      await applySyncChange(
+        workspaceId,
+        {
+          entity: "task_activity",
+          entity_id: id("sync"),
+          operation: "upsert",
+          payload: { task_id: taskId, type: "timer_stopped", data: { durationSeconds: 0 } },
+          updated_at: Date.now(),
+        },
+        db,
+        { powerSyncClientUpload: true, actingContactId: contactId },
+      );
+    } else {
+      await applySyncChange(
+        workspaceId,
+        {
+          entity: "task",
+          entity_id: taskId,
+          operation: "patch",
+          payload: { status: "completed" },
+          updated_at: Date.now(),
+        },
+        db,
+        { powerSyncClientUpload: true, actingUserId: workspace!.ownerUserId },
+      );
+    }
+
+    const closed = await timeEntryService.getTimeEntry(workspaceId, open.id);
+    assert.ok(closed?.endedAt, mode);
+    const expected = Math.round((closed.endedAt.getTime() - startedAt.getTime()) / 1000);
+    assert.equal(closed.durationSeconds, expected, mode);
+    assert.ok(closed.durationSeconds >= 434 && closed.durationSeconds <= 445, mode);
+    if (mode === "powersync-status") {
+      assert.equal(closed.actorUserId, workspace!.ownerUserId, mode);
+    } else {
+      assert.equal(closed.actorContactId, contactId, mode);
+    }
+    const [task] = await db.select().from(tasks).where(eq(tasks.id, taskId));
+    assert.equal(task?.trackedDurationSeconds, expected, mode);
+  }
 });

@@ -14,6 +14,7 @@ export {
   resolveEntityContext,
   resolveOpenEntrySessionSeconds,
   sessionShareFromEntityTotal,
+  stoppedTimerDurationSeconds,
   startOpenTimeEntry,
   stopOpenTimeEntry,
   stopTimeEntryById,

@@ -74,6 +74,23 @@ export function resolveOpenEntrySessionSeconds(input: {
   return checkpointed + sinceCheckpoint;
 }
 
+/** A stopped timer records the elapsed time between its start and end. */
+export function stoppedTimerDurationSeconds(startedAt: Date, endedAt: Date): number {
+  return Math.max(0, Math.round((endedAt.getTime() - startedAt.getTime()) / 1000));
+}
+
+function missingActorPatch(
+  entry: Pick<TimeEntryRow, "actorUserId" | "actorContactId">,
+  actor?: TimeEntryActor | null,
+) {
+  if (entry.actorUserId || entry.actorContactId || !actor) return {};
+  if (!actor.userId && !actor.contactId) return {};
+  return {
+    actorUserId: actor.userId ?? null,
+    actorContactId: actor.contactId ?? null,
+  };
+}
+
 export function toTimeEntry(row: TimeEntryRow): TimeEntry {
   return {
     id: row.id,
@@ -513,31 +530,26 @@ export async function stopOpenTimeEntry(
   input: StopOpenTimeEntryInput,
   executor: DbExecutor = db,
 ): Promise<TimeEntryRow | null> {
-  const open = await findOpenTimeEntry(
-    workspaceId,
-    input.entityType,
-    input.entityId,
-    executor,
-  );
-  if (!open) return null;
+  const open = input.entryId
+    ? await getTimeEntry(workspaceId, input.entryId, executor)
+    : await findOpenTimeEntry(
+        workspaceId,
+        input.entityType,
+        input.entityId,
+        executor,
+      );
+  if (!open || open.endedAt != null) return null;
 
   const now = input.now ?? new Date();
   const endedAt = input.endedAt ?? now;
-  const durationSeconds =
-    input.durationSeconds != null
-      ? Math.max(0, Math.round(input.durationSeconds))
-      : resolveOpenEntrySessionSeconds({
-          startedAt: open.startedAt,
-          updatedAt: open.updatedAt,
-          durationSeconds: open.durationSeconds ?? 0,
-          now: endedAt,
-        });
+  const durationSeconds = stoppedTimerDurationSeconds(open.startedAt, endedAt);
 
   const [row] = await executor
     .update(timeEntries)
     .set({
       endedAt,
       durationSeconds,
+      ...missingActorPatch(open, input.actor),
       updatedAt: now,
     })
     .where(
@@ -566,6 +578,7 @@ export async function stopTimeEntryById(
   id: string,
   input: StopTimeEntryInput = {},
   executor: DbExecutor = db,
+  actor?: TimeEntryActor | null,
 ): Promise<TimeEntryRow | null> {
   const existing = await getTimeEntry(workspaceId, id, executor);
   if (!existing || existing.endedAt != null) return existing;
@@ -575,8 +588,10 @@ export async function stopTimeEntryById(
     {
       entityType: existing.entityType as TimeEntryEntityType,
       entityId: existing.entityId,
+      entryId: existing.id,
       endedAt: input.endedAt ? new Date(input.endedAt) : undefined,
       durationSeconds: input.durationSeconds,
+      actor,
     },
     executor,
   );
@@ -632,7 +647,9 @@ export async function createTimeEntry(
     input.durationSeconds != null
       ? Math.max(0, Math.round(input.durationSeconds))
       : null;
-  if (durationSeconds == null && endedAt) {
+  if (input.source === "timer" && endedAt) {
+    durationSeconds = stoppedTimerDurationSeconds(startedAt, endedAt);
+  } else if (durationSeconds == null && endedAt) {
     durationSeconds = Math.max(
       0,
       Math.floor((endedAt.getTime() - startedAt.getTime()) / 1000),
@@ -696,6 +713,7 @@ export async function updateTimeEntry(
   id: string,
   input: UpdateTimeEntryInput,
   executor: DbExecutor = db,
+  actor?: TimeEntryActor | null,
 ): Promise<TimeEntryRow | null> {
   const existing = await getTimeEntry(workspaceId, id, executor);
   if (!existing) return null;
@@ -715,20 +733,13 @@ export async function updateTimeEntry(
       ? Math.max(0, Math.round(input.durationSeconds))
       : existing.durationSeconds;
 
+  const closing = existing.endedAt == null && endedAt != null;
   if (
-    input.durationSeconds === undefined &&
     endedAt &&
-    existing.endedAt == null &&
-    (input.startedAt !== undefined || input.endedAt !== undefined)
+    closing &&
+    (existing.source === "timer" || input.durationSeconds === undefined)
   ) {
-    // Closing an open row via PATCH without an explicit duration: use the
-    // checkpoint-aware resolver (not raw wall from startedAt).
-    durationSeconds = resolveOpenEntrySessionSeconds({
-      startedAt,
-      updatedAt: existing.updatedAt,
-      durationSeconds: existing.durationSeconds ?? 0,
-      now: endedAt,
-    });
+    durationSeconds = stoppedTimerDurationSeconds(startedAt, endedAt);
   }
 
   const nextLabelIds =
@@ -742,6 +753,7 @@ export async function updateTimeEntry(
   const [row] = await executor
     .update(timeEntries)
     .set({
+      ...(closing ? missingActorPatch(existing, actor) : {}),
       ...(input.actorContactId !== undefined
         ? { actorContactId: input.actorContactId }
         : {}),

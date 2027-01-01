@@ -57,6 +57,8 @@ export type TaskWriteOptions = {
    * start/stop; those replicate as task_activity / timer sync entities.
    */
   skipActivitySideEffects?: boolean;
+  /** Authenticated sync caller, used only when a timer has no actor. */
+  timerActor?: TaskWriteActor | null;
   allowAgentInboxApproval?: boolean;
   authKind?: "api_key" | "local_shell";
   /**
@@ -400,6 +402,7 @@ async function createTaskWithExecutor(
           row.id,
           row.assigneeId,
           executor,
+          actor ?? options?.timerActor,
         );
       }
     }
@@ -835,6 +838,7 @@ export async function updateTask(
           id,
           row.assigneeId,
           executor,
+          actor ?? options?.timerActor,
         );
       } else if (
         input.status !== undefined &&
@@ -844,6 +848,8 @@ export async function updateTask(
           workspaceId,
           id,
           executor,
+          undefined,
+          actor ?? options?.timerActor,
         );
         if (
           stopped &&

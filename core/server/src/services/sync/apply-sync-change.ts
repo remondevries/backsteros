@@ -126,6 +126,21 @@ import * as crmRelationshipLabelsService from "../crm-relationship-labels.js";
 import * as crmActivitiesService from "../crm-activities.js";
 import * as taskLabelService from "../task-labels.js";
 import * as documentPropertyTypeService from "../document-property-types.js";
+
+function syncTimerActorFromOptions(options?: ApplySyncChangeOptions): {
+  userId: string | null;
+  contactId?: string | null;
+  kind?: "user" | "agent" | "contact";
+} {
+  if (options?.actingContactId) {
+    return { userId: null, contactId: options.actingContactId, kind: "contact" };
+  }
+  if (options?.actingUserId) {
+    return { userId: options.actingUserId, kind: "user" };
+  }
+  return { userId: null, kind: "agent" };
+}
+
 export async function applySyncChange(
   workspaceId: string,
   change: SyncChange,
@@ -270,12 +285,19 @@ export async function applySyncChange(
         executor,
       );
       const input = mapTaskUpsert(change.payload);
+      const syncTimerActor = options?.actingContactId
+        ? { userId: null, contactId: options.actingContactId, kind: "contact" as const }
+        : options?.actingUserId
+          ? { userId: options.actingUserId, kind: "user" as const }
+          : null;
       const taskWriteOptions = options?.peerReplay
         ? {
             updatedAt: options.peerReplay.updatedAt,
             skipActivitySideEffects: true,
           }
-        : undefined;
+        : syncTimerActor
+          ? { timerActor: syncTimerActor }
+          : undefined;
 
       if (existing) {
         const row = await taskProjectService.updateTask(
@@ -1797,7 +1819,9 @@ export async function applySyncChange(
           ? { userId: null, contactId: actorContactId, kind: "contact" }
           : actorUserId
             ? { userId: actorUserId, kind: "user" }
-            : { userId: null, kind: "agent" },
+            : parsed.data.type === "timer_started" || parsed.data.type === "timer_stopped"
+              ? syncTimerActorFromOptions(options)
+              : { userId: null, kind: "agent" },
         executor,
         change.entity_id,
       );

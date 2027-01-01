@@ -149,6 +149,8 @@ export function registerTimeEntryRoutes(app: Hono) {
       auth.workspaceId,
       existing.id,
       parsed.data,
+      undefined,
+      writeActorFromAuth(auth),
     );
     if (!row) return c.json(notFound("Time entry"), 404);
     announceTimeEntryWrite(row);
@@ -218,6 +220,8 @@ export function registerTimeEntryRoutes(app: Hono) {
       auth.workspaceId,
       existing.id,
       parsed.data,
+      undefined,
+      writeActorFromAuth(auth),
     );
     if (!row) return c.json(notFound("Time entry"), 404);
     announceTimeEntryWrite(row);
