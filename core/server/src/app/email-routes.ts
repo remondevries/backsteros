@@ -1070,6 +1070,26 @@ export function registerEmailRoutes(app: Hono) {
     }
     return c.json(metadata);
   });
+  app.get(
+    "/api/v1/email/threads/by-display-id/:displayId/preview",
+    async (c) => {
+      const auth = getAuth(c);
+      if (!can(auth, "email:read")) return c.json(forbidden(), 403);
+      try {
+        const preview = await agentmailSettingsService.getEmailThreadPreview(
+          auth.workspaceId,
+          decodeURIComponent(c.req.param("displayId")),
+        );
+        return preview
+          ? c.json(preview)
+          : c.json({ error: "Email thread not found", code: "not_found" }, 404);
+      } catch (error) {
+        const message =
+          error instanceof Error ? error.message : "Could not load the email";
+        return c.json({ error: message, code: "bad_request" }, 400);
+      }
+    },
+  );
   app.patch(
     "/api/v1/email/inboxes/:inboxId/threads/:threadKey/metadata",
     zValidator("json", updateEmailThreadMetadataSchema),

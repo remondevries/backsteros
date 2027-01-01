@@ -1,4 +1,8 @@
-import type { AgentMailMessage, AgentMailMessageDetail } from "@backsteros/contracts";
+import type {
+  AgentMailMessage,
+  AgentMailMessageDetail,
+  EmailThreadPreview,
+} from "@backsteros/contracts";
 import { and, eq, isNull, sql } from "drizzle-orm";
 
 import {
@@ -493,6 +497,91 @@ export async function getAgentMailThread(
   }
   const client = new AgentMailClient({ apiKey });
   return client.getThread(inboxId, threadId);
+}
+
+const PREVIEW_MAX_CHARS = 300;
+
+function previewText(message: {
+  text: string | null;
+  extractedText?: string | null;
+  preview: string | null;
+}): string {
+  const raw = [message.extractedText, message.text, message.preview].find(
+    (value) => value?.trim(),
+  );
+  return (raw ?? "").replace(/\s+/g, " ").trim().slice(0, PREVIEW_MAX_CHARS);
+}
+
+/**
+ * Hover preview for `E-403`: the newest received message, or the newest sent
+ * one when nothing came in. Null when the thread is unknown or gone.
+ */
+export async function getEmailThreadPreview(
+  workspaceId: string,
+  displayId: string,
+  fetchImpl?: typeof fetch,
+): Promise<EmailThreadPreview | null> {
+  const thread = await emailThreadsService.getEmailThreadByDisplayId(
+    workspaceId,
+    displayId,
+  );
+  if (!thread) return null;
+  const apiKey = (await getSecretRow(workspaceId))?.agentmailApiKey?.trim();
+  if (!apiKey) {
+    throw new AgentMailApiError(400, "", "AgentMail API key is not configured");
+  }
+  const client = new AgentMailClient({ apiKey, fetchImpl });
+  const { inboxId, threadKey } = thread;
+  const base = {
+    displayId: thread.displayId,
+    status: thread.status,
+    contactId: thread.contactId,
+    organizationId: thread.organizationId,
+  };
+  try {
+    if (isDraftMetadataThreadKey(threadKey)) {
+      const draft = await client.getDraft(
+        inboxId,
+        threadKey.trim().slice("draft:".length),
+      );
+      return {
+        ...base,
+        subject: draft.subject ?? "",
+        preview: previewText(draft),
+        from: "",
+        to: draft.to,
+        outbound: true,
+        timestamp: draft.updatedAt,
+      };
+    }
+    // A message without a thread is stored under its own id.
+    const messages = threadKey.startsWith("<")
+      ? [await client.getMessage(inboxId, threadKey)]
+      : (await client.getThread(inboxId, threadKey)).messages;
+    const newestFirst = [...messages].sort(
+      (a, b) => (Date.parse(b.timestamp) || 0) - (Date.parse(a.timestamp) || 0),
+    );
+    const received = newestFirst.find(
+      (message) => !isAgentMailOutboundMessage(message.labels),
+    );
+    const message = received ?? newestFirst[0];
+    if (!message) return null;
+    const party = thread.messageParties?.[message.messageId];
+    return {
+      ...base,
+      contactId: party?.contactId ?? base.contactId,
+      organizationId: party?.organizationId ?? base.organizationId,
+      subject: message.subject,
+      preview: previewText(message),
+      from: message.from,
+      to: message.to,
+      outbound: !received,
+      timestamp: message.timestamp,
+    };
+  } catch (error) {
+    if (error instanceof AgentMailApiError && error.status === 404) return null;
+    throw error;
+  }
 }
 
 /**

@@ -255,6 +255,25 @@ export const emailThreadMetadataSchema = z.object({
   updatedAt: z.string().datetime(),
 });
 
+/** Short read-only preview of one thread, for hover cards on `E-403` links. */
+export const emailThreadPreviewSchema = z.object({
+  displayId: z.string(),
+  status: emailThreadStatusSchema,
+  subject: z.string(),
+  /** Plain text on one line, cut short. */
+  preview: z.string(),
+  /** `Name <address>`; empty for an unsent draft. */
+  from: z.string(),
+  to: z.array(z.string()),
+  /** Nothing was received yet: the other side is in `to`. */
+  outbound: z.boolean(),
+  timestamp: z.string(),
+  contactId: z.string().nullable(),
+  organizationId: z.string().nullable(),
+});
+
+export type EmailThreadPreview = z.infer<typeof emailThreadPreviewSchema>;
+
 export const updateEmailThreadMetadataSchema = z.object({
   organizationId: z.string().nullable().optional(),
   contactId: z.string().nullable().optional(),

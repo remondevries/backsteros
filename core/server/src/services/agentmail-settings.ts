@@ -41,6 +41,7 @@ export {
 export {
   listAgentMailMessages,
   getAgentMailMessage,
+  getEmailThreadPreview,
   getAgentMailThread,
   getAgentMailMessageForRetriage,
   getAgentMailMessageAttachment,
