@@ -14,6 +14,10 @@ import { newId } from "../../lib/crypto.js";
 import { getMoneybirdCredentials } from "../moneybird-settings.js";
 import { assignTransferCategoriesOnImport } from "./assign-transfer-category.js";
 import {
+  isCapturedMoneybirdMutation,
+  matchSettledReplacements,
+} from "./moneybird-settlement-match.js";
+import {
   getBankAccountById,
   commitFinancialTransactionCreates,
   commitFinancialTransactionDeletes,
@@ -242,6 +246,10 @@ async function syncBankAccountFromMoneybirdUnlocked(
       raw: financialTransactions.raw,
       fingerprint: financialTransactions.fingerprint,
       bookedOn: financialTransactions.bookedOn,
+      amountCents: financialTransactions.amountCents,
+      currency: financialTransactions.currency,
+      payee: financialTransactions.payee,
+      memo: financialTransactions.memo,
     })
     .from(financialTransactions)
     .where(
@@ -307,10 +315,6 @@ async function syncBankAccountFromMoneybirdUnlocked(
   let removed = 0;
   let duplicates = 0;
 
-  if (orphanIds.length > 0) {
-    removed = await commitFinancialTransactionDeletes(workspaceId, orphanIds);
-  }
-
   // Fetch every remote mutation so we can refresh stale rows and compute the
   // mutation sum for Moneybird ledger alignment (balance-sheet vs mutations).
   const allMutations: MoneybirdFinancialMutation[] = [];
@@ -326,6 +330,145 @@ async function syncBankAccountFromMoneybirdUnlocked(
     { id: string } & FinancialTransactionSyncCreateInput
   > = [];
 
+  // Card authorisations settle under a new mutation id; the authorised
+  // mutation stays in Moneybird as amount 0 / "captured" but drops out of the
+  // synchronization list, so its local row shows up as an orphan. Carry that
+  // row (same id, category, organization, notes, ...) over to the settled
+  // mutation instead of deleting it and inserting a blank row.
+  const replacedLocalIds = new Set<string>();
+  const replacedRemoteIds = new Set<string>();
+  const keptAmbiguousLocalIds = new Set<string>();
+  if (orphanIds.length > 0) {
+    const orphanIdSet = new Set(orphanIds);
+    const orphanRows = localRows.filter(
+      (row) => orphanIdSet.has(row.id) && row.externalId,
+    );
+    const orphanMutations = new Map<string, MoneybirdFinancialMutation>();
+    let orphanLookupOk = true;
+    try {
+      for (const idChunk of chunkIds(
+        orphanRows.map((row) => row.externalId!),
+        MUTATION_FETCH_CHUNK,
+      )) {
+        const mutations = await client.fetchFinancialMutationsByIds(idChunk);
+        for (const mutation of mutations) {
+          orphanMutations.set(mutation.id, mutation);
+        }
+      }
+    } catch (err) {
+      orphanLookupOk = false;
+      console.warn(
+        "[moneybird-sync] orphan lookup failed; keeping orphan rows until the next sync:",
+        err instanceof Error ? err.message : err,
+      );
+    }
+
+    if (orphanLookupOk) {
+      const capturedOrphans = orphanRows.filter((row) => {
+        const mutation = orphanMutations.get(row.externalId!);
+        return mutation != null && isCapturedMoneybirdMutation(mutation);
+      });
+      if (capturedOrphans.length > 0) {
+        const missingSet = new Set(missingIds);
+        const candidateInputs = new Map<
+          string,
+          { id: string } & FinancialTransactionSyncCreateInput
+        >();
+        const candidates = [];
+        for (const mutation of allMutations) {
+          if (!missingSet.has(mutation.id)) continue;
+          if (
+            mutation.financialAccountId &&
+            mutation.financialAccountId !== moneybirdFinancialAccountId
+          ) {
+            continue;
+          }
+          const ledger = mapMoneybirdMutationToLedgerRow(mutation, account.type);
+          candidates.push({
+            externalId: ledger.externalId,
+            bookedOn: ledger.bookedOn,
+            amountCents: ledger.amountCents,
+            currency: ledger.currency,
+            payee: ledger.payee,
+            memo: ledger.memo,
+            settlementState: ledger.settlementState,
+          });
+          candidateInputs.set(ledger.externalId, {
+            id: "",
+            bankAccountId,
+            bookedOn: ledger.bookedOn,
+            amountCents: ledger.amountCents,
+            currency: ledger.currency,
+            payee: ledger.payee,
+            counterparty: ledger.counterparty,
+            memo: ledger.memo,
+            balanceAfterCents: null,
+            externalId: ledger.externalId,
+            fingerprint: ledger.fingerprint,
+            sourceCode: ledger.sourceCode,
+            sourceType: ledger.sourceType,
+            settlementState: ledger.settlementState,
+            raw: ledger.raw,
+          });
+        }
+        const { matches, ambiguous } = matchSettledReplacements(
+          capturedOrphans.map((row) => ({
+            id: row.id,
+            bookedOn: row.bookedOn,
+            amountCents: row.amountCents,
+            currency: row.currency,
+            payee: row.payee,
+            memo: row.memo,
+          })),
+          candidates,
+        );
+        const replacements: Array<
+          { id: string; moneybirdSettlementReplace: true } & FinancialTransactionSyncCreateInput
+        > = [];
+        for (const [localId, remoteId] of matches) {
+          const input = candidateInputs.get(remoteId);
+          if (!input) continue;
+          replacements.push({
+            ...input,
+            id: localId,
+            moneybirdSettlementReplace: true,
+          });
+          replacedLocalIds.add(localId);
+          replacedRemoteIds.add(remoteId);
+        }
+        if (replacements.length > 0) {
+          updated += await commitFinancialTransactionLedgerRefreshes(
+            workspaceId,
+            replacements,
+          );
+          for (const replacement of replacements) {
+            console.info(
+              "[moneybird-sync] settled card charge kept row=" + replacement.id + " newExternalId=" + replacement.externalId + " account=" + bankAccountId,
+            );
+          }
+        }
+        for (const [localId, candidateIds] of ambiguous) {
+          keptAmbiguousLocalIds.add(localId);
+          console.warn(
+            "[moneybird-sync] ambiguous settled replacement; leaving row=" + localId + " unchanged account=" + bankAccountId + " candidates=" + candidateIds.join(","),
+          );
+        }
+      }
+    } else {
+      for (const row of orphanRows) keptAmbiguousLocalIds.add(row.id);
+    }
+  }
+
+  const deleteOrphanIds = orphanIds.filter(
+    (id) => !replacedLocalIds.has(id) && !keptAmbiguousLocalIds.has(id),
+  );
+  if (deleteOrphanIds.length > 0) {
+    removed = await commitFinancialTransactionDeletes(
+      workspaceId,
+      deleteOrphanIds,
+    );
+  }
+
   const refreshIdSet = new Set([...missingIds, ...staleIds]);
   for (const mutation of allMutations) {
     if (
@@ -335,6 +478,7 @@ async function syncBankAccountFromMoneybirdUnlocked(
       continue;
     }
     if (!refreshIdSet.has(mutation.id)) continue;
+    if (replacedRemoteIds.has(mutation.id)) continue;
     const ledger = mapMoneybirdMutationToLedgerRow(mutation, account.type);
     const local = localByExternalId.get(mutation.id);
     const input: FinancialTransactionSyncCreateInput = {

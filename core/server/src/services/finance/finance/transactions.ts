@@ -665,10 +665,19 @@ export async function refreshTransactionLedgerFromSync(
     ? current.userEditedFields.filter((field): field is string => typeof field === "string")
     : [];
   const keepBookedOn = edited.includes("bookedOn");
+  // Settlement replacement: the same card charge now lives under a new
+  // Moneybird mutation id. Move the row's identity to that id in place.
+  const externalId = asSyncNullableString(payload.externalId);
+  const fingerprint = asSyncString(payload.fingerprint)?.trim();
+  const replaceIdentity =
+    payload.moneybirdSettlementReplace === true &&
+    Boolean(externalId) &&
+    Boolean(fingerprint);
 
   const [row] = await executor
     .update(financialTransactions)
     .set({
+      ...(replaceIdentity ? { externalId, fingerprint } : {}),
       ...(keepBookedOn ? {} : { bookedOn }),
       amountCents,
       currency,
@@ -695,7 +704,9 @@ export async function refreshTransactionLedgerFromSync(
  */
 export async function commitFinancialTransactionLedgerRefreshes(
   workspaceId: string,
-  rows: Array<{ id: string } & FinancialTransactionSyncCreateInput>,
+  rows: Array<
+    { id: string; moneybirdSettlementReplace?: boolean } & FinancialTransactionSyncCreateInput
+  >,
 ): Promise<number> {
   if (rows.length === 0) return 0;
 
@@ -717,6 +728,9 @@ export async function commitFinancialTransactionLedgerRefreshes(
           payload: {
             ...financialTransactionCreateSyncPayload(row.id, row),
             moneybird_ledger_refresh: true,
+            ...(row.moneybirdSettlementReplace
+              ? { moneybird_settlement_replace: true }
+              : {}),
           },
         })),
       });
@@ -735,6 +749,13 @@ export async function commitFinancialTransactionLedgerRefreshes(
   let updated = 0;
   for (const row of rows) {
     const refreshed = await refreshTransactionLedgerFromSync(workspaceId, row.id, {
+      ...(row.moneybirdSettlementReplace
+        ? {
+            moneybirdSettlementReplace: true,
+            externalId: row.externalId,
+            fingerprint: row.fingerprint,
+          }
+        : {}),
       bookedOn: row.bookedOn,
       amountCents: row.amountCents,
       currency: row.currency,

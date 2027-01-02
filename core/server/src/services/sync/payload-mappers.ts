@@ -496,6 +496,7 @@ export const financialTransactionKeys = {
   raw: "raw",
   import_batch_id: "importBatchId",
   moneybird_ledger_refresh: "moneybirdLedgerRefresh",
+  moneybird_settlement_replace: "moneybirdSettlementReplace",
 };
 
 export const emailThreadKeys = {
