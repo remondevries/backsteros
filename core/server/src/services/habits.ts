@@ -28,6 +28,11 @@ import {
 } from "../lib/habit-calendar.js";
 import { toIso } from "../lib/mappers.js";
 import * as circleService from "./crm-domain.js";
+import {
+  habitEntryTimeToPayload,
+  planHabitDayEntryTime,
+  type HabitEntryTime,
+} from "./habit-time-entry.js";
 import * as taskProjectService from "./tasks-projects.js";
 
 type DbExecutor = Pick<typeof db, "select" | "insert" | "update">;
@@ -249,6 +254,7 @@ async function createHabitTask(
   assigneeId: string | null,
   executor: DbExecutor,
   status: "ready_to_start" | "completed" | "canceled" = "ready_to_start",
+  habitEntryTime?: HabitEntryTime,
 ) {
   const input = {
     title: habit.title,
@@ -267,6 +273,8 @@ async function createHabitTask(
       input,
       newId(),
       executor,
+      undefined,
+      { habitEntryTime },
     );
   } catch (error) {
     if (isUniqueViolation(error)) return null;
@@ -281,6 +289,8 @@ async function createHabitTask(
           { ...input, assigneeId: null },
           newId(),
           executor,
+          undefined,
+          { habitEntryTime },
         );
       } catch (retryError) {
         if (isUniqueViolation(retryError)) return null;
@@ -1026,6 +1036,12 @@ export async function recordHabitDay(
         dueDateToYmd(task.dueDate, timeZone) === input.dueYmd,
     ) ?? null;
 
+  const habitEntryTime = await planHabitDayEntryTime(
+    workspaceId,
+    input,
+    existing,
+    executor,
+  );
   const changedTasks: HabitTaskSyncChange[] = [];
   let result: { task: DbTask; created: boolean } | null = null;
 
@@ -1035,6 +1051,8 @@ export async function recordHabitDay(
       existing.id,
       { status: input.status },
       executor,
+      undefined,
+      { habitEntryTime },
     );
     if (!updated) return null;
     result = { task: updated, created: false };
@@ -1053,6 +1071,7 @@ export async function recordHabitDay(
       assigneeId,
       executor,
       input.status,
+      habitEntryTime,
     );
     if (!created) {
       const match =
@@ -1067,6 +1086,8 @@ export async function recordHabitDay(
         match.id,
         { status: input.status },
         executor,
+        undefined,
+        { habitEntryTime },
       );
       if (!updated) return null;
       result = { task: updated, created: false };
@@ -1144,8 +1165,12 @@ export async function buildHabitDayTaskSyncPayload(
     throw new Error("HABIT_DAY_IN_FUTURE");
   }
 
+  const entryTime = habitEntryTimeToPayload(
+    await planHabitDayEntryTime(workspaceId, input, existing, executor),
+  );
   if (existing) {
     return {
+      ...entryTime,
       id: taskId,
       status: input.status,
       habit_id: habitId,
@@ -1169,6 +1194,7 @@ export async function buildHabitDayTaskSyncPayload(
   );
   const assigneeId = defaultAssigneeId(settings);
   return {
+    ...entryTime,
     id: taskId,
     title: habit.title,
     project_id: project.id,

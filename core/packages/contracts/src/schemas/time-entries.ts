@@ -12,6 +12,8 @@ export const TIME_ENTRY_SOURCES = [
   "import",
   "migration",
   "adjustment",
+  /** Made by checking off a habit day. */
+  "habit",
 ] as const;
 export const timeEntrySourceSchema = z.enum(TIME_ENTRY_SOURCES);
 export type TimeEntrySource = z.infer<typeof timeEntrySourceSchema>;
@@ -72,7 +74,7 @@ export const createTimeEntrySchema = z
     startedAt: z.string().datetime().optional(),
     endedAt: z.string().datetime().nullable().optional(),
     durationSeconds: z.number().int().nonnegative().optional(),
-    source: timeEntrySourceSchema.optional(),
+    source: timeEntrySourceSchema.exclude(["habit"]).optional(),
     note: z.string().max(2000).nullable().optional(),
     projectId: z.string().min(1).nullable().optional(),
     organizationId: z.string().min(1).nullable().optional(),

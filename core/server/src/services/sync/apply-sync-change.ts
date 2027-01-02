@@ -103,6 +103,7 @@ import {
 } from "./snapshots.js";
 import { tasks } from "../../db/schema.js";
 import * as habitService from "../habits.js";
+import { habitEntryTimeFromPayload } from "../habit-time-entry.js";
 import { isUniqueViolation } from "../core-replication/soft-unique-conflicts.js";
 import * as documentService from "../documents.js";
 import * as circleService from "../crm-domain.js";
@@ -290,13 +291,15 @@ export async function applySyncChange(
         : options?.actingUserId
           ? { userId: options.actingUserId, kind: "user" as const }
           : null;
+      const habitEntryTime = habitEntryTimeFromPayload(change.payload);
       const taskWriteOptions = options?.peerReplay
         ? {
             updatedAt: options.peerReplay.updatedAt,
             skipActivitySideEffects: true,
+            habitEntryTime,
           }
-        : syncTimerActor
-          ? { timerActor: syncTimerActor }
+        : syncTimerActor || habitEntryTime
+          ? { timerActor: syncTimerActor, habitEntryTime }
           : undefined;
 
       if (existing) {

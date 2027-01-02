@@ -28,6 +28,12 @@ import { contacts, type DbTask, entityCounters, habits, tasks } from "../../db/s
 import * as taskActivityService from "../task-activities.js";
 import type { TaskWriteActor } from "../task-activities.js";
 import * as timeEntryService from "../time-entries/index.js";
+import {
+  defaultHabitEntryTime,
+  removeHabitTimeEntry,
+  saveHabitTimeEntry,
+  type HabitEntryTime,
+} from "../habit-time-entry.js";
 import { getProjectById } from "./projects.js";
 import {
   assertTaskLabelIds,
@@ -66,7 +72,42 @@ export type TaskWriteOptions = {
    * Production leaves this unset.
    */
   linkedEmailTriageDeps?: TicketEmailSyncDeps;
+  /** When a habit day was done, if the caller said so. Also sets completedAt. */
+  habitEntryTime?: HabitEntryTime;
 };
+
+/**
+ * Checking off a habit day logs its time; any other status removes it again.
+ * A write that leaves a checked-off day checked off changes nothing, so an
+ * entry Remon edited or deleted stays that way.
+ */
+async function syncHabitTimeEntry(
+  workspaceId: string,
+  task: DbTask,
+  previousStatus: string | null,
+  options: TaskWriteOptions | undefined,
+  executor: DbExecutor,
+): Promise<DbTask> {
+  // On peer replay the entry arrives as a replicated row.
+  if (!task.habitId || options?.skipActivitySideEffects) return task;
+  if (task.status === "completed") {
+    if (previousStatus === "completed" && !options?.habitEntryTime) return task;
+    const time =
+      options?.habitEntryTime ??
+      defaultHabitEntryTime(task.completedAt ?? task.updatedAt);
+    await saveHabitTimeEntry(workspaceId, task, time, task.updatedAt, executor);
+  } else if (
+    !(await removeHabitTimeEntry(workspaceId, task.id, task.updatedAt, executor))
+  ) {
+    return task;
+  }
+  const [refreshed] = await executor
+    .select()
+    .from(tasks)
+    .where(and(eq(tasks.workspaceId, workspaceId), eq(tasks.id, task.id)))
+    .limit(1);
+  return refreshed ?? task;
+}
 
 /**
  * OS-195: after linking email thread(s) to a normal task, triage when the
@@ -331,7 +372,10 @@ async function createTaskWithExecutor(
       // Cache is derived from time_entries via applyEntityTrackedDuration.
       trackedMinutes: null,
       trackedDurationSeconds: null,
-      completedAt: status === "completed" ? (writeAt ?? new Date()) : null,
+      completedAt:
+        status === "completed"
+          ? (options?.habitEntryTime?.endedAt ?? writeAt ?? new Date())
+          : null,
       agentCreatedAt,
       ...(inboxUpdatedAt !== undefined ? { inboxUpdatedAt } : {}),
       ...(writeAt ? { updatedAt: writeAt, createdAt: writeAt } : {}),
@@ -437,6 +481,7 @@ async function createTaskWithExecutor(
         .limit(1);
       if (refreshed[0]) row = refreshed[0];
     }
+    row = await syncHabitTimeEntry(workspaceId, row, null, options, executor);
   }
 
   bumpAgentSearchCache(workspaceId);
@@ -610,7 +655,7 @@ export async function updateTask(
   const skipActivity = Boolean(options?.skipActivitySideEffects);
   const completedAt =
     nextStatus === "completed"
-      ? existing.completedAt ?? writeAt
+      ? options?.habitEntryTime?.endedAt ?? existing.completedAt ?? writeAt
       : input.status && input.status !== "completed"
         ? null
         : existing.completedAt;
@@ -1065,6 +1110,15 @@ export async function updateTask(
         .limit(1);
       if (refreshed[0]) row = refreshed[0];
     }
+    if (input.status !== undefined) {
+      row = await syncHabitTimeEntry(
+        workspaceId,
+        row,
+        existing.status,
+        options,
+        executor,
+      );
+    }
   }
 
   bumpAgentSearchCache(workspaceId);
@@ -1075,10 +1129,14 @@ export async function deleteTask(
   workspaceId: string,
   id: string,
   executor: DbExecutor = db,
-) {
+): Promise<DbTask | null> {
+  if (executor === db) {
+    return db.transaction((tx) => deleteTask(workspaceId, id, tx));
+  }
+  const now = new Date();
   const [row] = await executor
     .update(tasks)
-    .set({ deletedAt: new Date(), updatedAt: new Date() })
+    .set({ deletedAt: now, updatedAt: now })
     .where(
       and(
         eq(tasks.workspaceId, workspaceId),
@@ -1087,6 +1145,9 @@ export async function deleteTask(
       ),
     )
     .returning();
+  if (row?.habitId) {
+    await removeHabitTimeEntry(workspaceId, row.id, now, executor);
+  }
   if (row) bumpAgentSearchCache(workspaceId);
   return row ?? null;
 }

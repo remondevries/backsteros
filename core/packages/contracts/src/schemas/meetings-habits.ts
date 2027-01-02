@@ -67,11 +67,28 @@ export const updateHabitSchema = z
     message: "At least one field is required",
   });
 
-/** Record (or update) a habit day as completed or skipped. */
-export const recordHabitDaySchema = z.object({
-  dueYmd: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-  status: z.enum(["completed", "canceled"]),
-});
+/**
+ * Record (or update) a habit day as completed or skipped. Completing it logs
+ * time on the day's task: 15 minutes ending now, unless the times say otherwise.
+ */
+export const recordHabitDaySchema = z
+  .object({
+    dueYmd: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    status: z.enum(["completed", "canceled"]),
+    /** When the habit was finished. */
+    completedAt: z.string().datetime({ offset: true }).optional(),
+    /** When the habit was started. */
+    startedAt: z.string().datetime({ offset: true }).optional(),
+    durationSeconds: z.number().int().min(1).max(86_400).optional(),
+  })
+  .refine(
+    (value) =>
+      value.status === "completed" ||
+      (value.completedAt === undefined &&
+        value.startedAt === undefined &&
+        value.durationSeconds === undefined),
+    { message: "Times are only allowed with status completed" },
+  );
 
 export const habitSchema = z.object({
   id: z.string(),

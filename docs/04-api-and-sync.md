@@ -525,6 +525,77 @@ All-day events, and events with time already tracked on them, are skipped.
 Events that ended before 1 January 2027 have `source: import` and are never sent
 to an outside tracker.
 
+### Habits as tracked time
+
+Checking off a habit day logs time on that day's task: one entry with
+`source: habit`, 15 minutes long, ending at the check-off. It shows in the
+journal log and timeline like any other entry. This happens however the day is
+checked off: the call below, `PATCH /api/v1/tasks/{id}` with
+`status: completed` (what Firm does), or sync.
+
+```
+POST /api/v1/habits/{id}/days
+```
+
+"I did it at 10:00 and it took 27 minutes":
+
+```json
+{
+  "dueYmd": "2027-01-02",
+  "status": "completed",
+  "startedAt": "2027-01-02T10:00:00+01:00",
+  "durationSeconds": 1620
+}
+```
+
+| Field | Meaning |
+| --- | --- |
+| `dueYmd` | The habit day, today or earlier |
+| `status` | `completed` (done) or `canceled` (not done / skipped) |
+| `startedAt` | Optional. When it was started |
+| `completedAt` | Optional. When it was finished; also becomes the task's `completedAt` |
+| `durationSeconds` | Optional. 1 to 86400 |
+
+- Times are ISO 8601 with `Z` or an offset. Any one or two of the three will do;
+  what is missing comes from the existing entry, else from the check-off time
+  and 15 minutes. All three are fine if they agree.
+- `400` when the time ends more than 2 minutes in the future, the start is not
+  before the end, it takes more than 24 hours, the three disagree, or times are
+  sent with `canceled`. With only `startedAt`, the default 15 minutes count too:
+  add `durationSeconds` if it was shorter.
+- The entry lands on the day of its times, not on `dueYmd`. When checking off an
+  earlier day, send `completedAt` or `startedAt`; otherwise it shows today.
+
+The response is the day's task. Its `habitTimeEntryId` is the entry (null when
+there is none); `GET /api/v1/tasks` and `GET /api/v1/tasks/{id}` return it too.
+
+Change the time later by posting the same day again. That updates the same
+entry; posting without times leaves it as it is, or makes it again if it was
+deleted. Or edit the entry itself, always sending all three so they agree (this
+does not change the task's `completedAt`):
+
+```
+PATCH /api/v1/time-entries/{habitTimeEntryId}
+```
+
+```json
+{
+  "startedAt": "2027-01-02T09:00:00.000Z",
+  "endedAt": "2027-01-02T09:27:00.000Z",
+  "durationSeconds": 1620
+}
+```
+
+Uncheck with `{"dueYmd": "2027-01-02", "status": "canceled"}`, by giving the task
+any other status, or by deleting the task. **That removes the entry, also when it
+was edited by hand.** Other time on the task stays. Checking off again starts
+over with a new 15 minutes.
+
+Habit entries are not sent to an outside time tracker, and `source: habit` cannot
+be set through `POST /api/v1/time-entries`. Days checked off before 2 January
+2027 have no entry; posting such a day again creates one ending at its
+`completedAt`.
+
 ### Time sync (BinaryCocoa / Kimai)
 
 A project with `timeSyncProvider` and `timeSyncProjectId` set sends its finished

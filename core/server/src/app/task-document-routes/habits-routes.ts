@@ -21,6 +21,8 @@ import {
   zValidator,
 } from "../route-deps.js";
 import type { Hono } from "../route-deps.js";
+import { habitTimeEntryId } from "../../lib/crypto.js";
+import { HabitTimeError } from "../../services/habit-time-entry.js";
 
 /** Habits and habit days. */
 export function registerHabitsRoutes(app: Hono) {
@@ -232,7 +234,17 @@ export function registerHabitsRoutes(app: Hono) {
               500,
             );
           }
-          return c.json(await taskWithKey(auth.workspaceId, task), existing ? 200 : 201);
+          return c.json(
+            {
+              ...(await taskWithKey(auth.workspaceId, task)),
+              // The leader wrote the entry; its row follows by replication.
+              habitTimeEntryId:
+                input.status === "completed"
+                  ? habitTimeEntryId(auth.workspaceId, task.id)
+                  : null,
+            },
+            existing ? 200 : 201,
+          );
         }
 
         const result = await habitService.recordHabitDay(
@@ -244,6 +256,9 @@ export function registerHabitsRoutes(app: Hono) {
         await emitHabitTaskSyncChanges(auth.workspaceId, result.changedTasks);
         return c.json(await taskWithKey(auth.workspaceId, result.task), result.created ? 201 : 200);
       } catch (error) {
+        if (error instanceof HabitTimeError) {
+          return c.json({ error: error.message, code: "bad_request" }, 400);
+        }
         if (error instanceof Error && error.message === "HABIT_DAY_IN_FUTURE") {
           return c.json(
             { error: "Cannot record a future habit day", code: "bad_request" },

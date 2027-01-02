@@ -160,6 +160,7 @@ import {
 import { requestClientAddress } from "../lib/request-address.js";
 import * as apiKeyService from "../services/api-keys.js";
 import * as documentService from "../services/documents.js";
+import { habitTimeEntryIdsByTask } from "../services/habit-time-entry.js";
 import {
   DocumentPropertyError,
   getDocumentProperties,
@@ -574,8 +575,10 @@ export async function taskWithKey(
   const agentWorkingContactName = row.agentWorkingContactId
     ? (names.get(row.agentWorkingContactId) ?? null)
     : null;
+  const habitEntries = await habitTimeEntryIdsByTask(workspaceId, [row]);
   return {
     ...toTask(row, projectKey),
+    habitTimeEntryId: habitEntries.get(row.id) ?? null,
     projectKey,
     assigneeName,
     agentWorkingContactName,
@@ -599,6 +602,7 @@ export async function tasksWithKeys(workspaceId: string, rows: TaskRow[]) {
       ...rows.map((row) => row.agentWorkingContactId),
     ],
   );
+  const habitEntries = await habitTimeEntryIdsByTask(workspaceId, rows);
   return rows.map((row) => {
     const projectKey = row.projectId ? (keys.get(row.projectId) ?? null) : null;
     const assigneeName = row.assigneeId
@@ -609,6 +613,7 @@ export async function tasksWithKeys(workspaceId: string, rows: TaskRow[]) {
       : null;
     return {
       ...toTask(row, projectKey),
+      habitTimeEntryId: habitEntries.get(row.id) ?? null,
       projectKey,
       assigneeName,
       agentWorkingContactName,

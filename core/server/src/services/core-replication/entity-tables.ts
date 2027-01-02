@@ -10,7 +10,8 @@ const ENTITY_REPLICATION_TABLES: Partial<
 > = {
   project: ["projects"],
   project_update: ["project_updates"],
-  task: ["tasks", "task_images"],
+  // Status changes start, stop, add and remove time entries.
+  task: ["tasks", "task_images", "time_entries"],
   task_label: ["task_labels"],
   document: [
     "documents",

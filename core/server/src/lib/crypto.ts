@@ -81,6 +81,14 @@ export function timerTimeEntryId(
     .slice(0, 21);
 }
 
+/** Stable id of a habit day's own time entry, the same on both cores. */
+export function habitTimeEntryId(workspaceId: string, taskId: string): string {
+  return createHash("sha256")
+    .update(`habit-time-entry:${workspaceId}:${taskId}`)
+    .digest("hex")
+    .slice(0, 21);
+}
+
 /**
  * Stable email thread id for (inbox, thread key). AgentMail ingest can run
  * on both cores for the same message; random ids forked one conversation into

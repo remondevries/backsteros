@@ -73,7 +73,7 @@ export const meetingsHabitsRoutes: AppRouter = c.router({
       403: errorSchema,
       404: errorSchema,
     },
-    summary: "Create or update a habit day as completed or skipped",
+    summary: "Complete or skip a habit day; completing logs its time (15 minutes by default)",
   },
   listMeetings: {
     method: "GET",

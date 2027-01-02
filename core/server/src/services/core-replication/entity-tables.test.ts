@@ -50,6 +50,7 @@ describe("replicatedTablesForEntity", () => {
     assert.deepEqual(replicatedTablesForEntity("task"), [
       "tasks",
       "task_images",
+      "time_entries",
     ]);
     assert.deepEqual(replicatedTablesForEntity("task_comment"), [
       "task_comments",

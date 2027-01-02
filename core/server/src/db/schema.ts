@@ -1960,7 +1960,7 @@ export const timeEntries = pgTable(
      * Whole seconds; never negative.
      */
     durationSeconds: integer("duration_seconds").notNull().default(0),
-    /** timer | manual | import | migration | adjustment */
+    /** timer | manual | import | migration | adjustment | habit */
     source: text("source").notNull().default("timer"),
     note: text("note"),
     /** Task status while the timer ran; null for time added afterwards. */

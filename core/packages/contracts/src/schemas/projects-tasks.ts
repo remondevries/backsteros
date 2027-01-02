@@ -774,6 +774,8 @@ export const taskSchema = z.object({
     .optional(),
   /** Habit definition this daily instance belongs to, if any. */
   habitId: z.string().nullable().optional(),
+  /** Time entry made by checking off this habit day; edit it via time-entries. */
+  habitTimeEntryId: z.string().nullable().optional(),
   completedAt: z.string().datetime().nullable(),
   /** Set when created via API key or agent actor. */
   agentCreatedAt: z.string().datetime().nullable().optional(),
