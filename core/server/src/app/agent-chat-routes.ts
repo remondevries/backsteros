@@ -1134,7 +1134,8 @@ export function registerAgentChatRoutes(app: Hono) {
     if (!canWriteUserMessage(auth) && !canReadChat(auth)) {
       return c.json(forbidden(), 403);
     }
-    if (isAgentPersonaAuth(auth)) return c.json(forbidden(), 403);
+    // Agent persona keys may mark read too (OS-242): the read state is the
+    // workspace-wide readAt on the message, the same one the owner clears.
     let body: unknown = {};
     try {
       const text = await c.req.text();
